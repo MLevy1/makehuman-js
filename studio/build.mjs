@@ -1,12 +1,22 @@
 import { build } from 'esbuild';
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, rm, readFile, writeFile, rename } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');
+const hash=buffer=>createHash('sha256').update(buffer).digest('hex').slice(0,16);
 await rm(dist,{recursive:true,force:true});await mkdir(dist,{recursive:true});
 await build({entryPoints:[join(dir,'app-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(dist,'app.js'),nodePaths:[modules],minify:true});
-for(const f of ['index.html','studio.css'])await cp(join(dir,f),join(dist,f));
+// Content-hashed filenames prevent stale browser or CDN assets from being
+// combined with the HTML from a newer deployment. Data paths stay stable.
+const appName='app-'+hash(await readFile(join(dist,'app.js')))+'.js';
+await rename(join(dist,'app.js'),join(dist,appName));
+const style=await readFile(join(dir,'studio.css'));
+const styleName='studio-'+hash(style)+'.css';
+await writeFile(join(dist,styleName),style);
+const html=await readFile(join(dir,'index.html'),'utf8');
+await writeFile(join(dist,'index.html'),html.replace('./app.js','./'+appName).replace('./studio.css','./'+styleName));
 await cp(join(modules,'makehuman-data/public/data'),join(dist,'data'),{recursive:true});
 await writeFile(join(dist,'.nojekyll'),'');
-console.log('Character Studio ready in studio/dist');
+console.log('Character Studio ready in studio/dist:',appName,styleName);
