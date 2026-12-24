@@ -5,3 +5,28 @@
 @media(max-width:720px) and (orientation:portrait){main{grid-template-columns:minmax(0,1fr)}.viewbar{max-width:calc(100% - 8px);gap:1px}.viewbar button{padding:4px 6px;min-width:0}.viewbar span{margin:0 1px}.editor{overflow:hidden}nav{width:100%}}
 
 @media(max-height:520px) and (orientation:landscape){.viewbar{top:4px;padding:2px}.viewbar button{min-height:29px;padding:4px 8px}.viewhint{bottom:5px;font-size:10px}}
+
+/* Presets and measurement readouts */
+@media(min-width:721px) and (min-height:521px){nav{grid-template-columns:repeat(4,minmax(0,1fr))}nav button{font-size:11.5px}}
+.body-overview,.measurement-sheet{padding:4px 0 8px}
+.section-heading{display:flex;justify-content:space-between;align-items:center;margin:5px 0 8px;gap:6px}
+.section-heading h2,.measurement-sheet h2{font-size:14px;font-weight:650;margin:0;color:var(--text)}
+.preset-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-bottom:10px}
+.preset-buttons button{font-size:13px;font-weight:650;min-height:38px}
+.metric-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.metric-cell{min-width:0;background:#191e25;border:1px solid #3b444e;padding:8px 10px;border-radius:8px;display:flex;flex-direction:column;gap:2px}
+.metric-label,.metric-alt{color:var(--muted);font-size:12px}
+.metric-value{color:#c7ece3;font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+.featured{grid-template-columns:1fr}.featured .metric-value{font-size:26px}
+.measure-heading{font-size:13px;color:var(--text);margin:17px 0 6px}
+.measure-list{background:#1d2229;border:1px solid var(--line);border-radius:8px;padding:0 9px}
+.measure-row{display:grid;grid-template-columns:minmax(0,1fr) 69px 53px;gap:5px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);font-size:12px}
+.measure-row:last-child{border-bottom:0}.measure-name{line-height:1.3}.measure-cm,.measure-inch{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.measure-inch{color:var(--muted)}.measure-cm{color:#d7eee8;font-weight:600}
+#height-readout{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums;color:#c7ece3;font-size:11px}
+#status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-height:520px) and (orientation:landscape){.metric-cell{padding:6px 8px}.metric-value{font-size:17px}.preset-buttons button{min-height:32px;padding:5px 7px}}
+.body-overview .metric-cell{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 4px;align-items:baseline;padding:7px 8px}
+.body-overview .metric-label{grid-column:1/-1}
+.body-overview .metric-value{font-size:16px;white-space:nowrap}
+.body-overview .metric-alt{font-size:10px;white-space:nowrap}

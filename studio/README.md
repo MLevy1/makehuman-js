@@ -35,3 +35,9 @@ repository's Pages URL.
 The original engine (AGPLv3, Mike Clark / MakeHuman contributors) and the
 MakeHuman data remain subject to their respective licenses; see the root
 README for attribution and license information. The new UI is AGPLv3.
+
+
+## v0.02
+
+- Female, Neutral and Male starting presets reset shape, preview pose, skin and wardrobe. Neutral uses the original untextured default material.
+- Live height and chest/waist/hip readouts; Measurements tab lists other body dimensions in centimeters and inches. Heights use body-only vertex bounds; circumference/length landmarks are adapted from the original MakeHuman measurement ruler, with circumference paths closed. Measurements refer to the unposed, unclothed body and are approximate geometric measurements, not exact tailoring measurements. The original ruler index tables are attributed in `measurements.js`.
