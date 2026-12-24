@@ -3,3 +3,5 @@
 @media(max-height:520px) and (orientation:landscape){header{height:46px;padding:0 12px}.brand small,.logo{display:none}.brand strong{font-size:14px}.actions button{min-height:32px;font-size:12px;padding:5px 9px}main{grid-template-columns:minmax(0,1fr) 300px}.editor-head{padding:6px 10px}.editor h1{font-size:15px}nav{padding:0 8px 6px;display:flex;overflow-x:auto}nav button{min-height:31px;white-space:nowrap;font-size:12px;padding:5px 9px}.search{padding:4px 8px}.search input{padding:6px 9px}.status{min-height:25px;padding:5px 9px}.panel{padding:4px 8px}}
 .editor,nav,.panel{min-width:0}.viewport canvas{display:block}
 @media(max-width:720px) and (orientation:portrait){main{grid-template-columns:minmax(0,1fr)}.viewbar{max-width:calc(100% - 8px);gap:1px}.viewbar button{padding:4px 6px;min-width:0}.viewbar span{margin:0 1px}.editor{overflow:hidden}nav{width:100%}}
+
+@media(max-height:520px) and (orientation:landscape){.viewbar{top:4px;padding:2px}.viewbar button{min-height:29px;padding:4px 8px}.viewhint{bottom:5px;font-size:10px}}
