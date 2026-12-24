@@ -1,0 +1,120 @@
+import * as THREE from 'three';
+import { Human } from '../src/js/human/human.js';
+import resources from 'makehuman-data/public/data/resources.json';
+import modeling from 'makehuman-data/src/json/sliders/modeling_sliders.json';
+
+const $ = id => document.getElementById(id);
+const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
+const title = s => String(s).replace(/\.json$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
+const categories=[['Macro modelling','Body'],['Face','Face'],['Torso','Torso'],['Arms and Legs','Limbs'],['Gender','Details'],['appearance','Appearance'],['pose','Pose']];
+let human, renderer, scene, camera, current='Macro modelling', loaded=false, busy=false, skin=resources.defaultSkin, pose='', focus='body', theta=0, phi=0, radius=40, cy=10, bodyHeight=16, centerY=10, activeControls=[];
+const assets = resources.proxies.filter(p=>!p.startsWith('genitals/'));
+const viewport=$('viewport');
+function status(message,kind='ready'){ $('status').textContent=message; $('status-dot').className=kind; }
+function stage(t,m){ $('loading-title').textContent=t;$('loading-message').textContent=m;status(t,'');}
+function fail(e){ console.error(e);$('loading').hidden=false;stage('Unable to start',String(e?.message||e));$('loading').querySelector('.spinner').hidden=true;$('retry').hidden=false;status('Loading failed','error'); }
+function cameraUpdate(){
+ const c=Math.cos(phi);camera.position.set(Math.sin(theta)*c*radius,cy+Math.sin(phi)*radius,Math.cos(theta)*c*radius);camera.lookAt(new THREE.Vector3(0,cy,0));
+}
+function dimensions(){
+ const geom=human.mesh.geometry;geom.computeBoundingBox();
+ const bb=geom.boundingBox;bodyHeight=(bb.max.y-bb.min.y)*human.scale.y;
+ centerY=(bb.min.y+bb.max.y)*0.5*human.scale.y+human.position.y;
+}
+function fit(which=focus){
+ focus=which;if(!human?.mesh)return;dimensions();
+ cy=focus==='head'?centerY+bodyHeight*.36:centerY;
+ const h=focus==='head'?bodyHeight*.26:bodyHeight*(viewport.clientHeight<450?1.42:1.23);
+ radius=h/(2*Math.tan(camera.fov*Math.PI/360))/Math.min(1,camera.aspect);
+ phi=0;cameraUpdate();
+ document.querySelectorAll('[data-focus]').forEach(b=>b.classList.toggle('selected',b.dataset.focus===focus));
+}
+function resize(){if(!renderer)return;const {clientWidth:w,clientHeight:h}=viewport;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);if(loaded)fit();}
+function setupCamera(){
+ scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(35,1,.1,500);
+ scene.add(new THREE.HemisphereLight(0xffffff,0x7b8491,.68));
+ for(const [x,y,z,int] of [[12,18,25,.55],[-18,8,10,.25],[0,20,-18,.40]]){ const l=new THREE.DirectionalLight(0xffffff,int);l.position.set(x,y,z);scene.add(l); }
+ renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});renderer.setClearColor(0x272d36);renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.75));viewport.appendChild(renderer.domElement);
+ resize();new ResizeObserver(resize).observe(viewport);
+ const cv=renderer.domElement;let pointers=new Map();
+ const snap=()=>Array.from(pointers.values());
+ cv.addEventListener('pointerdown',e=>{if(!loaded)return;cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);});
+ cv.addEventListener('pointermove',e=>{
+ if(!pointers.has(e.pointerId))return;const before=snap(),old=pointers.get(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);const after=snap();
+ if(before.length===1){theta-=(e.clientX-old[0])*.008;phi=Math.max(-1.2,Math.min(1.2,phi+(e.clientY-old[1])*.008));document.querySelectorAll('[data-view]').forEach(b=>b.classList.remove('selected'));}
+ else if(before.length===2){const d=a=>Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]);radius=Math.max(1,Math.min(bodyHeight*10,radius*d(before)/Math.max(1,d(after))));}
+ cameraUpdate();
+ });
+ for(const evt of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(evt,e=>pointers.delete(e.pointerId));
+ cv.addEventListener('wheel',e=>{if(!loaded)return;e.preventDefault();radius=Math.max(1,Math.min(bodyHeight*10,radius*Math.exp(e.deltaY*.0015)));cameraUpdate();},{passive:false});
+ document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{theta={front:0,side:Math.PI/2,back:Math.PI,three:Math.PI/4}[b.dataset.view];phi=0;cameraUpdate();document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('selected',el===b));});
+ document.querySelectorAll('[data-focus]').forEach(b=>b.onclick=()=>fit(b.dataset.focus));$('fit').onclick=()=>fit();
+}
+function setBusy(v){busy=v;for(const id of ['reset','load','save','export'])$(id).disabled=!loaded||v; $('search').disabled=!loaded||v;document.querySelectorAll('#panel input,#panel select,#panel button,#tabs button').forEach(e=>e.disabled=v);}
+function sync(){for(const {m,input,out} of activeControls){const val=m.getValue();if(Number.isFinite(val)){input.value=val;out.textContent=val.toFixed(2);}}}
+function details(label,open=true){const d=make('details','group');d.open=open;d.append(make('summary','',title(label)));const r=make('div','rows');d.append(r);$('panel').append(d);return r;}
+function slider(parent,def){
+ const m=human.modifiers.children[def.mod];if(!m||!Number.isFinite(m.min)||!Number.isFinite(m.max)||m.min===m.max)return;
+ const row=make('div','slider'),top=make('div','slider-top'), label=make('label','',def.label||title(def.mod.split('/').pop().split('|')[0])),out=make('output'),reset=make('button','','Reset'),input=make('input');
+ input.type='range';input.min=m.min;input.max=m.max;input.step=(m.max-m.min)/100;input.id='modifier-'+activeControls.length;label.htmlFor=input.id;input.setAttribute('aria-label',label.textContent);
+ top.append(label,out,reset);row.append(top,input);parent.append(row);activeControls.push({m,input,out});
+ // Commit one modifier per animation frame; refresh dependent controls too.
+ let raf=0;function apply(v){m.setValue(v);sync();status('Shape modified');}
+ input.oninput=()=>{out.textContent=Number(input.value).toFixed(2);if(!raf)raf=requestAnimationFrame(()=>{raf=0;apply(Number(input.value));});};
+ input.onchange=()=>{if(raf){cancelAnimationFrame(raf);raf=0;}apply(Number(input.value));};
+ reset.onclick=()=>{if(raf)cancelAnimationFrame(raf);raf=0;apply(m.defaultValue);};
+}
+function select(parent,label,options,value,onChange){const field=make('label','field');field.append(make('span','',label));const s=make('select');for(const [v,l] of options){const o=make('option','',l);o.value=v;s.append(o);}s.value=value;field.append(s);parent.append(field);s.onchange=()=>onChange(s.value);return s;}
+const proxy = key => human.proxies.children.find(p=>p.key===key);
+async function toggle(key,val){try{await human.proxies.toggleProxy(key,val);}catch(e){const p=proxy(key);if(p)p.visible=false;throw e;}}
+async function action(fn,msg){if(busy)return;setBusy(true);try{await fn();status(msg);}catch(e){console.error(e);status('Could not complete: '+(e.message||'asset unavailable'),'error');}finally{setBusy(false);renderPanel();}}
+function renderAppearance(){
+ const r=details('Skin');select(r,'Skin texture',resources.skins.map(p=>[p,title(p.split('/').pop())]),skin,v=>action(async()=>{await human.setSkin(v);skin=v;},'Skin updated'));
+ const groups={};for(const key of assets){const g=key.split('/')[0];(groups[g]??=[]).push(key);}
+ for(const [g,keys] of Object.entries(groups)){
+ const p=details(g,g==='hair'||g==='clothes');
+ if(g==='clothes'){const checks=make('div','checks');for(const k of keys){const lab=make('label');const box=make('input');box.type='checkbox';box.checked=!!proxy(k)?.visible;box.onchange=()=>action(()=>toggle(k,box.checked),'Wardrobe updated');lab.append(box,make('span','',title(k.split('/')[1])));checks.append(lab);}p.append(checks);}
+ else{const active=keys.find(k=>proxy(k)?.visible)||'';select(p,title(g),[['','None'],...keys.map(k=>[k,title(k.split('/')[1])])],active,v=>action(async()=>{for(const k of keys)if(k!==v&&proxy(k)?.visible)await toggle(k,false);if(v)await toggle(v,true);},'Appearance updated'));}
+ }
+}
+function renderPanel(){
+ if(!loaded)return;const y=$('panel').scrollTop;$('panel').replaceChildren();activeControls=[];
+ const q=$('search').value.trim().toLowerCase();
+ if(q||modeling[current]){
+ const source=q?Object.entries(modeling):[[current,modeling[current]]];
+ for(const [g,data] of source)for(const [group,defs] of Object.entries(data.modifiers)){
+ const matches=defs.filter(d=>human.modifiers.children[d.mod]&&(!q||[g,group,d.label,d.mod].join(' ').toLowerCase().includes(q)));
+ if(matches.length){const r=details(q?g+' / '+group:group,q||group===Object.keys(data.modifiers)[0]);matches.forEach(d=>slider(r,d));}
+ }
+ if(!activeControls.length)$('panel').append(make('p','empty','No matching modifiers.'));sync();
+ }else if(current==='appearance')renderAppearance();
+ else{const r=details('Pose');select(r,'Preview pose',[['','Rest pose'],...Object.keys(human.poses).map(k=>[k,title(k)])],pose,v=>{human.setPose(v||undefined);pose=v;status('Pose updated');});r.append(make('p','preview-note','Pose is for preview only. OBJ exports the unposed base mesh.'));}
+ $('panel').scrollTop=y;
+}
+function showTab(key){current=key;$('search').value='';$('search').placeholder='Find a modifier…';document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.key===key));$('panel').scrollTop=0;renderPanel();}
+function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type}));const a=make('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),15000);}
+function flush(){human.targets.lastBake=0;human.onBeforeRender();}
+function setupUI(){
+ for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
+ $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
+ $('reset').onclick=()=>{if(confirm('Reset all body and face modifiers to their defaults?')){human.modifiers.reset();sync();flush();status('Shape reset');}};
+ $('save').onclick=()=>{download('character.json',JSON.stringify({format:'character-studio-1',skin,pose,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Project saved');};
+ $('load').onclick=()=>$('file').click();
+ $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}if(resources.skins.includes(j.skin)){await human.setSkin(j.skin);skin=j.skin;}for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);for(const k of j.proxies)if(assets.includes(k))await toggle(k,true);pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};
+ $('export').onclick=()=>{try{flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}};
+ $('retry').onclick=()=>location.reload();
+ showTab(current);
+}
+async function start(){
+ setupCamera();setupUI();
+ stage('Loading base mesh','Preparing the 3D model and materials.');
+ human=new Human({...resources,baseUrl:'./data/'});scene.add(human);
+ await human.loadModel();human.setPose();stage('Loading wardrobe','Preparing the initial outfit.');
+ for(const k of ['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json','eyes/Low-Poly/Low-Poly.json','eyebrows/eyebrow010/eyebrow010.json']){if(assets.includes(k))try{await toggle(k,true);}catch(e){console.warn(e);}}
+ dimensions();fit('body');renderer.render(scene,camera);
+ stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
+ await human.loadTargets();human.modifiers.reset();flush();
+ loaded=true;$('loading').hidden=true;setBusy(false);showTab(current);fit();status('Ready');
+ function frame(){requestAnimationFrame(frame);human.onBeforeRender();renderer.render(scene,camera);human.onAfterRender();}frame();
+}
+start().catch(fail);

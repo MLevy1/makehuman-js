@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "dependencies": {
+    "three": "0.82.1",
+    "lodash": "4.17.21",
+    "d3-random": "0.2.1",
+    "qs": "6.14.0",
+    "tween": "0.9.0",
+    "makehuman-data": "0.0.2",
+    "esbuild": "0.25.12"
+  },
+  "name": "character-studio",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

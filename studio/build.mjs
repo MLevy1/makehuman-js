@@ -1,0 +1,12 @@
+import { build } from 'esbuild';
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+const dir=dirname(fileURLToPath(import.meta.url));
+const dist=join(dir,'dist'), modules=join(dir,'node_modules');
+await rm(dist,{recursive:true,force:true});await mkdir(dist,{recursive:true});
+await build({entryPoints:[join(dir,'app-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(dist,'app.js'),nodePaths:[modules],minify:true});
+for(const f of ['index.html','studio.css'])await cp(join(dir,f),join(dist,f));
+await cp(join(modules,'makehuman-data/public/data'),join(dist,'data'),{recursive:true});
+await writeFile(join(dist,'.nojekyll'),'');
+console.log('Character Studio ready in studio/dist');

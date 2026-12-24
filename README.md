@@ -47,3 +47,8 @@ It is open source and free to use as it is licensed under the AGPLv3.
 Alternative commercial license terms are available from if you wish to redistribute it as part of a proprietary closed source product or deliver software software-as-a-service (SaaS) using it as part of a proprietary closed source service.
 
 Projects or startups in the first two years or making under $2000/year, get a free commercial license. Just message me and let me know your using it.
+
+
+## Character Studio (this fork)
+
+A new responsive editor for the browser is in [studio/](studio/README.md). See its README for local build and GitHub Pages deployment instructions.

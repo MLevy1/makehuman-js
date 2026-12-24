@@ -518,7 +518,7 @@ export class Modifiers {
 
 
         // data
-        this.modelingModifiers = Array.concat([], measurementModifiers, modelingModifiers)
+        this.modelingModifiers = [].concat(measurementModifiers, modelingModifiers)
 
         // metadata
         this.modifier_varMapping = {} // Maps macro variable to the modifier group that modifies it
@@ -918,3 +918,4 @@ export class Modifiers {
 
 }
 export default Modifiers
+
