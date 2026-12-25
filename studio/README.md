@@ -296,3 +296,32 @@ Appearance > Skin provides both the aligned skin and the original 512 px
 skin. Previously saved projects retain their selected skin; choose the aligned
 option and save again to upgrade an existing character without resetting shape.
 Body hair and Export skin PNG use the selected skin as their base.
+
+### Reference Studio v0.01
+
+Open `reference/` from the Build panel link in Character Studio. Reference
+Studio is a separate fitting workspace, but shares the same mesh, morph
+library, symmetry behavior and editable project format. Reference photographs
+are opened on-device, kept in memory, and never sent to a server or included
+in exports. Reopening the page requires recalibrating the photos.
+
+1. Enter a known reference height (cm). Choose Load photo in each of Front,
+   Side and Back. Tap the crown and floor in each image to normalize scale.
+2. Correct each reference's translation, rotation, mirror or scale trim;
+   these change only the photograph. Optional shoulder, waist, hip, knee
+   and ankle marks show estimated vertical differences from the fitted mesh.
+3. Match mesh height using the native height morph, then use Quick sliders
+   or All sliders to fit the shape in synchronized orthographic views.
+   Change between photo, mesh and opacity-adjustable overlay modes.
+4. Save the Character Studio JSON, export a base OBJ or export a six-view
+   orthographic PNG sheet (front, both sides, back, top, bottom).
+   The sheet is generated from one mesh at a common scale, with a 20 cm scale bar.
+   JSON exports only the editable shape/skin and no attachments or photos.
+
+This is a manual calibration/parametric fitting first release, not automatic
+photo reconstruction. Scale assumes standing references with reasonably
+consistent pose and camera geometry; it does not solve camera perspective,
+correct pose, recover occulted details or infer anatomical measurements from
+images automatically. The height matcher is limited by the available MakeHuman
+height morph. A closest-available result is reported when a requested height
+is outside its range.

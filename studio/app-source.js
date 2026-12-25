@@ -335,7 +335,7 @@ function renderBuild(){
  header.append(make('h2','','Build sequence'),make('span','step-count',(buildStep+1)+' / '+buildSteps.length));nav.append(header);
  const stepList=make('div','build-steps');
  buildSteps.forEach((s,i)=>{const b=make('button',i===buildStep?'selected':'');b.setAttribute('aria-label','Step '+(i+1)+' '+s.name);b.setAttribute('aria-current',i===buildStep?'step':'false');b.append(make('span','step-num',String(i+1)),make('span','',s.name));b.onclick=()=>{buildStep=i;panel.scrollTop=0;renderPanel();};stepList.append(b);});
- nav.append(stepList,make('p','preview-note','Suggested order, not a lock. Jump to any step or use All sliders.'));panel.append(nav);
+ nav.append(stepList,make('p','preview-note','Suggested order, not a lock. Jump to any step or use All sliders.'));const refLink=make('a','asset-link','Fit a character from reference photos');refLink.href='./reference/';nav.append(refLink);panel.append(nav);
  const step=buildSteps[buildStep],heading=make('section','build-heading');heading.append(make('h2','',step.name),make('p','preview-note',step.description));panel.append(heading);
  if(buildStep===0)renderSummary();
  if(step.watch.length){
