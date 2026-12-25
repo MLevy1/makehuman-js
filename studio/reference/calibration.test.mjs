@@ -8,3 +8,8 @@ for(const t of [containPhoto(900,1800),calibratedPhoto({...ref,flip:true,angle:1
 }
 assert.ok(Math.abs(landmarkDeltaCm(100,100+pixelsPerDM(170),170)-10)<1e-6);
 assert.equal(W,540);assert.equal(H,680);console.log('Reference calibration transforms passed');
+const crop={img:{width:1000,height:600},head:null,floor:null,dx:27,dy:-16,angle:8,zoom:1.15,flip:true};
+const cropT=calibratedPhoto(crop,170),cropP={x:180,y:320},roundCrop=toPhoto(toCanvas(cropP,cropT),cropT);
+assert.ok(Math.abs(roundCrop.x-cropP.x)<1e-6&&Math.abs(roundCrop.y-cropP.y)<1e-6);
+assert.equal(cropT.x,W/2+27);assert.equal(cropT.sign,-1);
+console.log('Uncalibrated photo registration passed');

@@ -5,7 +5,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 export const baseYaw={front:0,side:90,back:180,right:-90};
 export const defaultCamera=()=>({yaw:0,pitch:0,roll:0,dx:0,dy:0,zoom:1});
-export const cameraLimits={yaw:[-180,180],pitch:[-50,50],roll:[-50,50],zoom:[.65,1.5]};
+export const cameraLimits={yaw:[-180,180],pitch:[-50,50],roll:[-50,50],zoom:[.15,8]};
 export function basis(which,{yaw=0,pitch=0,roll=0}={}){
  const t=((baseYaw[which]||0)+yaw)*D,p=pitch*D,r=roll*D;
  const st=Math.sin(t),ct=Math.cos(t),sp=Math.sin(p),cp=Math.cos(p),sr=Math.sin(r),cr=Math.cos(r);
@@ -51,7 +51,7 @@ function similarity(pairs,which,yaw,pitch,frame,initial,fitScale){
 export function fitCamera(pairs,which,frame,initial=defaultCamera(),fitScale=false){
  if(pairs.length<4)throw Error('Mark at least four distinct landmarks.');
  const points=pairs.map(p=>p.photo),xs=points.map(p=>p.x),ys=points.map(p=>p.y);
- if(Math.max(...ys)-Math.min(...ys)<frame.ppm*2||Math.max(...xs)-Math.min(...xs)<frame.ppm*.25)throw Error('Landmarks are too clustered. Choose points spread across the body, including depth cues.');
+ if(Math.max(...ys)-Math.min(...ys)<(fitScale?15:frame.ppm*2)||Math.max(...xs)-Math.min(...xs)<(fitScale?5:frame.ppm*.25))throw Error('Landmarks are too clustered. Choose points spread across the body, including depth cues.');
  let best=null,alternate=null;
  const scan=(yaw,pitch)=>{
   yaw=clamp(yaw,...cameraLimits.yaw);pitch=clamp(pitch,...cameraLimits.pitch);
@@ -74,5 +74,6 @@ export function fitCamera(pairs,which,frame,initial=defaultCamera(),fitScale=fal
  }
  const nearLimit=['pitch','roll'].some(k=>Math.abs(best.state[k])>cameraLimits[k][1]-1);
  const ambiguous=!!alternate&&alternate.cost-best.cost<Math.max(1,frame.ppm*frame.ppm*.005);
- return {...best,ambiguous,nearLimit,before:rmsError(pairs,which,initial,frame)};
+ const scaleAtLimit=fitScale&&(best.state.zoom<cameraLimits.zoom[0]+.005||best.state.zoom>cameraLimits.zoom[1]-.005);
+ return {...best,ambiguous,nearLimit,scaleAtLimit,before:rmsError(pairs,which,initial,frame)};
 }

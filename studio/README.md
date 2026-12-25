@@ -360,3 +360,17 @@ a tap places a landmark, a drag/pinch does not. Photos, mesh and marks move
 together; landmark positions are converted back into calibrated coordinates
 before recording. Camera settings, anatomical dimensions, photo registration
 and orthographic exports are unchanged. Fit restores the original framing.
+
+### Reference Studio v0.04 — optional height calibration
+
+Import any full-body or cropped photo. Choose **Use visible landmarks** to
+fit the preview camera directly, without marking the crown or floor. Mark
+at least four well-spread visible landmarks (six or more recommended).
+Image scale is fitted by default in this mode, allowing the mesh to fill
+a cropped view; the fitted scale is relative to the current mesh, not an
+independently measured physical height.
+
+**Calibrate full height** remains available when the crown and floor are
+both visible. A canceled calibration preserves existing calibration and
+landmarks. Each photo can use a different approach. Camera fitting and
+photo registration do not modify character geometry or canonical exports.

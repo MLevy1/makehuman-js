@@ -15,3 +15,11 @@ assert.ok(out.rms<rmsError(pairs,'front',defaultCamera(),frame));
 assert.throws(()=>fitCamera(pairs.slice(0,3),'front',frame),/four/);
 const b=basis('side',{yaw:22,pitch:10,roll:-8});assert.ok(Math.abs(b.right.reduce((s,v,i)=>s+v*b.up[i],0))<1e-8);
 console.log('Synthetic orthographic camera fits passed.');
+// A cropped torso uses only visible landmarks, with no crown or floor.
+const cropped=[[-1.7,5,.1],[1.7,5,.1],[-1,-.3,0],[1,-.3,0],[-3,3,1.5],[3,3,1.5]];
+const cropState={yaw:18,pitch:-9,roll:4,dx:12,dy:190,zoom:2.65};
+const croppedPairs=cropped.map(point=>({point,photo:projectPoint(point,'front',cropState,frame)}));
+const cropResult=fitCamera(croppedPairs,'front',frame,defaultCamera(),true);
+assert.ok(Math.abs(cropResult.state.zoom-cropState.zoom)<.02);
+assert.ok(cropResult.rms<.8);
+console.log('Cropped, uncalibrated landmark-only fit passed',cropResult.state.zoom.toFixed(2));
