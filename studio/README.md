@@ -127,3 +127,27 @@ On the default female preset the local browser test measured approximately
 37.1/33.9 inches with fullness 0.41 for 34C, and 39.1/33.9 inches with
 fullness 0.63 for 34DD. These are geometric tests, not validated garment
 fits or proof of photorealistic contour.
+
+## v0.10 — manual control and live measurements
+
+The **All sliders** view is generated from the engine's modifier registry,
+including every registered variable with a valid numeric range. The old
+MakeHuman slider metadata supplies familiar labels and categories, while
+unlisted modifiers are added automatically. The current engine exposes
+269 unique sliders in 38 groups, including 20 dedicated measurement morphs
+under **Dimensions**. Search spans the full registry; left and right
+controls remain independent. Each slider shows its direction, value and
+individual reset. Some morphs depend on the character's gender, age or
+other macro factors, so their visible effects can vary.
+
+Automatic measurement fitting is no longer offered in the interface.
+The **Measure** tab shows read-only mesh dimensions in cm and inches, and
+the independent live measurement dock remains available while editing any
+group. The dock's expanded table includes the 21 existing geometric
+dimensions and estimated age, weight, body fat and garment size. It is
+collapsible to free viewport space. The measurements are geometric
+approximations, not a clinical or garment-fit assessment.
+
+Project JSON continues to store all native modifier values and appearance.
+Older project files remain loadable; previous target-fit metadata is
+ignored, but the saved shape itself is retained. OBJ export is unchanged.

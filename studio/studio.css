@@ -52,31 +52,24 @@
 .bra-size-line{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .bra-value{font-size:19px;font-weight:650;color:#c7ece3}
 .bra-sizing .metric-alt{display:block;margin-top:3px}
-/* Numeric measurement targets */
-.measurement-units{display:flex;gap:3px}.measurement-units button{min-height:32px;padding:4px 12px;font-size:12px}.measurement-units button[aria-pressed=true]{background:#36544f;color:#c8f1e8;border-color:#669f92}
-.fit-actions{display:flex;gap:8px;margin:8px 0}.fit-actions .primary{flex:1}.fit-option{display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--muted);line-height:1.4;margin:10px 0}.fit-option input{accent-color:var(--accent);width:17px;height:17px;flex:none;margin:0}
-.fit-result{font-size:12px;line-height:1.45;padding:8px 10px;background:#192d2b;border:1px solid #476e65;border-radius:6px}.fit-result[hidden]{display:none}
-.editable-measure{grid-template-columns:minmax(0,1fr) minmax(58px,76px) minmax(78px,96px);gap:7px}
-.measure-actual{display:flex;flex-direction:column;gap:2px}.measure-actual .measure-inch{font-size:11px}
-.fit-column-head{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.025em}.fit-column-head span:not(:first-child){text-align:right}
-.target-wrap{display:flex;gap:3px;align-items:center;justify-content:flex-end;min-width:0}.target-unit{font-size:11px;color:var(--muted);min-width:17px}
-.target-input{width:100%;min-width:0;min-height:36px;background:#171b21;border:1px solid #46505b;border-radius:6px;color:var(--text);font-variant-numeric:tabular-nums;font-size:16px;text-align:right;padding:5px 4px;appearance:textfield}.target-input::-webkit-inner-spin-button,.target-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
-.target-input.fit-missed,.target-input[aria-invalid=true]{border-color:#e8ad75;background:#382b23}.fit-bottom{width:100%;margin-top:12px}
+/* v0.10: complete modifier registry and independent live measurements. */
+.search[hidden],.live-dock[hidden],.dock-overview[hidden],.live-details[hidden]{display:none}
+.workspace{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.workspace .viewport{flex:1;min-height:95px}
+.live-dock{flex:none;background:#1d2229;border-top:1px solid var(--line);padding:7px 12px 6px;min-width:0}
+.dock-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.dock-head strong{font-size:13px;font-weight:650}.dock-head button{min-height:26px;padding:2px 8px}
+.dock-overview{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:5px 0}
+.dock-metric{display:flex;min-width:0;flex-direction:column;gap:2px;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:#191e25}
+.dock-metric .metric-label{font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dock-value{font-size:13px;font-variant-numeric:tabular-nums;color:#c7ece3;white-space:nowrap}
+.live-details summary{font-size:12px;color:#a8d7cd;cursor:pointer;padding:6px 0 2px}
+#live-all{max-height:min(28vh,300px);overflow-y:auto;overscroll-behavior:contain;padding-right:4px}
+#live-all .measure-heading:first-child{margin-top:6px}
+.modifier-count{font-size:12px;color:var(--muted);margin:6px 0 8px}
+.group summary{position:relative;padding-right:42px}.group-count{float:right;color:var(--muted);font-size:11px;font-weight:400;margin-right:-26px}
+.slider-ends{display:flex;justify-content:space-between;gap:4px;color:var(--muted);font-size:10px;line-height:1.2;padding:0 2px}
+@media(min-width:721px) and (min-height:521px){nav{grid-template-columns:repeat(4,minmax(0,1fr))}nav button{font-size:11px;min-height:36px}}
+@media(max-width:720px) and (orientation:portrait){.live-dock{padding:4px 8px}.dock-head strong{font-size:11px}.dock-overview{gap:4px;margin:2px 0}.dock-metric{padding:3px 4px}.dock-metric .metric-label{font-size:9px}.dock-value{font-size:11px}.live-details summary{font-size:11px;padding:3px 0}.live-dock.expanded #live-all{max-height:18vh}}
+@media(max-height:520px) and (orientation:landscape){.live-dock{padding:4px 8px}.dock-overview{margin:2px 0}.dock-metric{padding:3px}.dock-head strong{font-size:11px}.dock-value{font-size:11px}.live-details summary{font-size:11px;padding:3px 0}#live-all{max-height:24vh}}
 
-/* v0.08: compact, measurement-first workspace */
-.search[hidden]{display:none}
-.fit-workspace .section-heading h2{font-size:15px}
-.fit-intro{margin:6px 0 12px}
-.fit-table .editable-measure{grid-template-columns:minmax(0,1fr) minmax(60px,85px) minmax(74px,93px);gap:8px}
-.fit-table .fit-current{font-size:13px}
-.fit-table .target-input{min-height:40px;padding:6px 8px}
-.fit-table .target-input::placeholder{color:#697583;font-size:13px}
-.fit-table .fit-column-head{font-size:10px}
-.fit-actionbar{display:flex;flex-direction:column;gap:6px;margin:10px 0}
-.fit-actionbar .primary{width:100%;min-height:44px}
-.fit-secondary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
-.fit-secondary button{white-space:normal;font-size:11px;padding:5px 3px;line-height:1.2;min-height:36px}
-.fit-build{margin:10px 0;color:#c7d0da}
-.fit-advanced{margin-top:14px}
-.fit-advanced .measure-list{padding:0 6px}
-.fit-advanced .fit-column-head{font-size:9px}
+@media(min-width:1200px) and (min-height:521px){nav{grid-template-columns:repeat(5,minmax(0,1fr))}}

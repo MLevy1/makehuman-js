@@ -5,17 +5,22 @@
 <title>Character Studio</title><link rel="stylesheet" href="./studio.css">
 </head>
 <body>
-<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.09</small></div></div><div class="actions">
+<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.10</small></div></div><div class="actions">
 <button id="load" disabled>Open</button><button id="save" disabled>Save project</button><button id="export" class="primary" disabled>Export OBJ</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <main>
-<section class="viewport" id="viewport" aria-label="3D character viewport">
+<div class="workspace"><section class="viewport" id="viewport" aria-label="3D character viewport">
 <div class="viewbar" id="viewbar"><button data-view="front" class="selected">Front</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="three">¾</button><span></span><button data-focus="body" class="selected">Body</button><button data-focus="head">Face</button><button id="fit" title="Recenter camera">Fit</button></div>
 <div class="loading" id="loading"><div class="spinner"></div><h2 id="loading-title">Preparing character studio</h2><p id="loading-message">Loading the model and morph library.</p><button id="retry" hidden>Reload</button></div>
 <div class="viewhint">Drag to orbit · Pinch or scroll to zoom</div>
 </section>
+<section id="live-dock" class="live-dock" aria-label="Live measurements" hidden>
+ <div class="dock-head"><strong>Live measurements</strong><button id="live-toggle" class="subtle" type="button" aria-expanded="true">Hide</button></div>
+ <div id="live-overview" class="dock-overview"></div>
+ <details id="live-details" class="live-details"><summary>All measurements and body estimates</summary><div id="live-all"></div></details>
+</section></div>
 <aside class="editor"><div class="editor-head"><h1>Customize</h1><button id="reset" disabled class="subtle">Reset shape</button></div>
 <nav id="tabs" aria-label="Character categories"></nav>
-<div class="search"><input type="search" id="search" placeholder="Find a modifier…" aria-label="Find a modifier" disabled></div>
+<div class="search"><input type="search" id="search" placeholder="Search all sliders…" aria-label="Search all sliders" disabled></div>
 <div id="panel" class="panel" aria-live="off"><p class="empty">Controls will appear after the morph library loads.</p></div>
 <div class="status"><span id="status-dot"></span><span id="status" role="status">Starting…</span><span id="height-readout" hidden></span></div>
 </aside>
