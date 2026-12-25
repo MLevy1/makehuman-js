@@ -41,3 +41,7 @@ README for attribution and license information. The new UI is AGPLv3.
 
 - Female, Neutral and Male starting presets reset shape, preview pose, skin and wardrobe. Neutral uses the original untextured default material.
 - Live height and chest/waist/hip readouts; Measurements tab lists other body dimensions in centimeters and inches. Heights use body-only vertex bounds; circumference/length landmarks are adapted from the original MakeHuman measurement ruler, with circumference paths closed. Measurements refer to the unposed, unclothed body and are approximate geometric measurements, not exact tailoring measurements. The original ruler index tables are attributed in `measurements.js`.
+
+## v0.03 — projected character profile
+
+The Body and Measure panels include age, projected weight in kg/lb, and estimated body fat. Age uses MakeHuman's age morph mapping. Weight uses its weight/BMI factor with the current body-only height. Body fat uses the relative fat mass equation from [Woolcott & Bergman (2018)](https://doi.org/10.1038/s41598-018-29362-1), adapted to the mesh waist landmarks and with intermediate gender morph values interpolating the original two coefficients. These are coarse fictional-character design estimates, not measurements of tissue density or health; the waist landmark is not identical to the study protocol and the muscle slider is not a direct fat/muscle mass measurement. Adult weight/fat estimates are omitted below age 20 and impossible RFM outputs are omitted.

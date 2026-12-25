@@ -30,3 +30,11 @@
 .body-overview .metric-label{grid-column:1/-1}
 .body-overview .metric-value{font-size:16px;white-space:nowrap}
 .body-overview .metric-alt{font-size:10px;white-space:nowrap}
+/* Character profile uses smaller, three-column readouts to preserve slider space. */
+.profile-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px}
+.profile-cell{background:#191e25;border:1px solid #3b444e;border-radius:8px;min-width:0;padding:7px 8px;display:flex;flex-direction:column;gap:3px}
+.profile-cell .metric-label{font-size:11px;line-height:1.15}
+.profile-value{font-size:16px;color:#c7ece3;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.profile-full .profile-value{font-size:19px}
+.profile-full .metric-label{font-size:12px}
+@media(max-height:520px) and (orientation:landscape){.profile-cell{padding:6px}.profile-value{font-size:14px}}

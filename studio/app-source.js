@@ -3,6 +3,7 @@ import { Human } from '../src/js/human/human.js';
 import resources from 'makehuman-data/public/data/resources.json';
 import modeling from 'makehuman-data/src/json/sliders/modeling_sliders.json';
 import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial,heightImperial} from './measurements.js';
+import {estimateProfile,profileDisplay} from './character-profile.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
@@ -17,13 +18,14 @@ const presets={
  neutral:{gender:.5,skin:'default.json',assets:['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json',...commonAssets]},
  male:{gender:1,skin:'young_caucasian_male/young_caucasian_male.json',assets:['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json',...commonAssets]}
 };
-let bodyIndices=[], measurements={}, lastMeasurementBake;
+let bodyIndices=[], measurements={}, profile={}, lastMeasurementBake;
 function refreshMeasurements(force=false){
  if(!human?.mesh||!bodyIndices.length)return;
  const bake=human.targets.lastmorphTargetInfluences;
  if(!force&&lastMeasurementBake===bake)return;
  lastMeasurementBake=bake;
  measurements=measureMesh(human.mesh.geometry.vertices,bodyIndices);
+ profile=estimateProfile(human.factors,measurements);
  const height=$('height-readout');height.hidden=false;height.textContent=metric(measurements.height)+' · '+heightImperial(measurements.height);
  updateMeasurementLabels();
 }
@@ -32,6 +34,19 @@ function updateMeasurementLabels(){
   const key=e.dataset.measure,n=measurements[key];
   e.textContent=e.dataset.units==='imperial'?(key==='height'?heightImperial(n):imperial(n)):metric(n);
  });
+ document.querySelectorAll('[data-profile]').forEach(e=>{e.textContent=profileDisplay(e.dataset.profile,profile,e.dataset.alt==='true');});
+ const notice=document.getElementById('profile-note');if(notice)notice.textContent=profile.adult===false?'Age comes from the age morph. Weight and body-fat estimates are unavailable below age 20.':'Age follows the age morph; weight projects MakeHuman’s weight factor at the measured height. Body fat is a rough adult height/waist estimate, not measured tissue composition.';
+}
+function profileCards(parent,full=false){
+ const grid=make('div','profile-grid'+(full?' profile-full':''));
+ for(const [key,label] of [['age','Age'],['weight','Est. weight'],['bodyFat','Est. body fat']]){
+  const card=make('div','profile-cell');card.append(make('span','metric-label',label));
+  const val=make('strong','profile-value');val.dataset.profile=key;card.append(val);
+  if(key==='weight'){const alt=make('small','metric-alt');alt.dataset.profile=key;alt.dataset.alt='true';card.append(alt);}
+  grid.append(card);
+ }
+ parent.append(grid);
+ if(full){const note=make('p','preview-note');note.id='profile-note';parent.append(note);}
 }
 function measurementCard(parent,key,label){
  const card=make('div','metric-cell');card.append(make('span','metric-label',label));
@@ -48,12 +63,13 @@ function renderSummary(){
  const all=make('button','subtle','View all');all.onclick=()=>showTab('measurements');mh.append(all);section.append(mh);
  const grid=make('div','metric-grid');
  for(const [key,label] of [['height','Height'],['bust-circ','Chest / bust'],['waist-circ','Waist'],['hips-circ','Hips']])measurementCard(grid,key,label);
- section.append(grid);$('panel').append(section);
+ section.append(grid);profileCards(section);$('panel').append(section);
 }
 function renderMeasurements(){
  const section=make('section','measurement-sheet');
  section.append(make('h2','','Body measurements'),make('p','preview-note','Estimated from the current bare mesh in rest pose. Clothes and hair are excluded; changes appear after the morph updates.'));
  const grid=make('div','metric-grid featured');measurementCard(grid,'height','Height');section.append(grid);
+ section.append(make('h3','measure-heading','Projected character profile'));profileCards(section,true);
  for(const [label,rows] of measureGroups){
   const h=make('h3','measure-heading',label);section.append(h);
   const list=make('div','measure-list');
