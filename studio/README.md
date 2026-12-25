@@ -151,3 +151,24 @@ approximations, not a clinical or garment-fit assessment.
 Project JSON continues to store all native modifier values and appearance.
 Older project files remain loadable; previous target-fit metadata is
 ignored, but the saved shape itself is retained. OBJ export is unchanged.
+
+## v0.11 — regional body hair
+
+Appearance → Body hair provides independent density, coverage, thickness
+and color settings for chest, abdomen, back, underarms, arms and legs.
+Each region can be reset independently; Remove all clears the overlays.
+The procedural strokes are seeded deterministically, placed using the base
+mesh's anatomical positions, skinning information and original UVs, and
+clipped to the skin UV islands. They remain attached as the shape changes.
+
+Body hair settings are stored in project JSON and are retained when changing
+skin. Applying a new character preset resets them. The original skin
+material is restored when all overlays are disabled. Existing detail baked
+into the source skin is not removed.
+
+Export skin PNG produces the composited 2048 × 2048 diffuse texture using
+the original UV layout. It is separate from the existing OBJ export; use
+it as the base-color texture in other 3D software. The overlays are painted
+detail, not individual hair geometry. Region masks are artistic
+approximations; upsampling a source skin does not create additional
+underlying skin detail.

@@ -6,6 +6,7 @@ import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial,heigh
 import {estimateProfile,profileDisplay} from './character-profile.js';
 import {hairSwatches,validHairColor,recolorHair} from './hair-color.js';
 import {estimateBraSize} from './bra-sizing.js';
+import {BodyHairPainter,hairRegions,defaultBodyHair,normalizeBodyHair} from './body-hair.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
@@ -23,6 +24,28 @@ const presets={
 };
 let bodyIndices=[], measurements={}, profile={}, lastMeasurementBake;
 let hairColor=null;
+let bodyHair=defaultBodyHair(),bodyHairPainter,bodyHairTimer=0,bodyHairQueue=Promise.resolve(),bodyHairRevision=0;
+const bodyHairExpanded=new Set();
+const skinMaterial=()=>human?.mesh?.material?.materials?.[0];
+function queueBodyHair(immediate=false){
+ clearTimeout(bodyHairTimer);const revision=++bodyHairRevision;
+ const run=()=>{bodyHairTimer=0;bodyHairQueue=bodyHairQueue.catch(()=>{}).then(async()=>{if(revision!==bodyHairRevision)return;await bodyHairPainter.apply(skinMaterial(),normalizeBodyHair(bodyHair));if(revision===bodyHairRevision)status('Body hair updated');}).catch(e=>{console.error(e);status('Body hair: '+e.message,'error');});};
+ if(immediate)run();else bodyHairTimer=setTimeout(run,100);
+}
+async function stopBodyHair(){
+ clearTimeout(bodyHairTimer);bodyHairTimer=0;bodyHairRevision++;
+ await bodyHairQueue.catch(()=>{});bodyHairPainter.restore();
+}
+async function changeSkin(value){
+ await stopBodyHair();await human.setSkin(value);skin=value;
+ await bodyHairPainter.apply(skinMaterial(),bodyHair);
+}
+async function exportBodyHairSkin(){
+ clearTimeout(bodyHairTimer);bodyHairTimer=0;bodyHairRevision++;await bodyHairQueue.catch(()=>{});
+ const canvas=await bodyHairPainter.apply(skinMaterial(),bodyHair,true);
+ const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('PNG encoding failed')),'image/png'));
+ download('character-skin.png',blob,'image/png');
+}
 
 function refreshMeasurements(force=false){
  if(!human?.mesh||!bodyIndices.length)return;
@@ -109,9 +132,9 @@ function setupLiveDock(){
 }
 
 async function applyPreset(key){
- const p=presets[key];await setHairColor(null);human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
+ const p=presets[key];bodyHair=defaultBodyHair();await setHairColor(null);human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
  human.setPose();pose='';
- await human.setSkin(p.skin);skin=p.skin;
+ await changeSkin(p.skin);
  for(const item of human.proxies.children)if(item.visible&&!p.assets.includes(item.key))await toggle(item.key,false);
  for(const item of p.assets)if(!proxy(item)?.visible)await toggle(item,true);
  flush();fit('body');refreshMeasurements(true);
@@ -195,9 +218,33 @@ function renderHairColor(parent,hasHair){
  if(!hasHair)area.append(make('p','preview-note','Select a hairstyle to change its color.'));
  parent.append(area);
 }
+function renderBodyHair(){
+ const r=details('Body hair',true);r.classList.add('body-hair-controls');
+ r.append(make('p','preview-note','Painted hair follows the body UVs. Clothing can conceal it.'));
+ const setters=[];
+ for(const [key,label] of hairRegions){
+  const group=make('details','body-hair-region');group.open=bodyHairExpanded.has(key);
+  group.ontoggle=()=>{if(group.open)bodyHairExpanded.add(key);else bodyHairExpanded.delete(key);};
+  const summary=make('summary',''),value=make('span','hair-region-value');summary.append(make('span','',label),value);group.append(summary);
+  const rows=make('div','body-hair-region-controls');
+  const controls={};
+  for(const [name,caption] of [['density','Density'],['coverage','Coverage'],['thickness','Thickness']]){
+   const row=make('div','slider'),top=make('div','slider-top'),lab=make('label','',caption),out=make('output'),input=make('input');input.type='range';input.min=0;input.max=100;input.step=1;input.id='body-hair-'+key+'-'+name;lab.htmlFor=input.id;input.setAttribute('aria-label',label+' '+caption.toLowerCase());top.append(lab,out);row.append(top,input);rows.append(row);controls[name]={input,out};
+   input.oninput=()=>{bodyHair[key][name]=Number(input.value);sync();queueBodyHair();};input.onchange=()=>{bodyHair[key][name]=Number(input.value);sync();queueBodyHair(true);};
+  }
+  const colorRow=make('div','body-hair-color-row'),lab=make('label','','Color'),color=make('input');color.type='color';color.id='body-hair-'+key+'-color';lab.htmlFor=color.id;color.setAttribute('aria-label',label+' hair color');
+  color.oninput=()=>{bodyHair[key].color=color.value;queueBodyHair();};color.onchange=()=>{bodyHair[key].color=color.value;queueBodyHair(true);};
+  const reset=make('button','subtle','Reset region');reset.onclick=()=>{bodyHair[key]=defaultBodyHair()[key];sync();queueBodyHair(true);};colorRow.append(lab,color,reset);rows.append(colorRow);group.append(rows);r.append(group);
+  function sync(){const state=bodyHair[key];value.textContent=state.density+'%';for(const [name,{input,out}] of Object.entries(controls)){input.value=state[name];out.textContent=state[name]+'%';}color.value=state.color;}
+  setters.push(sync);sync();
+ }
+ const actions=make('div','body-hair-actions'),reset=make('button','subtle','Remove all body hair'),save=make('button','primary','Export skin PNG');reset.onclick=()=>{bodyHair=defaultBodyHair();setters.forEach(s=>s());queueBodyHair(true);};save.onclick=()=>action(exportBodyHairSkin,'Skin PNG exported');actions.append(reset,save);r.append(actions);
+ r.append(make('p','preview-note','Exports the complete 2048 × 2048 diffuse skin texture separately from OBJ. Hair already painted into the original skin remains unchanged.'));
+}
 async function action(fn,msg){if(busy)return;setBusy(true);try{await fn();status(msg);}catch(e){console.error(e);status('Could not complete: '+(e.message||'asset unavailable'),'error');}finally{setBusy(false);renderPanel();}}
 function renderAppearance(){
- const r=details('Skin');select(r,'Skin texture',resources.skins.map(p=>[p,title(p.split('/').pop())]),skin,v=>action(async()=>{await human.setSkin(v);skin=v;},'Skin updated'));
+ const r=details('Skin');select(r,'Skin texture',resources.skins.map(p=>[p,title(p.split('/').pop())]),skin,v=>action(()=>changeSkin(v),'Skin updated'));
+ renderBodyHair();
  const groups={};for(const key of assets){const g=key.split('/')[0];(groups[g]??=[]).push(key);}
  for(const [g,keys] of Object.entries(groups).sort(([a],[b])=>a==='hair'?-1:b==='hair'?1:0)){
  const p=details(g,g==='hair'||g==='clothes');
@@ -239,9 +286,9 @@ function setupUI(){
  for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
  $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
- $('save').onclick=()=>{download('character.json',JSON.stringify({format:'character-studio-1',skin,pose,hairColor,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Project saved');};
+ $('save').onclick=()=>{download('character.json',JSON.stringify({format:'character-studio-1',skin,pose,hairColor,bodyHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Project saved');};
  $('load').onclick=()=>$('file').click();
- $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}if(resources.skins.includes(j.skin)){await human.setSkin(j.skin);skin=j.skin;}await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);for(const k of j.proxies)if(assets.includes(k))await toggle(k,true);pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};
+ $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);await changeSkin(resources.skins.includes(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);for(const k of j.proxies)if(assets.includes(k))await toggle(k,true);pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};
  $('export').onclick=()=>{try{flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}};
  $('retry').onclick=()=>location.reload();
  showTab(current);
@@ -250,7 +297,7 @@ async function start(){
  setupCamera();setupUI();
  stage('Loading base mesh','Preparing the 3D model and materials.');
  human=new Human({...resources,baseUrl:'./data/'});scene.add(human);
- await human.loadModel();bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();stage('Loading wardrobe','Preparing the initial outfit.');
+ await human.loadModel();bodyHairPainter=new BodyHairPainter(human.mesh.geometry);bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();stage('Loading wardrobe','Preparing the initial outfit.');
  for(const k of ['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json','eyes/Low-Poly/Low-Poly.json','eyebrows/eyebrow010/eyebrow010.json']){if(assets.includes(k))try{await toggle(k,true);}catch(e){console.warn(e);}}
  dimensions();fit('body');renderer.render(scene,camera);
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');

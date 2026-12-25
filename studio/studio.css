@@ -73,3 +73,17 @@
 @media(max-height:520px) and (orientation:landscape){.live-dock{padding:4px 8px}.dock-overview{margin:2px 0}.dock-metric{padding:3px}.dock-head strong{font-size:11px}.dock-value{font-size:11px}.live-details summary{font-size:11px;padding:3px 0}#live-all{max-height:24vh}}
 
 @media(min-width:1200px) and (min-height:521px){nav{grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+/* v0.11: independent body-hair layers */
+.body-hair-controls .preview-note{font-size:12px;margin:4px 0 10px}
+.body-hair-region{border:1px solid var(--line);border-radius:7px;margin:5px 0;background:#1d2229}
+.body-hair-region summary{padding:9px 11px;font-size:13px}
+.body-hair-region summary::after{content:"";display:block;clear:both}
+.hair-region-value{float:right;color:var(--accent);font-size:12px;font-variant-numeric:tabular-nums}
+.body-hair-region-controls{padding:0 10px 9px}
+.body-hair-region-controls .slider{padding:7px 0}
+.body-hair-color-row{display:flex;align-items:center;gap:8px;margin:7px 0 0;font-size:12px}
+.body-hair-color-row input{width:42px;height:32px;padding:2px;background:#191e25;border:1px solid var(--line);border-radius:5px;cursor:pointer}
+.body-hair-color-row button{margin-left:auto}
+.body-hair-actions{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 8px}
+.body-hair-actions button{flex:1;white-space:normal;font-size:12px}
