@@ -260,3 +260,12 @@ The tests also verified 269 unique guided slider controls, measured
 torso-width effects, ordering, hiding, saving, resetting and reopening.
 Synthetic geometry tests exercise signed local corrections, opposing
 normals, distance/offset limits, and repeatable fitting and reset.
+
+### v0.13.1 — clean starting character
+
+The initial character and female, neutral, and male starting presets now
+use the original base mesh and selected skin with no attached proxies
+(clothing, hair, eyes, eyebrows, etc.). Add attachments through Appearance
+or Assets. Existing project files still restore their saved visible and
+hidden layers. The Reset shape command continues to retain the current
+wardrobe.

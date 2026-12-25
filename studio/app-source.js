@@ -37,11 +37,10 @@ function refreshLayers(force=false){
 function scheduleLayerFit(){if(layerDirty||lastLayerBake===human.targets.lastmorphTargetInfluences||layerTimer)return;layerTimer=setTimeout(()=>{layerTimer=0;refreshLayers();},160);}
 
 const viewport=$('viewport');
-const commonAssets=['eyes/Low-Poly/Low-Poly.json','eyebrows/eyebrow010/eyebrow010.json'];
 const presets={
- female:{gender:0,skin:'young_caucasian_female/young_caucasian_female.json',assets:['clothes/female_casualsuit01/female_casualsuit01.json','hair/bob02/bob02.json',...commonAssets]},
- neutral:{gender:.5,skin:'default.json',assets:['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json',...commonAssets]},
- male:{gender:1,skin:'young_caucasian_male/young_caucasian_male.json',assets:['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json',...commonAssets]}
+ female:{gender:0,skin:'young_caucasian_female/young_caucasian_female.json',assets:[]},
+ neutral:{gender:.5,skin:'default.json',assets:[]},
+ male:{gender:1,skin:'young_caucasian_male/young_caucasian_male.json',assets:[]}
 };
 let bodyIndices=[], measurements={}, profile={}, lastMeasurementBake;
 let hairColor=null;
@@ -110,7 +109,7 @@ function renderSummary(){
  const section=make('section','body-overview');
  const heading=make('div','section-heading');heading.append(make('h2','','Starting preset'));
  const buttons=make('div','preset-buttons');
- for(const key of ['female','neutral','male']){const b=make('button','',title(key));b.onclick=()=>{if(confirm('Start from '+title(key)+'? This replaces the current shape, skin, hair and clothing. Save your current project first if needed.'))action(()=>applyPreset(key),title(key)+' preset applied');};buttons.append(b);}
+ for(const key of ['female','neutral','male']){const b=make('button','',title(key));b.onclick=()=>{if(confirm('Start from '+title(key)+'? This replaces the current shape and skin and removes all attachments. Save your current project first if needed.'))action(()=>applyPreset(key),title(key)+' preset applied');};buttons.append(b);}
  section.append(heading,buttons);
  $('panel').append(section);
 }
@@ -407,8 +406,7 @@ async function start(){
  setupCamera();setupUI();
  stage('Loading base mesh','Preparing the 3D model and materials.');
  human=new Human({...resources,baseUrl:'./data/'});scene.add(human);
- await human.loadModel();try{await library.open();}catch(e){libraryError='Local storage unavailable: '+e.message;}bodyHairPainter=new BodyHairPainter(human.mesh.geometry);bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();stage('Loading wardrobe','Preparing the initial outfit.');
- for(const k of ['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json','eyes/Low-Poly/Low-Poly.json','eyebrows/eyebrow010/eyebrow010.json']){if(assets.includes(k))try{await toggle(k,true);}catch(e){console.warn(e);}}
+ await human.loadModel();try{await library.open();}catch(e){libraryError='Local storage unavailable: '+e.message;}bodyHairPainter=new BodyHairPainter(human.mesh.geometry);bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();
  dimensions();fit('body');renderer.render(scene,camera);
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
  await human.loadTargets();human.modifiers.reset();modifierCatalog=buildModifierCatalog(human.modifiers.children);if(modifierCatalog.some(d=>d.category==='other')){const button=make('button','','Other');button.dataset.key='other';button.onclick=()=>showTab('other');$('tabs').insertBefore(button,$('tabs').querySelector('[data-key=appearance]'));}flush();setupLiveDock();
