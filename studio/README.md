@@ -350,3 +350,13 @@ Camera adjustments do not modify morphs, measurement results, exported OBJ,
 or the editable character JSON. The six-view sheet always uses canonical
 orthographic cameras, so it remains internally consistent even when all
 reference preview cameras differ.
+
+### Reference Studio v0.03 — inspection zoom and pan
+
+Drag any preview to pan; pinch or scroll to zoom around the gesture/cursor.
+The per-view minus, plus and Fit controls work without gestures. These are
+independent inspection transforms, available while calibrating or marking:
+a tap places a landmark, a drag/pinch does not. Photos, mesh and marks move
+together; landmark positions are converted back into calibrated coordinates
+before recording. Camera settings, anatomical dimensions, photo registration
+and orthographic exports are unchanged. Fit restores the original framing.

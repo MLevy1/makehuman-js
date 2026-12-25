@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {defaultViewport,viewportPoint,unviewportPoint,panViewport,zoomViewport,MIN_ZOOM,MAX_ZOOM} from './viewport-navigation.js';
+const original={x:123,y:456},v=defaultViewport(),panned=panViewport(v,37,-22);
+assert.deepEqual(viewportPoint(original,panned),{x:160,y:434});
+const anchor={x:171,y:240},next={x:202,y:277},zoomed=zoomViewport(panned,3,anchor,next);
+const before=unviewportPoint(anchor,panned),after=unviewportPoint(next,zoomed);
+assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<1e-9);
+const q=unviewportPoint(viewportPoint(original,zoomed),zoomed);
+assert.ok(Math.hypot(q.x-original.x,q.y-original.y)<1e-9);
+assert.equal(zoomViewport(v,100).zoom,MAX_ZOOM);
+assert.equal(zoomViewport(v,.001).zoom,MIN_ZOOM);
+console.log('Preview pan, anchored zoom, pinch translation and inverse landmark mapping passed');
