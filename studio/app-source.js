@@ -6,6 +6,7 @@ import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial,heigh
 import {estimateProfile,profileDisplay} from './character-profile.js';
 import {hairSwatches,validHairColor,recolorHair} from './hair-color.js';
 import {estimateBraSize} from './bra-sizing.js';
+import {modifierFor,fitMeasurements,fitTolerance} from './measurement-fit.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
@@ -21,7 +22,7 @@ const presets={
  male:{gender:1,skin:'young_caucasian_male/young_caucasian_male.json',assets:['clothes/male_casualsuit01/male_casualsuit01.json','hair/short01/short01.json',...commonAssets]}
 };
 let bodyIndices=[], measurements={}, profile={}, lastMeasurementBake;
-let hairColor=null;
+let hairColor=null, measureUnits='in';
 function refreshMeasurements(force=false){
  if(!human?.mesh||!bodyIndices.length)return;
  const bake=human.targets.lastmorphTargetInfluences;
@@ -35,7 +36,7 @@ function refreshMeasurements(force=false){
 function updateMeasurementLabels(){
  document.querySelectorAll('[data-measure]').forEach(e=>{
   const key=e.dataset.measure,n=measurements[key];
-  e.textContent=e.dataset.units==='imperial'?(key==='height'?heightImperial(n):imperial(n)):metric(n);
+  e.textContent=e.dataset.units==='decimal-in'?imperial(n):e.dataset.units==='imperial'?(key==='height'?heightImperial(n):imperial(n)):metric(n);
  });
  const femaleAdult=human?.factors?.getGender()<.5&&human.factors.getAgeYears()>=18;
  const bra=femaleAdult?estimateBraSize(measurements['bust-circ'],measurements['underbust-circ']):null;
@@ -79,16 +80,53 @@ function renderSummary(){
 }
 function renderMeasurements(){
  const section=make('section','measurement-sheet');
- section.append(make('h2','','Body measurements'),make('p','preview-note','Estimated from the current bare mesh in rest pose. Clothes and hair are excluded; changes appear after the morph updates.'));
- const grid=make('div','metric-grid featured');measurementCard(grid,'height','Height');section.append(grid);
- section.append(make('h3','measure-heading','Projected character profile'));profileCards(section,true);
- for(const [label,rows] of measureGroups){
-  const h=make('h3','measure-heading',label);section.append(h);
-  const list=make('div','measure-list');
-  for(const [key,label] of rows){const row=make('div','measure-row');row.append(make('span','measure-name',label));const a=make('strong','measure-cm'),b=make('span','measure-inch');a.dataset.measure=key;b.dataset.measure=key;b.dataset.units='imperial';row.append(a,b);list.append(row);}
-  section.append(list);if(label==='Torso')braReadout(section);
- }
- $('panel').append(section);
+ const heading=make('div','section-heading');heading.append(make('h2','','Body measurements'));
+ const units=make('div','measurement-units');
+ for(const u of ['in','cm']){const btn=make('button','',u);btn.setAttribute('aria-pressed',String(measureUnits===u));btn.onclick=()=>{if(measureUnits===u)return;const old=measureUnits;measureUnits=u;for(const input of section.querySelectorAll('[data-target]')){if(input.value!==''&&Number.isFinite(input.valueAsNumber))input.value=(input.valueAsNumber*(old==='in'?2.54:1)/(u==='in'?2.54:1)).toFixed(2);input.setAttribute('aria-label',input.dataset.label+' target ('+u+')');}units.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.textContent===u)));section.querySelectorAll('.target-unit').forEach(e=>e.textContent=u);};units.append(btn);}
+ heading.append(units);section.append(heading,make('p','preview-note','Enter desired measurements, then apply them together. Actual dimensions are measured from the bare mesh. Unfilled fields are not held fixed.'));
+ const form=make('form','measurement-form');form.noValidate=true;
+ const control=make('div','fit-actions'),apply=make('button','primary','Apply targets'),clear=make('button','subtle','Clear targets');apply.type='submit';clear.type='button';
+ const allowLabel=make('label','fit-option'),allow=make('input');allow.type='checkbox';allow.checked=true;allowLabel.append(allow,make('span','','Allow torso width/depth and breast-size changes if needed for chest targets'));
+ const result=make('p','fit-result');result.setAttribute('role','status');result.hidden=true;
+ const undo=make('button','subtle','Undo last fit');undo.type='button';undo.hidden=true;let lastFit=null;
+ undo.onclick=()=>{if(!lastFit)return;for(const [k,v] of Object.entries(lastFit))human.modifiers.children[k].setValue(v);flush();if(Object.hasOwn(lastFit,'macrodetails-height/Height'))fit(focus);lastFit=null;undo.hidden=true;form.querySelectorAll('.fit-missed').forEach(i=>i.classList.remove('fit-missed'));result.hidden=false;result.textContent='Previous shape restored.';status('Measurement fit undone');};
+ control.append(apply,clear);form.append(control,undo,allowLabel,result);
+ const makeRow=(list,key,label)=>{
+  const row=make('div','measure-row editable-measure'),name=make('label','measure-name',label),actual=make('div','measure-actual');
+  const a=make('strong','measure-cm'),b=make('span','measure-inch');a.dataset.measure=key;b.dataset.measure=key;b.dataset.units='decimal-in';actual.append(a,b);
+  row.append(name,actual);
+  const mod=human.modifiers.children[modifierFor(key)];if(mod){
+   const target=make('div','target-wrap'),input=make('input','target-input'),unit=make('span','target-unit',measureUnits);input.type='number';input.inputMode='decimal';input.min='0.01';input.max='10000';input.step='any';input.placeholder='—';input.dataset.target=key;input.dataset.label=label;input.id='target-'+key;name.htmlFor=input.id;input.setAttribute('aria-label',label+' target ('+measureUnits+')');target.append(input,unit);row.append(target);
+  }else row.append(make('span','metric-alt','Read only'));
+  list.append(row);
+ };
+ const makeList=(label,rows)=>{
+  form.append(make('h3','measure-heading',label));const list=make('div','measure-list');
+  const labels=make('div','measure-row editable-measure fit-column-head');labels.append(make('span','','Measurement'),make('span','','Actual'),make('span','','Target'));list.append(labels);
+  rows.forEach(([key,label])=>makeRow(list,key,label));form.append(list);
+ };
+ makeList('Height',[['height','Height']]);
+ for(const [label,rows] of measureGroups){makeList(label,rows);if(label==='Torso'){braReadout(form);const fitTorso=make('button','primary fit-bottom','Apply targets');fitTorso.type='submit';form.append(fitTorso);}}
+ const bottom=make('button','primary fit-bottom','Apply targets');bottom.type='submit';form.append(bottom);
+ clear.onclick=()=>{form.querySelectorAll('[data-target]').forEach(i=>{i.value='';i.removeAttribute('aria-invalid');i.classList.remove('fit-missed');});result.hidden=true;};
+ form.onsubmit=async e=>{
+  e.preventDefault();if(busy)return;const goals={},inputs=[...form.querySelectorAll('[data-target]')];
+  for(const i of inputs){i.removeAttribute('aria-invalid');i.classList.remove('fit-missed');if(i.value===''&&!i.validity.badInput)continue;if(!Number.isFinite(i.valueAsNumber)||i.valueAsNumber<=0||i.valueAsNumber>10000){i.setAttribute('aria-invalid','true');i.focus();result.hidden=false;result.textContent='Enter a positive measurement.';return;}goals[i.dataset.target]=i.valueAsNumber*(measureUnits==='in'?2.54:1);}
+  result.hidden=false;if(!Object.keys(goals).length){result.textContent='Enter at least one target measurement.';return;}
+  setBusy(true);status('Fitting measurements…','');result.textContent='Fitting measurements…';
+  await new Promise(r=>setTimeout(r,32));
+  try{
+   flush();const fitResult=fitMeasurements(human,bodyIndices,goals,{allowTorso:allow.checked});flush();sync();if(Object.hasOwn(goals,'height'))fit(focus);if(fitResult.changed.length){lastFit=fitResult.previous;undo.hidden=false;}
+   const missed=inputs.filter(i=>Object.hasOwn(goals,i.dataset.target)&&Math.abs(measurements[i.dataset.target]-goals[i.dataset.target])>fitTolerance);
+   missed.forEach(i=>i.classList.add('fit-missed'));
+   const helped=fitResult.changed.some(k=>!k.startsWith('measure/')&&k!=='macrodetails-height/Height');
+   result.textContent=missed.length?'Closest fit found; '+missed.map(i=>i.dataset.label).join(', ')+' did not reach the target. Compare the actual measurements below.':'Targets matched within 0.2 cm.';
+   if(helped)result.textContent+=' Torso / breast shape controls were also adjusted.';
+   status(missed.length?'Closest measurement fit':'Measurement targets applied');
+  }catch(err){console.error(err);flush();result.textContent='Measurement fitting failed: '+err.message;status('Measurement fitting failed','error');}
+  finally{setBusy(false);}
+ };
+ section.append(form,make('h3','measure-heading','Projected character profile'));profileCards(section,true);$('panel').append(section);
 }
 async function applyPreset(key){
  const p=presets[key];await setHairColor(null);human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
@@ -192,7 +230,7 @@ function renderPanel(){
  const source=q?Object.entries(modeling):[[current,modeling[current]]];
  for(const [g,data] of source){const entries=Object.entries(data.modifiers);if(g==='Torso'&&!q)entries.unshift(['Breast',modeling.Gender.modifiers.Breast]);for(const [group,defs] of entries){
  const matches=defs.filter(d=>human.modifiers.children[d.mod]&&(!q||[g,group,d.label,d.mod].join(' ').toLowerCase().includes(q)));
- if(matches.length){const r=details(q?g+' / '+group:group,q||group===Object.keys(data.modifiers)[0]||group==='Breast');if(group==='Breast')braReadout(r);matches.forEach(d=>slider(r,d));}
+ if(matches.length){const r=details(q?g+' / '+group:group,q||group===Object.keys(data.modifiers)[0]||group==='Breast');if(group==='Breast'){braReadout(r);const shortcut=make('button','subtle','Set bust / underbust measurements');shortcut.onclick=()=>showTab('measurements');r.append(shortcut);}matches.forEach(d=>slider(r,d));}
  }}
  if(!activeControls.length)$('panel').append(make('p','empty','No matching modifiers.'));sync();
  }else if(current==='appearance')renderAppearance();
@@ -206,7 +244,7 @@ function flush(){human.targets.lastBake=0;human.onBeforeRender();refreshMeasurem
 function setupUI(){
  for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
- $('reset').onclick=()=>{if(confirm('Reset all body and face modifiers to their defaults?')){human.modifiers.reset();sync();flush();status('Shape reset');}};
+ $('reset').onclick=()=>{if(confirm('Reset all body and face modifiers to their defaults?')){human.modifiers.reset();sync();flush();if(current==='measurements')renderPanel();status('Shape reset');}};
  $('save').onclick=()=>{download('character.json',JSON.stringify({format:'character-studio-1',skin,pose,hairColor,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Project saved');};
  $('load').onclick=()=>$('file').click();
  $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}if(resources.skins.includes(j.skin)){await human.setSkin(j.skin);skin=j.skin;}await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);for(const k of j.proxies)if(assets.includes(k))await toggle(k,true);pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};

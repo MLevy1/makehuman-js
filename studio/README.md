@@ -53,3 +53,19 @@ Appearance → Hair provides natural-color swatches, a custom color picker and a
 ## v0.05 — breast controls and garment sizing
 
 The existing breast morph sliders are accessible from both **Torso → Breast** and **Details → Breast**. Search results continue to show each modifier only once. Adult feminine characters show an estimated US bra size in the Breast controls and the Measure panel. It uses the direct-underbust rounded even band convention and the bust-minus-underbust inch difference to estimate cup size, based on [this sizing guide](https://www.hourglasslingerie.net/pages/size-guide). This is a rough garment-sizing reference, not a fit assessment; brands and garment shapes vary. The readout is omitted for characters below age 18 and for neutral/male morphs.
+
+## v0.06 — editable body measurements
+
+The Measure tab has numeric target fields for height and the twenty MakeHuman
+measurement landmarks, with inches/centimeters and separate live actual values.
+Enter any subset and press **Apply targets**; for garment sizing enter bust and
+underbust together. The bounded solver adjusts the original measurement morphs
+and matches the measured rest mesh to the requested dimensions (0.2 cm
+tolerance). With the optional torso assistance enabled, it can also adjust
+torso width/depth and breast size when needed. Unfilled dimensions are not
+locked, and later manual morph changes may alter the measurements again.
+If a requested combination is not reached, the UI highlights the unmatched
+targets and shows the actual dimensions rather than reporting a false match.
+The resulting modifiers are saved through the existing JSON project format.
+The Measure panel also offers **Undo last fit** to restore the previous morphs
+without resetting the rest of the character.
