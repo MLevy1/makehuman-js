@@ -390,3 +390,26 @@ point. The default photo ring diameter is 30 CSS pixels, adjustable from
 18 to 48 in Camera → Landmark fit. Projected mesh markers are teal and
 smaller unless selected; photo marks are amber. Marker size affects the
 display only, not the fit, landmark coordinates or export.
+
+### Reference Studio v0.06 — independent skeletal reference poses
+
+Use **Fit camera & pose** in Camera or in the expanded preview. Mark a minimum
+of four visible landmarks; more points spanning the torso, head and visible
+limbs improve fitting. Camera-only fitting remains available and preserves the
+current pose. Each reference stores its own camera and joint rotations. Manual
+pose controls allow independent pelvis, spine, neck, head, collar, upper arm,
+elbow, thigh and knee adjustments; Reset pose returns only that view to rest.
+Undo last fit restores both the prior camera and prior pose.
+
+The fitting uses the bundled MakeHuman skinning rig. A bounded, regularized
+inverse-kinematics fit minimizes projected landmark error using the original
+bone lengths. A single photo does not uniquely determine depth or joint twist;
+the solver favors moderate rotations and cannot infer unmarked anatomy,
+perspective, or collision constraints. Joint limits are approximate. Inspect
+the overlay and manually refine the pose before changing body proportions.
+Each render restores the neutral rig afterward: body sliders, measurements,
+OBJ, saved Character Studio JSON and canonical orthographic exports are
+unaffected by reference poses. The original reference images remain local.
+
+Run `node studio/reference/pose-fit.test.mjs` after installing the studio
+dependencies to test full and cropped pose fitting on the actual hierarchy.

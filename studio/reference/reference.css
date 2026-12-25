@@ -45,3 +45,9 @@ nav{grid-template-columns:repeat(4,minmax(0,1fr))}.camera-check{display:flex;gap
  .workspace.expanded .work-footer{padding:3px 6px}
  .workspace.expanded .expanded-mark{padding:3px 6px}
 }
+@media(max-width:600px){
+ .expanded-mark{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .expanded-mark select{grid-column:1/-1;width:100%}
+ .expanded-mark #expanded-cancel:not([hidden]){grid-column:1/-1}
+ .expanded-mark button{padding-inline:5px;font-size:12px}
+}
