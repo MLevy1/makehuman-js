@@ -3,6 +3,7 @@ import { cp, mkdir, rm, readFile, writeFile, rename } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import {generateAlignedSkin} from './generate-aligned-skin.mjs';
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex').slice(0,16);
@@ -18,5 +19,7 @@ await writeFile(join(dist,styleName),style);
 const html=await readFile(join(dir,'index.html'),'utf8');
 await writeFile(join(dist,'index.html'),html.replace('./app.js','./'+appName).replace('./studio.css','./'+styleName));
 await cp(join(modules,'makehuman-data/public/data'),join(dist,'data'),{recursive:true});
+await generateAlignedSkin(join(dist,'data','skins'));
 await writeFile(join(dist,'.nojekyll'),'');
 console.log('Character Studio ready in studio/dist:',appName,styleName);
+

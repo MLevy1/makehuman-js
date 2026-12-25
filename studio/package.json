@@ -6,6 +6,7 @@
     "fflate": "0.8.2",
     "lodash": "4.17.21",
     "makehuman-data": "0.0.2",
+    "pngjs": "7.0.0",
     "qs": "6.14.0",
     "three": "0.82.1",
     "tween": "0.9.0"

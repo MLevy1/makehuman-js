@@ -282,3 +282,17 @@ Use Orbit or Pan in the preview to choose the single-finger/mouse drag action.
 Two-finger dragging pans while pinching zooms; a mouse can also pan using
 Shift-drag, right-drag or middle-drag. Fit recenters the preview. Resizing or
 expanding the measurements dock preserves your current camera target.
+
+### v0.13.3 — aligned female skin
+
+The female starting preset and initial skin use a corrected 2048 × 2048
+diffuse atlas derived from the original bundled 512 × 512 female texture.
+The build generates it using a small, feathered inverse warp around the
+two measured UV landmarks. All other areas are resampled without shifting.
+The vertex positions, UVs, morphs, and asset binding are unchanged.
+Upsampling does not recover missing photographic detail.
+
+Appearance > Skin provides both the aligned skin and the original 512 px
+skin. Previously saved projects retain their selected skin; choose the aligned
+option and save again to upgrade an existing character without resetting shape.
+Body hair and Export skin PNG use the selected skin as their base.

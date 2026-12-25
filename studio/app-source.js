@@ -11,6 +11,7 @@ import {steps as buildSteps,stepEntries,stepFor,measurementDelta} from './build-
 import {LayerFitter,normalizeLayerState,defaults as layerDefaults} from './layer-stack.js';
 import {buildSymmetryPairs,applySymmetricModifier} from './symmetry.js';
 import {panDelta} from './preview-navigation.js';
+import {ORIGINAL_SKIN as originalFemaleSkin,ALIGNED_SKIN as alignedFemaleSkin} from './skin-alignment.mjs';
 import {BodyHairPainter,hairRegions,defaultBodyHair,normalizeBodyHair} from './body-hair.js';
 
 const $ = id => document.getElementById(id);
@@ -19,7 +20,8 @@ const title = s => String(s).replace(/\.json$/,'').replace(/([a-z])([A-Z])/g,'$1
 const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['Torso','Torso'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['library','Assets'],['layers','Layers'],['pose','Pose'],['measurements','Measure']];
 let modifierCatalog=[],symmetryPairs=new Map(),symmetryEnabled=true;
 let navigationMode='orbit';
-let human, renderer, scene, camera, current='build', loaded=false, busy=false, skin=resources.defaultSkin, pose='', focus='body', theta=0, phi=0, radius=40, cx=0, cy=10, cz=0, bodyHeight=16, centerY=10, activeControls=[];
+const skinChoices=[alignedFemaleSkin,...resources.skins.filter(p=>p!==alignedFemaleSkin)];
+let human, renderer, scene, camera, current='build', loaded=false, busy=false, skin=alignedFemaleSkin, pose='', focus='body', theta=0, phi=0, radius=40, cx=0, cy=10, cz=0, bodyHeight=16, centerY=10, activeControls=[];
 const assets = resources.proxies.filter(p=>!p.startsWith('genitals/'));
 const library=new AssetLibrary();let libraryError='',importReport=null,libraryFilter='',libraryMode='installed';
 const essentials=new Set(assets.filter(k=>/^(eyes|eyebrows|eyelashes|teeth|tongue)\//.test(k)&&/Low-Poly|eyebrow010|eyelashes01|Teeth_Base|tongue01/.test(k)||/male_casualsuit01|female_casualsuit01|female_top_01|ShortJeans|Tightjeans|shoes01|shoes02|Tank_Top_01|short01|bob02|long01|ponytail01|afro01|glasses/.test(k)));
@@ -41,7 +43,7 @@ function scheduleLayerFit(){if(layerDirty||lastLayerBake===human.targets.lastmor
 
 const viewport=$('viewport');
 const presets={
- female:{gender:0,skin:'young_caucasian_female/young_caucasian_female.json',assets:[]},
+ female:{gender:0,skin:alignedFemaleSkin,assets:[]},
  neutral:{gender:.5,skin:'default.json',assets:[]},
  male:{gender:1,skin:'young_caucasian_male/young_caucasian_male.json',assets:[]}
 };
@@ -287,7 +289,8 @@ function renderBodyHair(){
 }
 async function action(fn,msg){if(busy)return;setBusy(true);try{await fn();refreshLayers();status(msg);}catch(e){console.error(e);status('Could not complete: '+(e.message||'asset unavailable'),'error');}finally{setBusy(false);renderPanel();}}
 function renderAppearance(){
- const r=details('Skin');select(r,'Skin texture',resources.skins.map(p=>[p,title(p.split('/').pop())]),skin,v=>action(()=>changeSkin(v),'Skin updated'));
+ const r=details('Skin');select(r,'Skin texture',skinChoices.map(p=>[p,p===alignedFemaleSkin?'Young Caucasian Female · Aligned (2048 px)':p===originalFemaleSkin?'Young Caucasian Female · Original (512 px)':title(p.split('/').pop())]),skin,v=>action(()=>changeSkin(v),'Skin updated'));
+ r.append(make('p','preview-note','Aligned skin corrects the original female texture landmarks. Existing projects keep their selected skin; switch here to compare.'));
  renderBodyHair();
  const link=make('button','primary','Open asset library');link.onclick=()=>showTab('library');r.append(link);
  const imported=human.proxies.children.filter(p=>p.visible&&recordId(p.key));
@@ -415,7 +418,7 @@ function setupUI(){
  $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
  $('save').onclick=()=>{download('character.json',JSON.stringify({format:'character-studio-1',symmetry:symmetryEnabled,skin,pose,hairColor,bodyHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Project saved');};
  $('load').onclick=()=>$('file').click();
- $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);await changeSkin(resources.skins.includes(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);layerEntries=[];for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};
+ $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);await changeSkin(skinChoices.includes(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);layerEntries=[];for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};
  $('export').onclick=()=>{try{flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}};
  $('retry').onclick=()=>location.reload();
  showTab(current);
@@ -423,7 +426,7 @@ function setupUI(){
 async function start(){
  setupCamera();setupUI();
  stage('Loading base mesh','Preparing the 3D model and materials.');
- human=new Human({...resources,baseUrl:'./data/'});scene.add(human);
+ human=new Human({...resources,defaultSkin:skin,baseUrl:'./data/'});scene.add(human);
  await human.loadModel();try{await library.open();}catch(e){libraryError='Local storage unavailable: '+e.message;}bodyHairPainter=new BodyHairPainter(human.mesh.geometry);bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();
  dimensions();fit('body');renderer.render(scene,camera);
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
