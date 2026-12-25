@@ -139,3 +139,74 @@ export function fitCameraAndPose(rig,observations,which,frame,initialCamera,init
  if(best.rms>before)return {state:{...initialCamera},pose:start,before,rms:before,poseFit:true,noImprovement:true};
  return {...best,before,poseFit:true,nearLimit:order.some(i=>Math.min(best.pose[i]-rig.params[i].min,rig.params[i].max-best.pose[i])<1.1)};
 }
+
+// Interactive IK: the selected joint has priority; camera, shape, and photo
+// observations are never modified. Limit the solve to the relevant body chain.
+const dragChain=key=>{
+ const side=key[0]==='l'?'L':'R';
+ if(key==='crown'||key==='nose')return ['neck01','head'];
+ if(key.endsWith('-shoulder'))return ['clavicle.'+side,'spine02'];
+ if(key.endsWith('-elbow'))return ['upperarm01.'+side,'clavicle.'+side];
+ if(key.endsWith('-wrist'))return ['upperarm01.'+side,'lowerarm01.'+side];
+ if(key.endsWith('-hip'))return ['root'];
+ if(key.endsWith('-knee'))return ['upperleg01.'+side];
+ if(key.endsWith('-ankle'))return ['upperleg01.'+side,'lowerleg01.'+side];
+ return [];
+};
+export function beginLandmarkDrag(rig,key,which,frame,camera,pose=[],markedKeys=[]){
+ if(!rig.points[key])return null;
+ const chain=dragChain(key),indices=rig.params.map((p,i)=>chain.includes(p.joint)?i:-1).filter(i=>i>=0);
+ if(!indices.length)return null;
+ const start=zeroPose(rig).map((_,i)=>pose[i]||0),points=posedPoints(rig,start);
+ const project=k=>projectPoint(points[k],which,camera,frame);
+ return {rig,key,which,frame:{...frame},camera:{...camera},start,indices,origin:project(key),
+  anchors:[...new Set(markedKeys)].filter(k=>k!==key&&points[k]).map(k=>({key:k,point:project(k),weight:.035}))};
+}
+function linearSolve(a,b){
+ const n=b.length;
+ for(let i=0;i<n;i++){
+  let k=i;for(let j=i+1;j<n;j++)if(Math.abs(a[j][i])>Math.abs(a[k][i]))k=j;
+  [a[i],a[k]]=[a[k],a[i]];[b[i],b[k]]=[b[k],b[i]];
+  if(Math.abs(a[i][i])<1e-12)return null;
+  for(let j=i+1;j<n;j++){const f=a[j][i]/a[i][i];for(let h=i;h<n;h++)a[j][h]-=f*a[i][h];b[j]-=f*b[i];}
+ }
+ const x=Array(n).fill(0);for(let i=n-1;i>=0;i--){let v=b[i];for(let j=i+1;j<n;j++)v-=a[i][j]*x[j];x[i]=v/a[i][i];}return x;
+}
+export function dragLandmark(session,target,previous=session.start){
+ const {rig,key,which,camera,frame,start,indices,anchors}=session;
+ const scale=Math.max(1,frame.ppm*camera.zoom),pose=start.slice();
+ for(const i of indices)pose[i]=clamp(previous[i]??start[i],rig.params[i].min,rig.params[i].max);
+ const goals=[{key,point:target,weight:1},...anchors],prior=.0012;
+ function evaluate(v){
+  const pts=posedPoints(rig,v),res=[];
+  for(const g of goals){const p=projectPoint(pts[g.key],which,camera,frame),w=Math.sqrt(g.weight)/scale;res.push((p.x-g.point.x)*w,(p.y-g.point.y)*w);}
+  for(const i of indices)res.push((v[i]-start[i])*prior);
+  return {res,cost:res.reduce((s,x)=>s+x*x,0)};
+ }
+ let best=evaluate(pose);
+ for(let iter=0;iter<6;iter++){
+  const j=indices.map(i=>{
+   const old=pose[i],p=rig.params[i],v=old+.4<=p.max?old+.4:old-.4;pose[i]=v;const r=evaluate(pose).res;pose[i]=old;return r.map((x,k)=>(x-best.res[k])/(v-old));
+  });
+  const a=j.map((v,i)=>j.map((w,k)=>v.reduce((s,x,t)=>s+x*w[t],0)+(i===k?.00004:0)));
+  const b=j.map(v=>-v.reduce((s,x,t)=>s+x*best.res[t],0)),delta=linearSolve(a,b);
+  if(!delta)break;
+  let improved=false;
+  for(const factor of [1,.5,.25]){
+   const candidate=pose.slice();indices.forEach((i,k)=>{const p=rig.params[i];candidate[i]=clamp(pose[i]+clamp(delta[k],-25,25)*factor,p.min,p.max);});
+   const trial=evaluate(candidate);
+   if(trial.cost<best.cost-1e-10){indices.forEach(i=>pose[i]=candidate[i]);best=trial;improved=true;break;}
+  }
+  if(!improved){
+   // Escape a straight-chain singularity or a clamped direction.
+   let choice=null;
+   for(const i of indices)for(const sign of [-1,1]){
+    const candidate=pose.slice(),p=rig.params[i];candidate[i]=clamp(pose[i]+sign*6,p.min,p.max);const trial=evaluate(candidate);
+    if(trial.cost<(choice?.trial.cost??best.cost)-1e-10)choice={candidate,trial};
+   }
+   if(!choice)break;indices.forEach(i=>pose[i]=choice.candidate[i]);best=choice.trial;
+  }
+ }
+ const projected=projectPoint(posedPoints(rig,pose)[key],which,camera,frame);
+ return {pose,projected,error:Math.hypot(projected.x-target.x,projected.y-target.y)};
+}

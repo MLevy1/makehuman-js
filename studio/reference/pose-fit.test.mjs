@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import THREE from 'three';
-import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose} from './pose-fit.js';
+import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark} from './pose-fit.js';
 import {projectPoint,fitCamera,defaultCamera} from './camera-fit.js';
 
 // Test the actual MakeHuman joint hierarchy rather than a simplified stick figure.
@@ -34,3 +34,20 @@ for(const subset of [Object.keys(landmarks),['crown','nose','l-shoulder','r-shou
  assert(result.pose.every((v,i)=>v>=rig.params[i].min&&v<=rig.params[i].max));
 }
 console.log('Rig rotations, bone lengths, neutral restoration, full and cropped pose fits passed');
+
+// Interactive target is reachable by the local limb chain; fixed camera
+// and opposite shoulder must not move. Repeat through a side projection.
+for(const which of ['front','side']){
+ const start=zeroPose(rig),targetPose=start.slice(),index=rig.params.findIndex(p=>p.joint==='lowerarm01.L'&&p.label==='Flex');
+ targetPose[index]=35;
+ const goal=projectPoint(posedPoints(rig,targetPose)['l-wrist'],which,cam,frame);
+ const session=beginLandmarkDrag(rig,'l-wrist',which,frame,cam,start,['l-elbow','r-shoulder','r-wrist','l-hip']);
+ const initial=Math.hypot(session.origin.x-goal.x,session.origin.y-goal.y);
+ const r=dragLandmark(session,goal);
+ console.log(which+' wrist: '+initial.toFixed(2)+' px → '+r.error.toFixed(2)+' px');
+ assert(r.error<Math.max(1,initial*.12));assert.deepEqual(session.camera,cam);
+ assert.deepEqual(posedPoints(rig,r.pose)['r-shoulder'],neutral['r-shoulder']);
+ assert.deepEqual(start,zeroPose(rig));
+ assert(r.pose.every((v,i)=>v>=rig.params[i].min&&v<=rig.params[i].max));
+}
+console.log('Interactive landmark drags passed');

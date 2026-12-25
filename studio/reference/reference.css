@@ -51,3 +51,7 @@ nav{grid-template-columns:repeat(4,minmax(0,1fr))}.camera-check{display:flex;gap
  .expanded-mark #expanded-cancel:not([hidden]){grid-column:1/-1}
  .expanded-mark button{padding-inline:5px;font-size:12px}
 }
+.view-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}
+.view-actions button{white-space:nowrap}
+.view-actions button[hidden]{display:none}
+@media(max-width:600px){.view-actions button{font-size:11px;padding:4px 7px}}

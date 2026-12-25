@@ -413,3 +413,21 @@ unaffected by reference poses. The original reference images remain local.
 
 Run `node studio/reference/pose-fit.test.mjs` after installing the studio
 dependencies to test full and cropped pose fitting on the actual hierarchy.
+
+### Reference Studio v0.07 — direct landmark dragging
+
+With a photo open, tap **Drag mesh** above the preview (also available in the
+expanded view). Grab a teal mesh ring and drag it toward the matching amber
+photo mark. The existing rig updates continuously, with the camera, image
+registration, photo observations and neutral body shape held fixed. Dragging
+empty space still pans; two fingers still pan/zoom. **Undo** restores the
+previous pose. Turn Drag mesh off or choose a photo landmark to place new amber
+marks as before.
+
+The local IK solver prioritizes the dragged point, softly preserves other
+marked points and rotates the relevant skeletal chain within the existing
+joint limits. A white target ring shows the requested location during a drag.
+Residual error is reported when a target lies beyond the reachable range.
+True depth and twist are not determined by one image; use the manual pose
+controls for those corrections. Dragging does not stretch bones, change
+measurements, deform the neutral exported geometry or move other references.
