@@ -104,3 +104,26 @@ modest overall build adjustment can improve the fit of ribcage dimensions;
 turn it off to avoid changing the weight morph. Tape targets within 0.5 cm
 are considered matched; contour is only an approximation, and missed
 dimensions and shape constraints are reported separately.
+
+## v0.09 — separate chest geometry and breast fullness
+
+Bust and underbust now use a horizontal, taut-tape approximation across
+the central torso mesh section, not the original sloping ruler paths.
+The bust plane follows the two front breast landmarks; the underbust plane
+follows the paired lower breast-fold landmarks. When a section cannot be
+computed, the original ruler provides a fallback. The same measurement is
+used in the solver and readouts; values in older projects may therefore
+change even with identical modifiers.
+
+The adult feminine fitter selects a native breast fullness from the
+requested bust-minus-underbust difference (an artistic calibration, not
+an anatomical or garment-volume standard), then fits the frame around
+that shape. Fine-fitting can change the chosen fullness by at most 0.04.
+A near-limit torso morph is reported rather than silently implying that
+the resulting shape is anatomically exact. Breast fullness is visible
+beside the measurements, and can still be refined manually.
+
+On the default female preset the local browser test measured approximately
+37.1/33.9 inches with fullness 0.41 for 34C, and 39.1/33.9 inches with
+fullness 0.63 for 34DD. These are geometric tests, not validated garment
+fits or proof of photorealistic contour.

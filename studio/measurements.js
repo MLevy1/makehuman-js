@@ -1,3 +1,4 @@
+import {chestSection,chestKeys,tapeLength} from './chest-section.js';
 // Measurement landmarks adapted from MakeHuman's Ruler class (Marc Flerackers,
 // Copyright MakeHuman Team 2001-2020, AGPL-3.0-or-later).
 // Source: https://github.com/makehumancommunity/makehuman/blob/master/makehuman/plugins/0_modeling_a_measurement.py
@@ -18,12 +19,13 @@ export function getBodyIndices(geometry) {
  for (const f of geometry.faces) if ((f.oldMaterialIndex ?? f.materialIndex) === 0) {set.add(f.a);set.add(f.b);set.add(f.c);}
  return [...set];
 }
-export function measureMesh(vertices, bodyIndices) {
+export function measureMesh(vertices, bodyIndices, geometry) {
  const result = {};
  let min=Infinity,max=-Infinity;
  for(const i of bodyIndices) {const y=vertices[i].y;min=Math.min(min,y);max=Math.max(max,y);}
  result.height = (max-min)*10;
  for(const [key, indices] of Object.entries(paths)){
+  if(geometry&&chestKeys.has(key)){const coord=(i,a)=>a===0?vertices[i].x:a===1?vertices[i].y:vertices[i].z;const tape=tapeLength(chestSection(geometry),key,coord);if(Number.isFinite(tape)){result[key]=tape*10;continue;}}
   if(indices.some(i=>!vertices[i])) {result[key]=NaN;continue;}
   let length=0;
   for(let i=1;i<indices.length;i++) length+=vertices[indices[i-1]].distanceTo(vertices[indices[i]]);

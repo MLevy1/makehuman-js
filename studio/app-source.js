@@ -41,7 +41,7 @@ function refreshMeasurements(force=false){
  const bake=human.targets.lastmorphTargetInfluences;
  if(!force&&lastMeasurementBake===bake)return;
  lastMeasurementBake=bake;
- measurements=measureMesh(human.mesh.geometry.vertices,bodyIndices);
+ measurements=measureMesh(human.mesh.geometry.vertices,bodyIndices,human.mesh.geometry);
  profile=estimateProfile(human.factors,measurements);
  const height=$('height-readout');height.hidden=false;height.textContent=metric(measurements.height)+' · '+heightImperial(measurements.height);
  updateMeasurementLabels();
@@ -119,6 +119,7 @@ function renderMeasurements(){
  };
  const basic=[['height','Height'],['bust-circ',isFemale?'Bust':'Chest'],['underbust-circ','Underbust'],['waist-circ','Waist'],['hips-circ','Hips']];
  makeList(form,'',basic);braReadout(form);
+ if(isFemale){const shape=make('div','fit-fullness');slider(shape,{mod:'breast/BreastSize',label:'Breast fullness'});form.append(shape);}
  const mode=make('label','fit-option fit-build'),allow=make('input');allow.type='checkbox';allow.checked=fitState.allowBuild;allow.onchange=()=>fitState.allowBuild=allow.checked;mode.append(allow,make('span','','Allow modest overall build adjustments for a more natural chest fit'));if(isFemale)form.append(mode);
  const actions=make('div','fit-actionbar'),primary=make('button','primary','Apply targets');primary.type='submit';
  const secondary=make('div','fit-secondary'),clear=make('button','subtle','Clear targets'),undo=make('button','subtle','Undo last fit'),reset=make('button','subtle','Reset fit');for(const b of [clear,undo,reset])b.type='button';secondary.append(clear,undo,reset);actions.append(primary,secondary);form.append(actions,result);
@@ -129,7 +130,7 @@ function renderMeasurements(){
  reset.onclick=()=>{if(!hasEntries(fitState.baseline))return;restoreFitValues(fitState.baseline);fitState.baseline={};fitState.last={};fitState.targets={};fitState.notice='Measurement fit reset. Other character edits are retained.';fitState.missed=[];renderPanel();status('Measurement fit reset');};
  const advanced=make('details','group fit-advanced');advanced.open=fitState.advanced;advanced.ontoggle=()=>fitState.advanced=advanced.open;advanced.append(make('summary','','More measurements & shape controls'));const ar=make('div','rows');
  if(isFemale){
-  const sub=make('h3','measure-heading','Breast shape');ar.append(sub);slider(ar,{mod:'breast/BreastSize',label:'Breast fullness'});slider(ar,{mod:'breast/BreastFirmness',label:'Breast firmness'});slider(ar,{mod:'breast/breast-point-min|max',label:'Breast pointiness'});slider(ar,{mod:'breast/breast-volume-vert-up|down',label:'Vertical volume distribution'});
+  const sub=make('h3','measure-heading','Breast shape');ar.append(sub);slider(ar,{mod:'breast/BreastFirmness',label:'Breast firmness'});slider(ar,{mod:'breast/breast-point-min|max',label:'Breast pointiness'});slider(ar,{mod:'breast/breast-volume-vert-up|down',label:'Vertical volume distribution'});
   const keepLabel=make('label','fit-option'),keep=make('input');keep.type='checkbox';keep.checked=fitState.keepFullness;keep.onchange=()=>fitState.keepFullness=keep.checked;keepLabel.append(keep,make('span','','Keep my chosen breast fullness when applying targets'));ar.append(keepLabel);
  }
  const basicKeys=new Set(basic.map(([k])=>k));for(const [label,rows] of measureGroups){const extra=rows.filter(([k])=>!basicKeys.has(k));if(extra.length)makeList(ar,label,extra);}
@@ -146,9 +147,10 @@ function renderMeasurements(){
    if(fitResult.changed.length){fitState.last=fitResult.previous;for(const [k,v] of Object.entries(fitResult.previous))if(!Object.hasOwn(fitState.baseline,k))fitState.baseline[k]=v;}
    const missed=inputs.filter(i=>Object.hasOwn(goals,i.dataset.target)&&Math.abs(measurements[i.dataset.target]-goals[i.dataset.target])>fitTolerance);
    fitState.missed=missed.map(i=>i.dataset.target);missed.forEach(i=>i.classList.add('fit-missed'));
-   let notice=missed.length?'Best shape-aware fit. '+missed.map(i=>i.dataset.label).join(', ')+' differ slightly or exceed the available range. Compare the live values.':'Targets matched within '+fitTolerance+' cm.';
+   let notice=missed.length?'Best shape-aware fit. '+missed.map(i=>i.dataset.label).join(', ')+': requested measurements not reached. Compare the live values.':'Targets matched within '+fitTolerance+' cm.';
    if(fitResult.changed.includes('macrodetails-universal/Weight'))notice+=' Overall build was adjusted.';
    if(fitResult.shapeMiss)notice+=' Breast contour is approximate.';
+   if(fitResult.frameExtreme)notice+=' Ribcage adjustment is near the available morph range; consider a different starting build.';
    if(fitResult.bandMiss)notice+=' Underbust could not be kept fixed.';
    fitState.notice=notice;result.textContent=notice;
    status(missed.length||fitResult.shapeMiss||fitResult.bandMiss?'Closest shape-aware fit':'Measurement targets applied');
@@ -294,4 +296,3 @@ async function start(){
  function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();renderer.render(scene,camera);human.onAfterRender();}frame();
 }
 start().catch(fail);
-

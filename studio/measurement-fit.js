@@ -1,5 +1,6 @@
 // Fit the original MakeHuman modifiers within their own supported ranges.
 import {paths} from './measurements.js';
+import {chestSection,chestKeys,tapeLength} from './chest-section.js';
 
 const names={
  'bust-circ':'bust','underbust-circ':'underbust','waist-circ':'waist','hips-circ':'hips',
@@ -19,7 +20,8 @@ export const fitTolerance=0.5; // cm, independent of selected display units
 export function makeEvaluator(human,bodyIndices,keys){
  const vertices=human.mesh.geometry.vertices, influences=human.morphTargetInfluences;
  const data=human.targets.targetData,stride=vertices.length*3;
- const landmarkPath=k=>k==='breast-projection'?[8471,1799,1892]:k==='height'?bodyIndices:paths[k];
+ const section=keys.some(k=>chestKeys.has(k))?chestSection(human.mesh.geometry):null;
+ const landmarkPath=k=>chestKeys.has(k)?[...section.indices,...paths[k]]:k==='breast-projection'?[8471,1799,1892]:k==='height'?bodyIndices:paths[k];
  const indices=[...new Set(keys.flatMap(landmarkPath))];
  const offsets=new Map(indices.map((i,j)=>[i,j*3]));
  const positions=new Float64Array(indices.length*3);
@@ -41,7 +43,10 @@ export function makeEvaluator(human,bodyIndices,keys){
   const dist=(a,b)=>Math.hypot(positions[a]-positions[b],positions[a+1]-positions[b+1],positions[a+2]-positions[b+2]);
   for(const {key,p} of landmarks){
    let length=0;
-   if(key==='breast-projection'){
+   if(chestKeys.has(key)){
+    length=tapeLength(section,key,(i,a)=>positions[offsets.get(i)+a]);
+    if(!Number.isFinite(length)){const ring=paths[key].map(i=>offsets.get(i));for(let i=1;i<ring.length;i++)length=(i===1?0:length)+dist(ring[i-1],ring[i]);if(ring[0]!==ring.at(-1))length+=dist(ring.at(-1),ring[0]);}
+   }else if(key==='breast-projection'){
     length=(positions[p[0]+2]+positions[p[1]+2])/2-positions[p[2]+2];
    }else if(key==='height'){
     let lo=Infinity,hi=-Infinity;
@@ -65,62 +70,33 @@ export function fitMeasurements(human,bodyIndices,goals,{allowTorso=true,keepFul
  const chest=Object.hasOwn(goals,'bust-circ')||Object.hasOwn(goals,'underbust-circ');
  const anatomical=female&&chest;
  const hasBust=Object.hasOwn(goals,'bust-circ'),hasBand=Object.hasOwn(goals,'underbust-circ');
- let desiredVolume=null,desiredBuild=null;
- if(anatomical){
-  const measure=makeEvaluator(human,bodyIndices,['bust-circ','underbust-circ','breast-projection']);
-  const old=measure(),b=controls['breast/BreastSize'],oldSize=b.getValue();
-  const band=goals['underbust-circ']??old['underbust-circ'];
-  const bust=goals['bust-circ']??old['bust-circ'];
-  const w=controls['macrodetails-universal/Weight'],anchor=Number.isFinite(buildAnchor)?buildAnchor:w.getValue();
-  desiredBuild=allowBuild?Math.max(w.min,Math.min(w.max,anchor+Math.max(-.12,Math.min(.15,(band-old['underbust-circ'])/100)))):anchor;
-  let projection=old['breast-projection'];
-  if(hasBust&&!keepFullness){
-   // Calibrate to the native chest of this character (age, body type, other
-   // shape settings retained). This also repairs flattened v0.06 fits.
-   const chestControls=[modifierFor('bust-circ'),modifierFor('underbust-circ'),...torsoHelpers];
-   const snapshot=chestControls.map(k=>[k,controls[k].getValue()]);
-   try{
-    for(const k of chestControls)controls[k].setValue(controls[k].defaultValue);
-    const native=measure();
-    // A larger requested ribcage can use a modest whole-body build change.
-    // Calibrate against the pre-fit build, not the already-fitted tape size.
-    const weight=controls['macrodetails-universal/Weight'],oldWeight=weight.getValue();
-    if(allowBuild){weight.setValue(anchor);const baseBand=measure()['underbust-circ'];weight.setValue(oldWeight);measure();desiredBuild=Math.max(weight.min,Math.min(weight.max,anchor+Math.max(-.12,Math.min(.15,(band-baseBand)/100))));}
-    // Sister sizes approximate similar cup volume at different band sizes.
-    // Mapping each volume step to a native slider increment is a design
-    // heuristic, not a physical bra-volume equation or a sizing standard.
-    const volumeIndex=(b,u)=>Math.round(u/5.08)+Math.round((b-u)/2.54);
-    desiredVolume=Math.max(b.min,Math.min(b.max,b.defaultValue+0.14*(volumeIndex(bust,band)-volumeIndex(native['bust-circ'],native['underbust-circ']))));
-    b.setValue(desiredVolume);projection=measure()['breast-projection'];
-   }finally{for(const [k,v] of snapshot)controls[k].setValue(v);}
-  }else desiredVolume=oldSize;
-  goals={...goals,'breast-projection':projection};
-  if(hasBust&&!hasBand)goals['underbust-circ']=band;
- }
+ const volume='breast/BreastSize', bandKey=modifierFor('underbust-circ'), bustKey=modifierFor('bust-circ'), weightKey='macrodetails-universal/Weight';
+ const oldChest=anatomical?makeEvaluator(human,bodyIndices,['bust-circ','underbust-circ','breast-projection'])():null;
+ if(anatomical&&hasBust&&!hasBand)goals={...goals,'underbust-circ':oldChest['underbust-circ']};
  const keys=Object.keys(goals);
- const primary=keys.filter(k=>!anatomical||!['bust-circ','underbust-circ','breast-projection'].includes(k)).map(modifierFor);
- if(anatomical){if(allowBuild&&allowTorso)primary.push('macrodetails-universal/Weight');if(hasBust&&!keepFullness)primary.push('breast/BreastSize');primary.push(modifierFor('underbust-circ'));if(hasBust)primary.push(modifierFor('bust-circ'));if(allowTorso)primary.push(...torsoHelpers.slice(0,2));}
+ const primary=keys.filter(k=>!anatomical||!['bust-circ','underbust-circ'].includes(k)).map(modifierFor);
+ const frame=anatomical?[bandKey,...(hasBust&&!keepFullness?[bustKey]:[]),...(allowTorso?torsoHelpers.slice(0,2):[]),...(allowBuild&&allowTorso?[weightKey]:[])]:[];
+ if(anatomical)primary.push(...frame,...(hasBust&&!keepFullness?[volume]:[]));
  const dedicated=[...new Set(primary)].filter(k=>controls[k]);
  const helper=!anatomical&&allowTorso&&chest?torsoHelpers.slice(0,2).filter(k=>controls[k]):[];
- const all=[...new Set([...dedicated,...helper])];
+ const all=[...new Set([...dedicated,...helper,...(anatomical&&hasBust&&!keepFullness?[bustKey]:[])])];
  const original=Object.fromEntries(all.map(k=>[k,controls[k].getValue()]));
- // Penalize large regional deformation rather than treating every solution
- // with the same tape values as equally plausible.
- const priors=anatomical?Object.fromEntries(all.map(k=>{
-  const c=controls[k],local=k.startsWith('measure/measure-bust')||k.startsWith('measure/measure-underbust');
-  const frame=k.startsWith('torso/torso-scale'),build=k==='macrodetails-universal/Weight',volume=k==='breast/BreastSize';
-  const strength=local?3.5:frame?2.5:build?16.0:volume?10.0:k.startsWith('breast/')?2.0:0;
-  return [k,{center:local||frame?c.defaultValue:build&&desiredBuild!==null?desiredBuild:volume&&desiredVolume!==null?desiredVolume:original[k],strength}];
- }).filter(([,p])=>p.strength>0)):{};
+ const weightAnchor=Number.isFinite(buildAnchor)?buildAnchor:original[weightKey];
+ const desiredBuild=anatomical&&allowBuild?Math.max(weightAnchor-.12,Math.min(weightAnchor+.15,original[weightKey]+((goals['underbust-circ']??oldChest['underbust-circ'])-oldChest['underbust-circ'])/115)):weightAnchor;
+ const priors=anatomical?Object.fromEntries(frame.map(k=>{
+  const c=controls[k],strength=k===bandKey?6:k===bustKey?8:k===weightKey?25:4;
+  return [k,{center:k===weightKey?desiredBuild:c.defaultValue,strength}];
+ })): {};
  const penaltyKeys=Object.keys(priors);
- const bounds=k=>{const m=controls[k];if(k==='macrodetails-universal/Weight'){const a=Number.isFinite(buildAnchor)?buildAnchor:original[k];return {min:Math.max(m.min,Math.min(original[k],a-.12)),max:Math.min(m.max,Math.max(original[k],a+.15))};}return m;};
+ const bounds=k=>{const m=controls[k];if(k===weightKey){return {min:Math.max(m.min,Math.min(original[k],weightAnchor-.12)),max:Math.min(m.max,Math.max(original[k],weightAnchor+.15))};}return m;};
  const evaluate=makeEvaluator(human,bodyIndices,keys);
- function residuals(m){return [...keys.map(k=>(m[k]-goals[k])*(k==='breast-projection'?3:2.5)),...penaltyKeys.map(k=>(controls[k].getValue()-priors[k].center)*priors[k].strength)];}
+ let activeKeys=keys, activePenalties=penaltyKeys;
+ function residuals(m){return [...activeKeys.map(k=>(m[k]-goals[k])*5),...activePenalties.map(k=>(controls[k].getValue()-priors[k].center)*priors[k].strength)];}
  let measured=evaluate(),score=0;
  function loss(){measured=evaluate();return residuals(measured).reduce((s,r)=>s+r*r,0);}
- if(desiredVolume!==null&&dedicated.includes('breast/BreastSize'))controls['breast/BreastSize'].setValue(desiredVolume);
+
  score=loss();
- const done=()=>keys.every(k=>Math.abs(measured[k]-goals[k])<=fitTolerance)&&!anatomical;
+ const done=()=>!anatomical&&keys.every(k=>Math.abs(measured[k]-goals[k])<=fitTolerance);
  function coordinate(k){
   const m=controls[k],initial=m.getValue(),{min,max}=bounds(k);
   let best=initial,bestScore=score;
@@ -145,7 +121,7 @@ export function fitMeasurements(human,bodyIndices,goals,{allowTorso=true,keepFul
  // circumferences, so a coordinated change can improve a fit that no single
  // slider can improve on its own.
  function joint(list){
-  if(list.length<2||keys.length<2)return;
+  if(list.length<2||activeKeys.length+activePenalties.length<2)return;
   const values=list.map(k=>controls[k].getValue()),baseline=evaluate();
   const residual=residuals(baseline).map(v=>-v),before=score;
   const jac=list.map((k,j)=>{
@@ -186,10 +162,35 @@ export function fitMeasurements(human,bodyIndices,goals,{allowTorso=true,keepFul
   }
  }
  try{
-  sweep(dedicated,16);
-  if(helper.length&&keys.some(k=>Math.abs(measured[k]-goals[k])>fitTolerance))sweep([...helper,...dedicated],10);
+  if(anatomical){
+   const other=dedicated.filter(k=>!frame.includes(k)&&k!==volume);
+   if(other.length){activeKeys=keys.filter(k=>!['bust-circ','underbust-circ'].includes(k));activePenalties=[];score=loss();sweep(other,8);}
+   if(hasBust&&!keepFullness){
+    // A cup difference is not a volume measurement; this is a shape-design
+    // calibration only. Establish native breast fullness first, then fit the
+    // underlying frame around it. Keep the native morph responsible for fine fit.
+    const difference=(goals['bust-circ']-goals['underbust-circ'])/2.54;
+    const preferred=Math.max(.05,Math.min(.90,.10+.11*difference));
+    controls[volume].setValue(preferred);
+    controls[bustKey].setValue(controls[bustKey].defaultValue);
+    activeKeys=['underbust-circ','bust-circ'];activePenalties=penaltyKeys;score=loss();
+    sweep(frame,10);
+    // Permit only a small change to the chosen native fullness, and only
+    // when both tape measurements benefit. Never flatten it to chase a number.
+    const old=controls[volume].getValue(),baselineScore=score;
+    let best=old,bestScore=baselineScore;
+    for(const d of [-.04,-.02,.02,.04]){const v=Math.max(0,Math.min(1,preferred+d));controls[volume].setValue(v);const value=loss();if(value<bestScore){best=v;bestScore=value;}}
+    controls[volume].setValue(best);score=loss();sweep(frame,5);
+   }else{
+    activeKeys=['underbust-circ'];activePenalties=penaltyKeys;score=loss();sweep(frame,10);
+   }
+  }else{
+   sweep(dedicated,16);
+   if(helper.length&&keys.some(k=>Math.abs(measured[k]-goals[k])>fitTolerance))sweep([...helper,...dedicated],10);
+  }
   const changed=all.filter(k=>Math.abs(controls[k].getValue()-original[k])>1e-5);
-  return {measured:evaluate(),shapeMiss:anatomical&&Math.abs(measured['breast-projection']-goals['breast-projection'])>0.2,shapeTarget:goals['breast-projection'],bandMiss:anatomical&&hasBust&&!hasBand&&Math.abs(measured['underbust-circ']-goals['underbust-circ'])>fitTolerance,desiredVolume,changed,previous:Object.fromEntries(changed.map(k=>[k,original[k]]))};
+  const frameExtreme=anatomical&&frame.some(k=>k!==weightKey&&Math.abs(controls[k].getValue())>=.9);
+  return {measured:evaluate(),frameExtreme,shapeMiss:anatomical&&hasBust&&!keepFullness&&Math.abs(evaluate()['bust-circ']-goals['bust-circ'])>fitTolerance,bandMiss:anatomical&&hasBust&&!hasBand&&Math.abs(evaluate()['underbust-circ']-goals['underbust-circ'])>fitTolerance,changed,previous:Object.fromEntries(changed.map(k=>[k,original[k]]))};
  }catch(e){
   for(const k of all)controls[k].setValue(original[k]);
   throw e;
