@@ -47,3 +47,8 @@
 .hair-custom{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .hair-custom label{display:flex;align-items:center;gap:8px;font-size:12px}
 .hair-custom input[type=color]{width:40px;height:32px;padding:2px;cursor:pointer;border:1px solid var(--line);background:#191e25;border-radius:5px}
+.bra-sizing{background:#191e25;border:1px solid #3b444e;border-radius:8px;padding:8px 10px;margin:7px 0}
+.bra-sizing[hidden]{display:none}
+.bra-size-line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.bra-value{font-size:19px;font-weight:650;color:#c7ece3}
+.bra-sizing .metric-alt{display:block;margin-top:3px}

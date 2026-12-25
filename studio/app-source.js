@@ -5,6 +5,7 @@ import modeling from 'makehuman-data/src/json/sliders/modeling_sliders.json';
 import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial,heightImperial} from './measurements.js';
 import {estimateProfile,profileDisplay} from './character-profile.js';
 import {hairSwatches,validHairColor,recolorHair} from './hair-color.js';
+import {estimateBraSize} from './bra-sizing.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
@@ -36,8 +37,17 @@ function updateMeasurementLabels(){
   const key=e.dataset.measure,n=measurements[key];
   e.textContent=e.dataset.units==='imperial'?(key==='height'?heightImperial(n):imperial(n)):metric(n);
  });
+ const femaleAdult=human?.factors?.getGender()<.5&&human.factors.getAgeYears()>=18;
+ const bra=femaleAdult?estimateBraSize(measurements['bust-circ'],measurements['underbust-circ']):null;
+ document.querySelectorAll('[data-bra-size]').forEach(e=>{e.textContent=bra||'—';e.closest('.bra-sizing').hidden=!femaleAdult;});
  document.querySelectorAll('[data-profile]').forEach(e=>{e.textContent=profileDisplay(e.dataset.profile,profile,e.dataset.alt==='true');});
  const notice=document.getElementById('profile-note');if(notice)notice.textContent=profile.adult===false?'Age comes from the age morph. Weight and body-fat estimates are unavailable below age 20.':'Age follows the age morph; weight projects MakeHuman’s weight factor at the measured height. Body fat is a rough adult height/waist estimate, not measured tissue composition.';
+}
+function braReadout(parent){
+ const row=make('div','bra-sizing');
+ const label=make('span','metric-label','Est. bra size (US)');const val=make('strong','bra-value');val.dataset.braSize='true';
+ const inline=make('div','bra-size-line');inline.append(label,val);row.append(inline,make('small','metric-alt','Approximate garment size; varies by brand.'));
+ parent.append(row);
 }
 function profileCards(parent,full=false){
  const grid=make('div','profile-grid'+(full?' profile-full':''));
@@ -76,7 +86,7 @@ function renderMeasurements(){
   const h=make('h3','measure-heading',label);section.append(h);
   const list=make('div','measure-list');
   for(const [key,label] of rows){const row=make('div','measure-row');row.append(make('span','measure-name',label));const a=make('strong','measure-cm'),b=make('span','measure-inch');a.dataset.measure=key;b.dataset.measure=key;b.dataset.units='imperial';row.append(a,b);list.append(row);}
-  section.append(list);
+  section.append(list);if(label==='Torso')braReadout(section);
  }
  $('panel').append(section);
 }
@@ -180,10 +190,10 @@ function renderPanel(){
  if(!q&&current==='Macro modelling')renderSummary();
  if(q||modeling[current]){
  const source=q?Object.entries(modeling):[[current,modeling[current]]];
- for(const [g,data] of source)for(const [group,defs] of Object.entries(data.modifiers)){
+ for(const [g,data] of source){const entries=Object.entries(data.modifiers);if(g==='Torso'&&!q)entries.unshift(['Breast',modeling.Gender.modifiers.Breast]);for(const [group,defs] of entries){
  const matches=defs.filter(d=>human.modifiers.children[d.mod]&&(!q||[g,group,d.label,d.mod].join(' ').toLowerCase().includes(q)));
- if(matches.length){const r=details(q?g+' / '+group:group,q||group===Object.keys(data.modifiers)[0]);matches.forEach(d=>slider(r,d));}
- }
+ if(matches.length){const r=details(q?g+' / '+group:group,q||group===Object.keys(data.modifiers)[0]||group==='Breast');if(group==='Breast')braReadout(r);matches.forEach(d=>slider(r,d));}
+ }}
  if(!activeControls.length)$('panel').append(make('p','empty','No matching modifiers.'));sync();
  }else if(current==='appearance')renderAppearance();
  else if(current==='measurements')renderMeasurements();

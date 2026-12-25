@@ -49,3 +49,7 @@ The Body and Measure panels include age, projected weight in kg/lb, and estimate
 ## v0.04 — hair color
 
 Appearance → Hair provides natural-color swatches, a custom color picker and an Original color reset. Texture recoloring uses the original hair image's brightness variation and exact alpha channel so darker hair can be lightened without losing its transparency. Hair assets with baked-in ornaments may recolor those details too. Color persists when changing hairstyles and is saved in the existing JSON project; older projects open with original colors. Starting presets reset color. The base-mesh OBJ export still excludes hair.
+
+## v0.05 — breast controls and garment sizing
+
+The existing breast morph sliders are accessible from both **Torso → Breast** and **Details → Breast**. Search results continue to show each modifier only once. Adult feminine characters show an estimated US bra size in the Breast controls and the Measure panel. It uses the direct-underbust rounded even band convention and the bust-minus-underbust inch difference to estimate cup size, based on [this sizing guide](https://www.hourglasslingerie.net/pages/size-guide). This is a rough garment-sizing reference, not a fit assessment; brands and garment shapes vary. The readout is omitted for characters below age 18 and for neutral/male morphs.
