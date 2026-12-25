@@ -374,3 +374,19 @@ independently measured physical height.
 both visible. A canceled calibration preserves existing calibration and
 landmarks. Each photo can use a different approach. Camera fitting and
 photo registration do not modify character geometry or canonical exports.
+
+### Reference Studio v0.05 — larger phone previews
+
+On narrow portrait screens the initial view is a single reference, with
+more space devoted to the preview and a separately scrolling settings
+region. All views remains available. Each preview has an **Expand** button
+to temporarily fill the browser viewport; choose landmarks and fit the
+camera from the expanded view without returning to the sidebar. Close the
+view (or press Escape) to return to the normal layout. Zoom, pan, reference
+marks, camera and mesh state are preserved.
+
+Landmarks now use screen-space rings with a crosshair at the exact marked
+point. The default photo ring diameter is 30 CSS pixels, adjustable from
+18 to 48 in Camera → Landmark fit. Projected mesh markers are teal and
+smaller unless selected; photo marks are amber. Marker size affects the
+display only, not the fit, landmark coordinates or export.

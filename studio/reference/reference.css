@@ -5,3 +5,43 @@ nav{grid-template-columns:repeat(4,minmax(0,1fr))}.camera-check{display:flex;gap
 .view-zoom span{font-size:11px;color:#bccbd3;min-width:35px;text-align:center;font-variant-numeric:tabular-nums}
 .view canvas{cursor:grab}.view canvas:active{cursor:grabbing}.navigation-hint{color:#9ab7b1}
 @media(max-width:790px) and (orientation:portrait){.view-zoom{padding:2px;gap:3px}.view-zoom button{min-width:25px;min-height:27px;padding:2px 4px;font-size:11px}.view-zoom span{min-width:26px;font-size:10px}.navigation-hint{display:none}}
+
+/* Keep the image large on small touch screens. The sidebar scrolls as one
+   region, rather than reserving a tall fixed settings header above it. */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.expanded-mark{display:flex;align-items:center;gap:6px;padding:6px 9px;border-top:1px solid var(--line);flex:none}
+.expanded-mark[hidden]{display:none}
+.expanded-mark select{min-width:0;flex:1}
+.workspace.expanded{position:fixed;inset:0;height:100%;height:100dvh;z-index:10;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.workspace.expanded [data-layout=all]{display:none}
+.view-zoom .expand-button{margin-left:auto}
+.view-zoom{justify-content:flex-start}
+.view-zoom button:first-child{margin-left:auto}
+.single .view canvas{width:100%;height:100%;max-width:100%;object-fit:contain}
+@media(max-width:790px) and (orientation:portrait){
+ html,body{height:100%;height:100dvh}
+ header{padding:6px 8px;gap:4px;flex-wrap:wrap}
+ .brand{flex:1 0 auto}
+ .brand strong{font-size:14px}
+ .brand small{display:block;font-size:9px}
+ .header-actions{flex:1 0 auto;gap:4px;justify-content:flex-end}
+ .header-actions a,.header-actions button{min-height:30px;padding:4px 6px;font-size:10px}
+ main{grid-template-rows:minmax(0,65%) minmax(0,1fr)}
+ aside{display:block;overflow:auto;min-height:0;overscroll-behavior:contain}
+ .panel{overflow:visible}
+ .work-footer{gap:4px 8px;justify-content:space-between;align-items:center}
+ .work-footer #calibration-summary{display:none}
+ .work-footer label{font-size:10px}
+ .work-footer input[type=range]{width:84px}
+ .view-foot{min-height:30px}
+ .view-zoom button{min-height:30px}
+ .view-zoom .expand-button{padding-inline:8px}
+ .expanded .view-zoom button{min-height:35px;font-size:12px}
+ .expanded .view-head button,.expanded .view-foot button{min-height:32px}
+}
+@media(max-height:480px) and (orientation:landscape){
+ .workspace.expanded .toolbar{padding:3px 6px}
+ .workspace.expanded .view-head,.workspace.expanded .view-foot{padding:3px 6px}
+ .workspace.expanded .work-footer{padding:3px 6px}
+ .workspace.expanded .expanded-mark{padding:3px 6px}
+}
