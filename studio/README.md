@@ -172,3 +172,44 @@ it as the base-color texture in other 3D software. The overlays are painted
 detail, not individual hair geometry. Region masks are artistic
 approximations; upsampling a source skin does not create additional
 underlying skin detail.
+
+
+## v0.12 — extensible asset library
+
+The **Assets** tab separates **Installed**, **Built-in**, and **On character**.
+The Appearance tab offers a smaller curated wardrobe plus visible
+attachments; the complete previous built-in collection remains available
+under Assets → Built-in, so old character projects are not broken. Bundled
+assets are still served on demand from the existing package.
+
+Import a MakeHuman/MPFB ZIP pack or select the .mhclo, OBJ, .mhmat and
+referenced diffuse texture together. ZIP packs can contain multiple
+attachments; each is validated separately with a readable skipped-item
+report. The importer checks the hm08 base reference indices, mapping length,
+OBJ indices, texture references and UVs. The original file headers
+(including author/license) are retained. The library links to the community
+asset-pack download page; downloads are initiated by the user, rather than
+scraping the repository.
+
+Imported attachments use the engine's base-vertex fitting mechanism with
+per-axis offset scaling where provided, body-vertex skin-weight transfer
+and existing body-face deletion masks. The original UV coordinates and
+diffuse material are preserved; no independent rig is generated. The
+material importer supports basic diffuse color/image, opacity and specular
+settings, not the full MPFB shader, extra bone weights, material variants,
+normal/displacement maps or hair grooms. Full replacement .proxy meshes,
+standalone skin materials, and other non-attachment formats are not imported.
+Compatibility checks are not a guarantee of a perfect garment fit.
+
+Library assets are persisted in browser IndexedDB. **Backup library**
+downloads a ZIP of the source files; import it again to recover the library,
+including after changing devices. Projects reference stable imported asset
+IDs, and opening a project with missing assets reports the missing dependency
+before changing the character. Keep the backup with project JSON. Local
+storage can be cleared by Safari; do not rely on it as the only copy.
+Imports are limited to 180 MB of supported files unpacked and 32 MB per
+file; extract a smaller subset of very large packs. No files are uploaded.
+
+The existing OBJ export still exports the base mesh, not the layered
+character. Layer ordering, garment-on-garment collision/clearance, baking
+and final animation export are intentionally deferred to subsequent releases.

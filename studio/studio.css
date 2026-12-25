@@ -87,3 +87,22 @@
 .body-hair-color-row button{margin-left:auto}
 .body-hair-actions{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 8px}
 .body-hair-actions button{flex:1;white-space:normal;font-size:12px}
+
+
+/* Asset library */
+.asset-library{display:flex;flex-direction:column;gap:12px}
+.asset-library h2{margin:0;font-size:1.1rem}
+.asset-toolbar,.asset-modes{display:flex;gap:8px;flex-wrap:wrap}
+.asset-toolbar button,.asset-modes button{flex:1;min-height:42px}
+.asset-modes .selected{background:#345451;color:#c5ede4;border-color:#6ba89e}
+.asset-link{color:#a3ded2;text-decoration:underline;align-self:flex-start;font-size:.9rem}
+.asset-library .preview-note{margin:0}
+.asset-search{width:100%;min-height:42px;background:#181d23;border:1px solid #49505b;border-radius:8px;padding:10px;color:inherit;font:inherit}
+.asset-list{display:flex;flex-direction:column;gap:6px}
+.asset-row{display:flex;align-items:center;gap:8px;padding:10px;background:#252b33;border:1px solid #3c444e;border-radius:9px}
+.asset-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.asset-info small{color:#a3abb8;font-size:.75rem}
+.asset-row>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.asset-row button{min-height:36px;white-space:nowrap}
+.asset-report,.asset-warning{border:1px solid #665749;border-radius:8px;padding:10px;background:#292622;font-size:.85rem;overflow-wrap:anywhere}
+.asset-report p{margin:8px 0 0;color:#e1c1a5}
