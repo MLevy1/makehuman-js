@@ -269,3 +269,16 @@ use the original base mesh and selected skin with no attached proxies
 or Assets. Existing project files still restore their saved visible and
 hidden layers. The Reset shape command continues to retain the current
 wardrobe.
+
+### v0.13.2 — symmetric adjustment and preview navigation
+
+Symmetry is on for new characters. Matching left/right morph controls adjust
+together in either direction, including individual slider resets. Turn
+Symmetry off for independent adjustments. The switch does not alter existing
+geometry; projects preserve both their individual slider values and the switch.
+Older projects open without changing their saved shape.
+
+Use Orbit or Pan in the preview to choose the single-finger/mouse drag action.
+Two-finger dragging pans while pinching zooms; a mouse can also pan using
+Shift-drag, right-drag or middle-drag. Fit recenters the preview. Resizing or
+expanding the measurements dock preserves your current camera target.

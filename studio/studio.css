@@ -137,3 +137,15 @@
 .layer-fit{padding-top:7px}.layer-fit .slider{padding:6px 0}
 .layer-check{display:flex;gap:8px;align-items:center;min-height:35px;font-size:13px}
 .layer-check input{accent-color:var(--accent);width:18px;height:18px}
+
+/* Linked bilateral controls and touch-friendly preview navigation. */
+.editor-head{gap:8px}.editor-actions{display:flex;gap:5px;align-items:center}
+#symmetry[aria-pressed="true"]{background:#36544f;border-color:#669f92;color:#c8f1e8}
+.symmetry-linked{display:none;margin-left:6px;color:#8ddac8;font-size:10px;font-weight:600;white-space:nowrap}
+.symmetry-enabled .symmetry-linked{display:inline}
+.preview-navigation{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:5px;z-index:2;max-width:100%;pointer-events:none}
+.preview-modes{display:flex;gap:3px;padding:3px;border:1px solid #424a55;background:#171c23de;border-radius:9px;pointer-events:auto}
+.preview-modes button{min-height:34px;padding:5px 14px;font-size:12px;background:transparent;border:0}
+.preview-modes button.selected{background:#3b4d52;color:#b7eddf}
+.preview-navigation .viewhint{position:static;transform:none;padding:5px 10px}
+@media(max-width:720px) and (orientation:portrait){.preview-navigation{bottom:4px;gap:2px}.preview-modes button{min-height:29px;padding:4px 12px}.editor-actions .subtle{padding:4px 7px}}

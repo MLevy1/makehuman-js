@@ -9,14 +9,17 @@ import {estimateBraSize} from './bra-sizing.js';
 import {AssetLibrary,readAssetFiles,inspectFiles,libraryKey,recordId,LocalProxy} from './asset-library.js';
 import {steps as buildSteps,stepEntries,stepFor,measurementDelta} from './build-workflow.js';
 import {LayerFitter,normalizeLayerState,defaults as layerDefaults} from './layer-stack.js';
+import {buildSymmetryPairs,applySymmetricModifier} from './symmetry.js';
+import {panDelta} from './preview-navigation.js';
 import {BodyHairPainter,hairRegions,defaultBodyHair,normalizeBodyHair} from './body-hair.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
 const title = s => String(s).replace(/\.json$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
 const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['Torso','Torso'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['library','Assets'],['layers','Layers'],['pose','Pose'],['measurements','Measure']];
-let modifierCatalog=[];
-let human, renderer, scene, camera, current='build', loaded=false, busy=false, skin=resources.defaultSkin, pose='', focus='body', theta=0, phi=0, radius=40, cy=10, bodyHeight=16, centerY=10, activeControls=[];
+let modifierCatalog=[],symmetryPairs=new Map(),symmetryEnabled=true;
+let navigationMode='orbit';
+let human, renderer, scene, camera, current='build', loaded=false, busy=false, skin=resources.defaultSkin, pose='', focus='body', theta=0, phi=0, radius=40, cx=0, cy=10, cz=0, bodyHeight=16, centerY=10, activeControls=[];
 const assets = resources.proxies.filter(p=>!p.startsWith('genitals/'));
 const library=new AssetLibrary();let libraryError='',importReport=null,libraryFilter='',libraryMode='installed';
 const essentials=new Set(assets.filter(k=>/^(eyes|eyebrows|eyelashes|teeth|tongue)\//.test(k)&&/Low-Poly|eyebrow010|eyelashes01|Teeth_Base|tongue01/.test(k)||/male_casualsuit01|female_casualsuit01|female_top_01|ShortJeans|Tightjeans|shoes01|shoes02|Tank_Top_01|short01|bob02|long01|ponytail01|afro01|glasses/.test(k)));
@@ -152,7 +155,7 @@ function setupLiveDock(){
 }
 
 async function applyPreset(key){
- const p=presets[key];layerEntries=[];layerDirty=true;lastImpact=null;bodyHair=defaultBodyHair();await setHairColor(null);human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
+ const p=presets[key];symmetryEnabled=true;syncSymmetryUI();layerEntries=[];layerDirty=true;lastImpact=null;bodyHair=defaultBodyHair();await setHairColor(null);human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
  human.setPose();pose='';
  await changeSkin(p.skin);
  for(const item of human.proxies.children)if(item.visible&&!p.assets.includes(item.key))await toggle(item.key,false);
@@ -163,7 +166,7 @@ function status(message,kind='ready'){ $('status').textContent=message; $('statu
 function stage(t,m){ $('loading-title').textContent=t;$('loading-message').textContent=m;status(t,'');}
 function fail(e){ console.error(e);$('loading').hidden=false;stage('Unable to start',String(e?.message||e));$('loading').querySelector('.spinner').hidden=true;$('retry').hidden=false;status('Loading failed','error'); }
 function cameraUpdate(){
- const c=Math.cos(phi);camera.position.set(Math.sin(theta)*c*radius,cy+Math.sin(phi)*radius,Math.cos(theta)*c*radius);camera.lookAt(new THREE.Vector3(0,cy,0));
+ const c=Math.cos(phi);camera.position.set(cx+Math.sin(theta)*c*radius,cy+Math.sin(phi)*radius,cz+Math.cos(theta)*c*radius);camera.lookAt(new THREE.Vector3(cx,cy,cz));
 }
 function dimensions(){
  const geom=human.mesh.geometry;geom.computeBoundingBox();
@@ -172,26 +175,38 @@ function dimensions(){
 }
 function fit(which=focus){
  focus=which;if(!human?.mesh)return;dimensions();
- cy=focus==='head'?centerY+bodyHeight*.34:centerY;
+ cx=cz=0;cy=focus==='head'?centerY+bodyHeight*.34:centerY;
  const h=focus==='head'?bodyHeight*.42:bodyHeight*(viewport.clientHeight<450?1.42:1.23);
  radius=h/(2*Math.tan(camera.fov*Math.PI/360))/Math.min(1,camera.aspect);
  phi=0;cameraUpdate();
  document.querySelectorAll('[data-focus]').forEach(b=>b.classList.toggle('selected',b.dataset.focus===focus));
 }
-function resize(){if(!renderer)return;const {clientWidth:w,clientHeight:h}=viewport;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);if(loaded)fit();}
+function resize(){if(!renderer)return;const {clientWidth:w,clientHeight:h}=viewport;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);}
 function setupCamera(){
  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(35,1,.1,500);
  scene.add(new THREE.HemisphereLight(0xffffff,0x7b8491,.68));
  for(const [x,y,z,int] of [[12,18,25,.55],[-18,8,10,.25],[0,20,-18,.40]]){ const l=new THREE.DirectionalLight(0xffffff,int);l.position.set(x,y,z);scene.add(l); }
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});renderer.setClearColor(0x272d36);renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.75));viewport.appendChild(renderer.domElement);
  resize();new ResizeObserver(resize).observe(viewport);
- const cv=renderer.domElement;let pointers=new Map();
+ const cv=renderer.domElement;const pointers=new Map();
  const snap=()=>Array.from(pointers.values());
- cv.addEventListener('pointerdown',e=>{if(!loaded)return;cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);});
+ const pan=(dx,dy)=>{const [x,y,z]=panDelta(dx,dy,theta,phi,radius,camera.fov,viewport.clientHeight);cx+=x;cy+=y;cz+=z;};
+ const setNav=mode=>{navigationMode=mode;cv.style.cursor=mode==='pan'?'move':'grab';document.querySelectorAll('[data-nav-mode]').forEach(b=>{const selected=b.dataset.navMode===mode;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));});$('viewhint').textContent=mode==='pan'?'Drag to pan · Pinch or scroll to zoom':'Drag to orbit · Two-finger pan / pinch';};
+ document.querySelectorAll('[data-nav-mode]').forEach(b=>b.onclick=()=>setNav(b.dataset.navMode));setNav(navigationMode);
+ cv.addEventListener('contextmenu',e=>e.preventDefault());
+ cv.addEventListener('pointerdown',e=>{if(!loaded)return;cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});});
  cv.addEventListener('pointermove',e=>{
- if(!pointers.has(e.pointerId))return;const before=snap(),old=pointers.get(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);const after=snap();
- if(before.length===1){theta-=(e.clientX-old[0])*.008;phi=Math.max(-1.2,Math.min(1.2,phi+(e.clientY-old[1])*.008));document.querySelectorAll('[data-view]').forEach(b=>b.classList.remove('selected'));}
- else if(before.length===2){const d=a=>Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]);radius=Math.max(1,Math.min(bodyHeight*10,radius*d(before)/Math.max(1,d(after))));}
+ if(!pointers.has(e.pointerId))return;
+ const before=snap(),old=pointers.get(e.pointerId);pointers.set(e.pointerId,{...old,x:e.clientX,y:e.clientY});const after=snap();
+ if(before.length===1){
+  const dx=e.clientX-old.x,dy=e.clientY-old.y;
+  if(navigationMode==='pan'||old.pan||e.shiftKey)pan(dx,dy);
+  else{theta-=dx*.008;phi=Math.max(-1.2,Math.min(1.2,phi+dy*.008));document.querySelectorAll('[data-view]').forEach(b=>b.classList.remove('selected'));}
+ }else if(before.length===2){
+  const dist=a=>Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
+  radius=Math.max(1,Math.min(bodyHeight*10,radius*Math.max(1,dist(before))/Math.max(1,dist(after))));
+  pan((after[0].x+after[1].x-before[0].x-before[1].x)/2,(after[0].y+after[1].y-before[0].y-before[1].y)/2);
+ }
  cameraUpdate();
  });
  for(const evt of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(evt,e=>pointers.delete(e.pointerId));
@@ -199,7 +214,8 @@ function setupCamera(){
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{theta={front:0,side:Math.PI/2,back:Math.PI,three:Math.PI/4}[b.dataset.view];phi=0;cameraUpdate();document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('selected',el===b));});
  document.querySelectorAll('[data-focus]').forEach(b=>b.onclick=()=>fit(b.dataset.focus));$('fit').onclick=()=>fit();
 }
-function setBusy(v){busy=v;for(const id of ['reset','load','save','export'])$(id).disabled=!loaded||v; $('search').disabled=!loaded||v;document.querySelectorAll('#panel input,#panel select,#panel button,#tabs button').forEach(e=>e.disabled=v);}
+function setBusy(v){busy=v;for(const id of ['reset','load','save','export','symmetry'])$(id).disabled=!loaded||v; $('search').disabled=!loaded||v;document.querySelectorAll('#panel input,#panel select,#panel button,#tabs button').forEach(e=>e.disabled=v);}
+function syncSymmetryUI(){const b=$('symmetry');b.textContent='Symmetry: '+(symmetryEnabled?'On':'Off');b.setAttribute('aria-pressed',String(symmetryEnabled));document.querySelector('.editor').classList.toggle('symmetry-enabled',symmetryEnabled);}
 function sync(){for(const {m,input,out} of activeControls){const val=m.getValue();if(Number.isFinite(val)){if(Math.abs(Number(input.value)-val)>0.00001)input.value=val;const display=val.toFixed(3);if(out.textContent!==display)out.textContent=display;}}}
 function details(label,open=true){const d=make('details','group');d.open=open;d.append(make('summary','',title(label)));const r=make('div','rows');d.append(r);$('panel').append(d);return r;}
 function slider(parent,def){
@@ -207,6 +223,7 @@ function slider(parent,def){
  const row=make('div','slider'),top=make('div','slider-top'), label=make('label','',def.label||title(def.mod.split('/').pop().split('|')[0])),out=make('output'),reset=make('button','','Reset'),input=make('input');
  reset.type='button';input.type='range';input.min=m.min;input.max=m.max;input.step=(m.max-m.min)/200;input.id='modifier-'+activeControls.length;label.htmlFor=input.id;input.setAttribute('aria-label',label.textContent);
  row.dataset.mod=def.mod;row.title=def.mod;
+ if(symmetryPairs.has(def.mod)){row.dataset.symmetryPartner=symmetryPairs.get(def.mod);label.append(make('span','symmetry-linked','Linked'));}
  top.append(label,out,reset);row.append(top,input);
  if(def.endpoints){const ends=make('div','slider-ends');ends.append(make('span','',def.endpoints[0]),make('span','',def.endpoints[1]));row.append(ends);}
  let impact=null,baseline=null;
@@ -217,11 +234,11 @@ function slider(parent,def){
  function showImpact(changes){if(!impact)return;impact.hidden=false;impact.textContent=changes.length?'Last adjustment: '+changes.slice(0,3).map(d=>(measureNames[d.key]||d.key)+' '+(d.delta>0?'+':'')+d.delta.toFixed(1)+' cm').join(' · '):'Last adjustment: no measured change ≥ 0.05 cm';}
  function measureImpact(){if(!impact||!baseline)return;const changes=measurementDelta(baseline,measurements);lastImpact={mod:def.mod,changes};document.querySelectorAll('.slider-impact').forEach(e=>e.hidden=true);showImpact(changes);baseline=null;}
  parent.append(row);activeControls.push({m,input,out});
- // Commit one modifier per animation frame; refresh dependent controls too.
- let raf=0;function apply(v){m.setValue(v);sync();status('Shape modified');}
+ // Commit the selected modifier and its optional peer per frame.
+ let raf=0;function apply(v,reset=false){applySymmetricModifier(human.modifiers.children,symmetryPairs,def.mod,v,symmetryEnabled,reset);sync();status('Shape modified');}
  input.oninput=()=>{if(impact&&!baseline)baseline={...measurements};out.textContent=Number(input.value).toFixed(3);if(!raf)raf=requestAnimationFrame(()=>{raf=0;apply(Number(input.value));});};
  input.onchange=()=>{if(impact&&!baseline)baseline={...measurements};if(raf){cancelAnimationFrame(raf);raf=0;}apply(Number(input.value));flush();measureImpact();};
- reset.onclick=()=>{if(impact)baseline={...measurements};if(raf)cancelAnimationFrame(raf);raf=0;apply(m.defaultValue);flush();measureImpact();};
+ reset.onclick=()=>{if(impact)baseline={...measurements};if(raf)cancelAnimationFrame(raf);raf=0;apply(m.defaultValue,true);flush();measureImpact();};
 }
 function select(parent,label,options,value,onChange){const field=make('label','field');field.append(make('span','',label));const s=make('select');for(const [v,l] of options){const o=make('option','',l);o.value=v;s.append(o);}s.value=value;field.append(s);parent.append(field);s.onchange=()=>onChange(s.value);return s;}
 const proxy = key => human.proxies.children.find(p=>p.key===key);
@@ -393,11 +410,12 @@ function download(name,content,type){const u=URL.createObjectURL(new Blob([conte
 function flush(){human.targets.lastBake=0;human.onBeforeRender();refreshMeasurements(true);refreshLayers(true);}
 function setupUI(){
  for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
+ syncSymmetryUI();$('symmetry').onclick=()=>{symmetryEnabled=!symmetryEnabled;syncSymmetryUI();status(symmetryEnabled?'Symmetric adjustments enabled':'Independent adjustments enabled');};
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
  $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
- $('save').onclick=()=>{download('character.json',JSON.stringify({format:'character-studio-1',skin,pose,hairColor,bodyHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Project saved');};
+ $('save').onclick=()=>{download('character.json',JSON.stringify({format:'character-studio-1',symmetry:symmetryEnabled,skin,pose,hairColor,bodyHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Project saved');};
  $('load').onclick=()=>$('file').click();
- $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);await changeSkin(resources.skins.includes(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);layerEntries=[];for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};
+ $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);await changeSkin(resources.skins.includes(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);layerEntries=[];for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';human.setPose(pose||undefined);flush();},'Project opened');};
  $('export').onclick=()=>{try{flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}};
  $('retry').onclick=()=>location.reload();
  showTab(current);
@@ -409,7 +427,7 @@ async function start(){
  await human.loadModel();try{await library.open();}catch(e){libraryError='Local storage unavailable: '+e.message;}bodyHairPainter=new BodyHairPainter(human.mesh.geometry);bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();
  dimensions();fit('body');renderer.render(scene,camera);
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
- await human.loadTargets();human.modifiers.reset();modifierCatalog=buildModifierCatalog(human.modifiers.children);if(modifierCatalog.some(d=>d.category==='other')){const button=make('button','','Other');button.dataset.key='other';button.onclick=()=>showTab('other');$('tabs').insertBefore(button,$('tabs').querySelector('[data-key=appearance]'));}flush();setupLiveDock();
+ await human.loadTargets();human.modifiers.reset();modifierCatalog=buildModifierCatalog(human.modifiers.children);symmetryPairs=buildSymmetryPairs(human.modifiers.children);if(modifierCatalog.some(d=>d.category==='other')){const button=make('button','','Other');button.dataset.key='other';button.onclick=()=>showTab('other');$('tabs').insertBefore(button,$('tabs').querySelector('[data-key=appearance]'));}flush();setupLiveDock();
  loaded=true;$('loading').hidden=true;setBusy(false);showTab(current);fit();status('Ready');
  function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();renderer.render(scene,camera);human.onAfterRender();}frame();
 }

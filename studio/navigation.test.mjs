@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {buildSymmetryPairs,applySymmetricModifier} from './symmetry.js';
+import {panDelta} from './preview-navigation.js';
+const mod=(defaultValue=0)=>({min:-1,max:1,defaultValue,value:defaultValue,setValue(v){this.value=v;}});
+const left='armslegs/l-upperarm-scale-horiz-decr|incr',right=left.replace('/l-','/r-');
+const m={[left]:mod(),[right]:mod(),'torso/scale':mod(),'eyes/l-only':mod()};
+const pairs=buildSymmetryPairs(m);
+assert.equal(pairs.size,2);assert.equal(pairs.get(left),right);assert.equal(pairs.get(right),left);
+applySymmetricModifier(m,pairs,left,.4,true);assert.equal(m[right].value,.4);
+applySymmetricModifier(m,pairs,right,-.3,true);assert.equal(m[left].value,-.3);
+applySymmetricModifier(m,pairs,left,.6,false);assert.equal(m[right].value,-.3);
+applySymmetricModifier(m,pairs,left,0,true,true);assert.equal(m[right].value,0);
+const delta=panDelta(100,50,0,0,20,35,600);assert.ok(delta[0]<0&&delta[1]>0&&Math.abs(delta[2])<1e-10);
+const side=panDelta(100,0,Math.PI/2,0,20,35,600);assert.ok(Math.abs(side[0])<1e-10&&side[2]>0);
+console.log('Symmetric sliders and camera pan axes passed');
