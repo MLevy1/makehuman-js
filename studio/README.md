@@ -69,3 +69,19 @@ targets and shows the actual dimensions rather than reporting a false match.
 The resulting modifiers are saved through the existing JSON project format.
 The Measure panel also offers **Undo last fit** to restore the previous morphs
 without resetting the rest of the character.
+
+## v0.07 — shape-aware bust fitting
+
+Adult feminine bust targets now include a separate chest-profile constraint
+based on the native breast-size morph and the relative forward projection
+of two breast landmarks to the central chest landmark. The projected shape
+target is calibrated from the character's native chest, using a heuristic
+sister-size volume index. It is not a measured anatomical volume or exact
+garment fit. The solver will no longer declare an entirely matched shape
+based on tape circumferences alone. Bust-only edits also attempt to preserve
+the current underbust; band-only edits retain the native fullness setting.
+When needed, the fitter can use native pointiness and vertical-volume
+distribution morphs. The Measure panel also exposes direct shape controls
+and an option to retain the current fullness setting rather than estimating
+it. When the geometry cannot achieve the intended profile, the app reports
+that limitation separately from the tape measurement error.

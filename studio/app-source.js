@@ -86,11 +86,12 @@ function renderMeasurements(){
  heading.append(units);section.append(heading,make('p','preview-note','Enter desired measurements, then apply them together. Actual dimensions are measured from the bare mesh. Unfilled fields are not held fixed.'));
  const form=make('form','measurement-form');form.noValidate=true;
  const control=make('div','fit-actions'),apply=make('button','primary','Apply targets'),clear=make('button','subtle','Clear targets');apply.type='submit';clear.type='button';
- const allowLabel=make('label','fit-option'),allow=make('input');allow.type='checkbox';allow.checked=true;allowLabel.append(allow,make('span','','Allow torso width/depth and breast-size changes if needed for chest targets'));
+ const allowLabel=make('label','fit-option'),allow=make('input');allow.type='checkbox';allow.checked=true;allowLabel.append(allow,make('span','','Allow torso width/depth adjustments for chest targets'));
+ const keepLabel=make('label','fit-option'),keep=make('input');keep.type='checkbox';keepLabel.append(keep,make('span','','Keep current breast fullness instead of estimating it from the requested size'));
  const result=make('p','fit-result');result.setAttribute('role','status');result.hidden=true;
  const undo=make('button','subtle','Undo last fit');undo.type='button';undo.hidden=true;let lastFit=null;
- undo.onclick=()=>{if(!lastFit)return;for(const [k,v] of Object.entries(lastFit))human.modifiers.children[k].setValue(v);flush();if(Object.hasOwn(lastFit,'macrodetails-height/Height'))fit(focus);lastFit=null;undo.hidden=true;form.querySelectorAll('.fit-missed').forEach(i=>i.classList.remove('fit-missed'));result.hidden=false;result.textContent='Previous shape restored.';status('Measurement fit undone');};
- control.append(apply,clear);form.append(control,undo,allowLabel,result);
+ undo.onclick=()=>{if(!lastFit)return;for(const [k,v] of Object.entries(lastFit))human.modifiers.children[k].setValue(v);flush();sync();if(Object.hasOwn(lastFit,'macrodetails-height/Height'))fit(focus);lastFit=null;undo.hidden=true;form.querySelectorAll('.fit-missed').forEach(i=>i.classList.remove('fit-missed'));result.hidden=false;result.textContent='Previous shape restored.';status('Measurement fit undone');};
+ control.append(apply,clear);form.append(control,undo,allowLabel);if(human.factors.getGender()<.5&&human.factors.getAgeYears()>=18)form.append(keepLabel);form.append(result);
  const makeRow=(list,key,label)=>{
   const row=make('div','measure-row editable-measure'),name=make('label','measure-name',label),actual=make('div','measure-actual');
   const a=make('strong','measure-cm'),b=make('span','measure-inch');a.dataset.measure=key;b.dataset.measure=key;b.dataset.units='decimal-in';actual.append(a,b);
@@ -106,7 +107,7 @@ function renderMeasurements(){
   rows.forEach(([key,label])=>makeRow(list,key,label));form.append(list);
  };
  makeList('Height',[['height','Height']]);
- for(const [label,rows] of measureGroups){makeList(label,rows);if(label==='Torso'){braReadout(form);const fitTorso=make('button','primary fit-bottom','Apply targets');fitTorso.type='submit';form.append(fitTorso);}}
+ for(const [label,rows] of measureGroups){makeList(label,rows);if(label==='Torso'){braReadout(form);if(human.factors.getGender()<.5&&human.factors.getAgeYears()>=18){const shape=make('details','group fit-shape');shape.append(make('summary','','Breast shape controls'));const r=make('div','rows');slider(r,{mod:'breast/BreastSize',label:'Breast size / fullness'});slider(r,{mod:'breast/BreastFirmness',label:'Breast firmness'});slider(r,{mod:'breast/breast-point-min|max',label:'Breast pointiness'});slider(r,{mod:'breast/breast-volume-vert-up|down',label:'Vertical volume distribution'});r.append(make('p','preview-note','Use these for contour. Apply targets again to fit measurements; select Keep current breast fullness above to retain your chosen fullness setting.'));shape.append(r);form.append(shape);}const fitTorso=make('button','primary fit-bottom','Apply targets');fitTorso.type='submit';form.append(fitTorso);}}
  const bottom=make('button','primary fit-bottom','Apply targets');bottom.type='submit';form.append(bottom);
  clear.onclick=()=>{form.querySelectorAll('[data-target]').forEach(i=>{i.value='';i.removeAttribute('aria-invalid');i.classList.remove('fit-missed');});result.hidden=true;};
  form.onsubmit=async e=>{
@@ -116,17 +117,19 @@ function renderMeasurements(){
   setBusy(true);status('Fitting measurements…','');result.textContent='Fitting measurements…';
   await new Promise(r=>setTimeout(r,32));
   try{
-   flush();const fitResult=fitMeasurements(human,bodyIndices,goals,{allowTorso:allow.checked});flush();sync();if(Object.hasOwn(goals,'height'))fit(focus);if(fitResult.changed.length){lastFit=fitResult.previous;undo.hidden=false;}
+   flush();const fitResult=fitMeasurements(human,bodyIndices,goals,{allowTorso:allow.checked,keepFullness:keep.checked});flush();sync();if(Object.hasOwn(goals,'height'))fit(focus);if(fitResult.changed.length){lastFit=fitResult.previous;undo.hidden=false;}
    const missed=inputs.filter(i=>Object.hasOwn(goals,i.dataset.target)&&Math.abs(measurements[i.dataset.target]-goals[i.dataset.target])>fitTolerance);
    missed.forEach(i=>i.classList.add('fit-missed'));
    const helped=fitResult.changed.some(k=>!k.startsWith('measure/')&&k!=='macrodetails-height/Height');
    result.textContent=missed.length?'Closest fit found; '+missed.map(i=>i.dataset.label).join(', ')+' did not reach the target. Compare the actual measurements below.':'Targets matched within 0.2 cm.';
    if(helped)result.textContent+=' Torso / breast shape controls were also adjusted.';
-   status(missed.length?'Closest measurement fit':'Measurement targets applied');
+   if(fitResult.shapeMiss)result.textContent+=' Breast contour is approximate; the intended projection could not be reached.';
+   if(fitResult.bandMiss)result.textContent+=' The existing underbust could not be held fixed.';
+   status(missed.length||fitResult.shapeMiss||fitResult.bandMiss?'Closest measurement fit':'Measurement targets applied');
   }catch(err){console.error(err);flush();result.textContent='Measurement fitting failed: '+err.message;status('Measurement fitting failed','error');}
   finally{setBusy(false);}
  };
- section.append(form,make('h3','measure-heading','Projected character profile'));profileCards(section,true);$('panel').append(section);
+ section.append(form,make('h3','measure-heading','Projected character profile'));profileCards(section,true);$('panel').append(section);sync();
 }
 async function applyPreset(key){
  const p=presets[key];await setHairColor(null);human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
@@ -182,7 +185,7 @@ function details(label,open=true){const d=make('details','group');d.open=open;d.
 function slider(parent,def){
  const m=human.modifiers.children[def.mod];if(!m||!Number.isFinite(m.min)||!Number.isFinite(m.max)||m.min===m.max)return;
  const row=make('div','slider'),top=make('div','slider-top'), label=make('label','',def.label||title(def.mod.split('/').pop().split('|')[0])),out=make('output'),reset=make('button','','Reset'),input=make('input');
- input.type='range';input.min=m.min;input.max=m.max;input.step=(m.max-m.min)/100;input.id='modifier-'+activeControls.length;label.htmlFor=input.id;input.setAttribute('aria-label',label.textContent);
+ reset.type='button';input.type='range';input.min=m.min;input.max=m.max;input.step=(m.max-m.min)/100;input.id='modifier-'+activeControls.length;label.htmlFor=input.id;input.setAttribute('aria-label',label.textContent);
  top.append(label,out,reset);row.append(top,input);parent.append(row);activeControls.push({m,input,out});
  // Commit one modifier per animation frame; refresh dependent controls too.
  let raf=0;function apply(v){m.setValue(v);sync();status('Shape modified');}
