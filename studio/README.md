@@ -213,3 +213,50 @@ file; extract a smaller subset of very large packs. No files are uploaded.
 The existing OBJ export still exports the base mesh, not the layered
 character. Layer ordering, garment-on-garment collision/clearance, baking
 and final animation export are intentionally deferred to subsequent releases.
+
+## v0.13 — guided build and editable layer stack
+
+**Build** is the new starting tab: eight optional steps (Foundation,
+Body frame, Body composition, Regional refinement, Face & details,
+Appearance, Layer assembly, Export). All 269 native modifiers appear once
+across the first five steps. The recommended grouping is curated, not a
+mathematically proven optimal order or a constraint solver. The existing
+anatomical tabs, Dimensions and All sliders remain unrestricted. The
+frame step groups torso width/depth and underbust controls before breast
+fullness in regional refinement. Each step has relevant live measurements.
+After committing or resetting a slider in Build mode, the UI reports up
+to three largest measured geometric changes from that adjustment on the
+current mesh (minimum 0.05 cm); these are observations, not predictive
+effects or a universal dependency map.
+
+**Layers** shows clothing in inner-to-outer order and separates other
+attachments. Wear an item from Assets, then move it inward or outward,
+hide/show it without losing its settings, or remove it. Surface offset
+moves the mapped garment along its averaged normals in millimeters.
+Optional clearance fitting uses a spatial index of nearby similarly
+oriented body/inner garment triangles, pushing outer vertices locally
+with a 25 mm automatic correction cap. The gap is adjustable (0–10 mm)
+and surface offset is independent (0–25 mm). 'Fit all clothing' enables
+clearance fitting for visible clothing, while resets restore the native
+mapping without accumulating displacements. Auto-fit is off by default
+to preserve existing fits. Rest-mesh fitting reapplies on committed shape
+changes. The readout reports corrected vertices and cap hits, not an exact
+triangle intersection count. It is a bounded heuristic and may leave
+intersections, especially at openings, folds, thin geometry and complex
+or heavily overlapping garments; preview from multiple angles.
+
+Project JSON retains layer order, visibility (through the active proxies
+list), offset, and clearance settings, including hidden layers. Legacy
+projects without layer records use their original assets with fitting
+disabled. Imported assets still require their library backup.
+Neither original assets nor body modifiers are edited by layer fitting.
+The OBJ export continues to be the base body only; combined bake/export,
+pose-aware collision, cloth simulation and rig integration are later work.
+
+Local smoke tests used a converted bundled tank top and the bundled male
+casual outfit. With the tank ordered inside the outfit, automatic fitting
+reduced visible clipping; a small additional offset improved it further.
+The tests also verified 269 unique guided slider controls, measured
+torso-width effects, ordering, hiding, saving, resetting and reopening.
+Synthetic geometry tests exercise signed local corrections, opposing
+normals, distance/offset limits, and repeatable fitting and reset.

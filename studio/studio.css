@@ -106,3 +106,34 @@
 .asset-row button{min-height:36px;white-space:nowrap}
 .asset-report,.asset-warning{border:1px solid #665749;border-radius:8px;padding:10px;background:#292622;font-size:.85rem;overflow-wrap:anywhere}
 .asset-report p{margin:8px 0 0;color:#e1c1a5}
+
+/* Guided build and layer fitting */
+.build-guide{border-bottom:1px solid var(--line);padding:4px 0 8px}
+.build-guide .section-heading{margin-bottom:8px}.step-count{color:var(--muted);font-size:12px}
+.build-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.build-steps button{display:flex;align-items:center;gap:7px;text-align:left;white-space:normal;line-height:1.2;min-height:42px;padding:7px;font-size:12px}
+.step-num{font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted);min-width:18px}
+.build-steps button.selected{background:#345451;color:#c8f1e8;border-color:#669f92}
+.build-steps button.selected .step-num{color:#c8f1e8}
+.build-heading h2,.layer-stack h2{font-size:16px;margin:12px 0 4px}
+.build-heading .preview-note{margin:5px 0 10px}
+.build-watch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:8px}
+.build-measure{background:#191e25;border:1px solid var(--line);border-radius:7px;padding:7px;display:flex;flex-direction:column;gap:3px}
+.build-measure small{font-size:11px;color:var(--muted)}
+.build-measure strong{font-size:14px;color:#c7ece3;font-variant-numeric:tabular-nums}
+.slider-impact{background:#1b302d;color:#b6e6d9;padding:6px 8px;font-size:11px;line-height:1.4;border-radius:6px;margin:4px 0 0}
+.build-page{display:flex;gap:8px;margin-top:14px}.build-page button{flex:1}
+.layer-stack{display:flex;flex-direction:column;gap:8px}
+.layer-stack>.preview-note{margin:0}
+.layer-body{display:flex;align-items:center;justify-content:space-between;padding:10px;border:1px dashed #56616a;border-radius:8px}
+.layer-body small,.layer-stat{color:var(--muted);font-size:11px}
+.layer-card{border:1px solid var(--line);background:#252a32;border-radius:9px;padding:9px}
+.layer-top{display:flex;align-items:center;gap:6px}
+.layer-top button{padding:5px 7px;min-height:34px}
+.layer-order{display:flex;gap:7px;margin-top:7px}
+.layer-order button{flex:1}
+.layer-options{margin-top:8px;border-top:1px solid var(--line);padding-top:7px}
+.layer-options summary{font-size:13px;cursor:pointer;color:#c7ece3}
+.layer-fit{padding-top:7px}.layer-fit .slider{padding:6px 0}
+.layer-check{display:flex;gap:8px;align-items:center;min-height:35px;font-size:13px}
+.layer-check input{accent-color:var(--accent);width:18px;height:18px}
