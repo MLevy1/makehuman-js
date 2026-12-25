@@ -85,3 +85,22 @@ distribution morphs. The Measure panel also exposes direct shape controls
 and an option to retain the current fullness setting rather than estimating
 it. When the geometry cannot achieve the intended profile, the app reports
 that limitation separately from the tape measurement error.
+
+## v0.08 — simpler measurement fitting
+
+The Measure tab starts with height, chest/bust, underbust, waist and hips.
+Other measurements and direct breast shape controls are available under
+**More measurements & shape controls**. Blank targets are optional; applying
+an empty form leaves the mesh unchanged. Targets are retained across tabs
+and saved with the project. **Clear targets** clears the form only;
+**Undo last fit** restores the last fit's changed modifiers; **Reset fit**
+restores the pre-fit modifier values without resetting unrelated edits.
+Reset shape preserves the selected gender and appearance.
+
+For adult feminine chest fitting, the solver balances actual mesh dimensions,
+native breast fullness and projection, and penalties on extreme local morphs.
+Automatic pointiness and vertical-volume changes are disabled. Optional
+modest overall build adjustment can improve the fit of ribcage dimensions;
+turn it off to avoid changing the weight morph. Tape targets within 0.5 cm
+are considered matched; contour is only an approximation, and missed
+dimensions and shape constraints are reported separately.
