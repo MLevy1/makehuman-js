@@ -325,3 +325,28 @@ correct pose, recover occulted details or infer anatomical measurements from
 images automatically. The height matcher is limited by the available MakeHuman
 height morph. A closest-available result is reported when a requested height
 is outside its range.
+
+### Reference Studio v0.02 — independent landmark-fitted cameras
+
+Each photo now has its own preview camera. On the Camera tab, select a view,
+mark visible anatomical landmarks, then choose Fit camera from landmarks.
+The crown from height calibration is an optional anchor. Use at least four
+well-separated marks (six or more recommended); left/right are anatomical
+sides, not the viewer's. Teal dots show projected joint centers and gold marks
+show image observations. Dashed lines show their mismatch. Individual marks
+can be removed or replaced.
+
+The orthographic fitter estimates yaw, pitch, roll and planar translation;
+it optionally estimates a bounded scale factor. By default the current
+calibrated camera scale is held fixed. Manual controls remain available for all
+these settings, including undo/reset. An iteratively reweighted least-squares
+fit limits the influence of incorrectly placed or pose-dependent marks;
+reported RMS includes every marked point. Ambiguous solutions and angle
+limits are flagged. The fitting is approximate: it is not a perspective
+camera solver and does not reconcile differences in pose. Use visible joints
+only, match height first, and inspect the overlay before modifying shape.
+
+Camera adjustments do not modify morphs, measurement results, exported OBJ,
+or the editable character JSON. The six-view sheet always uses canonical
+orthographic cameras, so it remains internally consistent even when all
+reference preview cameras differ.

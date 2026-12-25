@@ -1,0 +1,78 @@
+// Orthographic camera calibration. Angles are degrees; 3D points are
+// decimeters relative to the model center; image coordinates are pixels.
+const D=Math.PI/180;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+export const baseYaw={front:0,side:90,back:180,right:-90};
+export const defaultCamera=()=>({yaw:0,pitch:0,roll:0,dx:0,dy:0,zoom:1});
+export const cameraLimits={yaw:[-180,180],pitch:[-50,50],roll:[-50,50],zoom:[.65,1.5]};
+export function basis(which,{yaw=0,pitch=0,roll=0}={}){
+ const t=((baseYaw[which]||0)+yaw)*D,p=pitch*D,r=roll*D;
+ const st=Math.sin(t),ct=Math.cos(t),sp=Math.sin(p),cp=Math.cos(p),sr=Math.sin(r),cr=Math.cos(r);
+ const right=[ct,0,-st],up=[-st*sp,cp,-ct*sp];
+ return {direction:[st*cp,sp,ct*cp],right:right.map((x,i)=>x*cr+up[i]*sr),up:up.map((x,i)=>x*cr-right[i]*sr)};
+}
+export function projectPoint(point,which,state,frame){
+ const b=basis(which,state),s=frame.ppm*state.zoom;
+ return {x:frame.cx+state.dx+s*dot(point,b.right),y:frame.cy+state.dy-s*dot(point,b.up)};
+}
+export function residuals(pairs,which,state,frame){
+ return pairs.map(p=>{const q=projectPoint(p.point,which,state,frame);return {...p,projected:q,error:Math.hypot(q.x-p.photo.x,q.y-p.photo.y)};});
+}
+export function rmsError(pairs,which,state,frame){
+ if(!pairs.length)return null;
+ const r=residuals(pairs,which,state,frame);return Math.sqrt(r.reduce((s,p)=>s+p.error*p.error,0)/r.length);
+}
+function similarity(pairs,which,yaw,pitch,frame,initial,fitScale){
+ const b=basis(which,{yaw,pitch,roll:0}),xy=pairs.map(p=>[dot(p.point,b.right)*frame.ppm,-dot(p.point,b.up)*frame.ppm]);
+ let weights=pairs.map(p=>p.weight??1),result=null;
+ // Iteratively reweight large residuals to reduce influence of a misplaced or
+ // pose-dependent point; the reported RMS still includes every landmark.
+ const robustRadius=Math.max(6,frame.ppm*.35);
+ for(let iter=0;iter<4;iter++){
+  let sw=0,ax=0,ay=0,bx=0,by=0;
+  for(let i=0;i<pairs.length;i++){const w=weights[i],p=pairs[i].photo;sw+=w;ax+=w*xy[i][0];ay+=w*xy[i][1];bx+=w*(p.x-frame.cx);by+=w*(p.y-frame.cy);}
+  if(sw<=0)return null;ax/=sw;ay/=sw;bx/=sw;by/=sw;
+  let c=0,s=0,d=0;
+  for(let i=0;i<pairs.length;i++){const w=weights[i],x=xy[i][0]-ax,y=xy[i][1]-ay,X=pairs[i].photo.x-frame.cx-bx,Y=pairs[i].photo.y-frame.cy-by;c+=w*(x*X+y*Y);s+=w*(x*Y-y*X);d+=w*(x*x+y*y);}
+  if(d<1e-6)return null;
+  const roll=clamp(Math.atan2(s,c)/D,...cameraLimits.roll),cr=Math.cos(roll*D),sr=Math.sin(roll*D);
+  const zoom=fitScale?clamp((c*cr+s*sr)/d,...cameraLimits.zoom):initial.zoom;
+  const dx=bx-zoom*(cr*ax-sr*ay),dy=by-zoom*(sr*ax+cr*ay);
+  const state={yaw,pitch,roll,zoom,dx,dy};
+  let cost=0,total=0,sq=0;
+  for(let i=0;i<pairs.length;i++){const [x,y]=xy[i],p=pairs[i].photo,ex=frame.cx+dx+zoom*(cr*x-sr*y)-p.x,ey=frame.cy+dy+zoom*(sr*x+cr*y)-p.y,e=Math.hypot(ex,ey),w=pairs[i].weight??1;cost+=w*(e<=robustRadius?e*e:2*robustRadius*e-robustRadius*robustRadius);total+=w;sq+=e*e;weights[i]=w*Math.min(1,robustRadius/Math.max(e,1e-9));}
+  // Small tie breaker toward the nominal view / initial orientation for
+  // near-ambiguous fits (e.g. almost coplanar landmarks).
+  result={state,cost:cost/total+0.00005*((yaw-initial.yaw)**2+(pitch-initial.pitch)**2),rms:Math.sqrt(sq/pairs.length)};
+ }
+ return result;
+}
+export function fitCamera(pairs,which,frame,initial=defaultCamera(),fitScale=false){
+ if(pairs.length<4)throw Error('Mark at least four distinct landmarks.');
+ const points=pairs.map(p=>p.photo),xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+ if(Math.max(...ys)-Math.min(...ys)<frame.ppm*2||Math.max(...xs)-Math.min(...xs)<frame.ppm*.25)throw Error('Landmarks are too clustered. Choose points spread across the body, including depth cues.');
+ let best=null,alternate=null;
+ const scan=(yaw,pitch)=>{
+  yaw=clamp(yaw,...cameraLimits.yaw);pitch=clamp(pitch,...cameraLimits.pitch);
+  const candidate=similarity(pairs,which,yaw,pitch,frame,initial,fitScale);
+  if(!candidate)return;
+  if(!best||candidate.cost<best.cost)best=candidate;
+ };
+ for(let y=-180;y<=180;y+=15)for(let p=-50;p<=50;p+=10)scan(y,p);
+ scan(initial.yaw,initial.pitch);
+ if(!best)throw Error('Could not solve camera orientation.');
+ for(const step of [5,2,0.5,.1]){
+  const center=best.state;
+  for(let a=-3;a<=3;a++)for(let b=-3;b<=3;b++)scan(center.yaw+a*step,center.pitch+b*step);
+ }
+ // Detect a separated solution with almost the same robust error.
+ for(let y=-180;y<=180;y+=15)for(let p=-50;p<=50;p+=10){
+  if(Math.abs(y-best.state.yaw)<35&&Math.abs(p-best.state.pitch)<25)continue;
+  const c=similarity(pairs,which,y,p,frame,initial,fitScale);
+  if(c&&(!alternate||c.cost<alternate.cost))alternate=c;
+ }
+ const nearLimit=['pitch','roll'].some(k=>Math.abs(best.state[k])>cameraLimits[k][1]-1);
+ const ambiguous=!!alternate&&alternate.cost-best.cost<Math.max(1,frame.ppm*frame.ppm*.005);
+ return {...best,ambiguous,nearLimit,before:rmsError(pairs,which,initial,frame)};
+}
