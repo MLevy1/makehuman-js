@@ -45,3 +45,7 @@ README for attribution and license information. The new UI is AGPLv3.
 ## v0.03 — projected character profile
 
 The Body and Measure panels include age, projected weight in kg/lb, and estimated body fat. Age uses MakeHuman's age morph mapping. Weight uses its weight/BMI factor with the current body-only height. Body fat uses the relative fat mass equation from [Woolcott & Bergman (2018)](https://doi.org/10.1038/s41598-018-29362-1), adapted to the mesh waist landmarks and with intermediate gender morph values interpolating the original two coefficients. These are coarse fictional-character design estimates, not measurements of tissue density or health; the waist landmark is not identical to the study protocol and the muscle slider is not a direct fat/muscle mass measurement. Adult weight/fat estimates are omitted below age 20 and impossible RFM outputs are omitted.
+
+## v0.04 — hair color
+
+Appearance → Hair provides natural-color swatches, a custom color picker and an Original color reset. Texture recoloring uses the original hair image's brightness variation and exact alpha channel so darker hair can be lightened without losing its transparency. Hair assets with baked-in ornaments may recolor those details too. Color persists when changing hairstyles and is saved in the existing JSON project; older projects open with original colors. Starting presets reset color. The base-mesh OBJ export still excludes hair.
