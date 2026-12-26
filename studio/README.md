@@ -461,3 +461,9 @@ measurements, deform the neutral exported geometry or move other references.
 - The live reference overlay is larger by default and can be compacted or enlarged with its header button.
 - Select a joint and expand **Joint position & angles**. X, Y and Z sliders target model-space displacement in centimeters (positive X = character left, Y = up, Z = forward), independent of the inspection angle. Positions are relative to the pose when the joint was selected or directly rotated.
 - The bounded IK solver moves bones without stretching them; slider readouts report achieved displacement and the status reports remaining target error. Preserve photo fit is an optional soft constraint for position sliders. Direct rotation controls remain available, as do Undo, Revert and workspace recovery.
+
+## Character Studio v0.13.4 — asset import fixes
+
+- Separate native **Import ZIP** and **Import files** controls: ZIP selection is single-file, with no MIME/extension filter at the picker level to accommodate iOS Files providers; the importer validates contents.
+- Import shows reading/checking progress and an inline report even if an archive fails or contains no supported attachments. macOS ZIP metadata entries are skipped.
+- If persistent browser storage is unavailable, the asset library works in memory for the session with an explicit backup warning. Download a library backup before leaving the page.

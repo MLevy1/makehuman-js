@@ -5,7 +5,7 @@ import {Proxy} from '../src/js/human/proxy.js';
 
 const MAX=180*1024*1024, MAX_ENTRY=32*1024*1024;
 const ext=p=>p.split('.').pop().toLowerCase();
-const allowed=p=>['mhclo','obj','mhmat','png','jpg','jpeg','webp','thumb','proxy'].includes(ext(p));
+const allowed=p=>!p.replace(/\\/g,'/').split('/').some(part=>part==='__MACOSX'||part.startsWith('._'))&&['mhclo','obj','mhmat','png','jpg','jpeg','webp','thumb','proxy'].includes(ext(p));
 const clean=p=>{const a=[];for(const x of p.replace(/\\/g,'/').split('/')){if(x==='..'){if(!a.length)throw Error('Unsafe file path');a.pop();}else if(x&&x!=='.')a.push(x);}return a.join('/');};
 const dir=p=>p.includes('/')?p.slice(0,p.lastIndexOf('/')+1):'';
 const stem=p=>p.split('/').pop().replace(/\.[^.]+$/,'');
@@ -23,14 +23,20 @@ function resolve(files,base,ref,required=true){
  if(required)fail('Missing or ambiguous file '+ref);
  return null;
 }
+// Some Files providers expose FileReader even when Blob.arrayBuffer is unavailable.
+async function readBytes(file){
+ if(typeof file.arrayBuffer==='function')try{return new Uint8Array(await file.arrayBuffer());}catch(e){if(typeof FileReader==='undefined')throw e;}
+ return new Uint8Array(await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Could not read '+file.name+' from Files. Download it to this device and try again.'));reader.onabort=()=>reject(Error('File reading cancelled'));reader.readAsArrayBuffer(file);}));
+}
 export async function readAssetFiles(fileList){
  const files=new Map();let total=0;
  function add(p,b){if(!allowed(p))return;p=clean(p);if(b.length>MAX_ENTRY)fail('File too large: '+p);total+=b.length;if(total>MAX)fail('Import exceeds 180 MB unpacked; choose a smaller pack');if(files.has(p))fail('Duplicate path: '+p);files.set(p,b);}
  for(const f of fileList){
   if(f.size>MAX)fail('Archive exceeds 180 MB; choose a smaller pack');
-  const b=new Uint8Array(await f.arrayBuffer());
+  if(ext(f.name)!=='zip'&&!allowed(f.name))continue;
+  const b=await readBytes(f);
   if(ext(f.name)==='zip'){
-   let size=0;const unpacked=unzipSync(b,{filter:info=>{if(!allowed(info.name))return false;if(info.originalSize>MAX_ENTRY)fail('Large archive entry: '+info.name);size+=info.originalSize;if(total+size>MAX)fail('Archive exceeds 180 MB unpacked');return true;}});
+   let size=0;let unpacked;try{unpacked=unzipSync(b,{filter:info=>{if(!allowed(info.name))return false;if(info.originalSize>MAX_ENTRY)fail('Large archive entry: '+info.name);size+=info.originalSize;if(total+size>MAX)fail('Archive exceeds 180 MB unpacked');return true;}});}catch(e){throw Error(f.name+': '+(e.message||'Unable to unpack ZIP')+'. Choose a valid, unencrypted ZIP archive.');}
    for(const [p,v] of Object.entries(unpacked))add(p,v);
   }else add(f.webkitRelativePath||f.name,b);
  }
@@ -98,9 +104,9 @@ export async function inspectFiles(files,baseCount){
 }
 export class AssetLibrary{
  constructor(){this.records=new Map();this.db=null;}
- async open(){this.db=await new Promise((res,rej)=>{const q=indexedDB.open('character-studio-assets',1);q.onupgradeneeded=()=>q.result.createObjectStore('assets',{keyPath:'id'});q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});const all=await new Promise((res,rej)=>{const q=this.db.transaction('assets').objectStore('assets').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});for(const r of all)this.records.set(r.id,r);}
- async write(records){if(!this.db)fail('Local asset storage is not available');await new Promise((res,rej)=>{const t=this.db.transaction('assets','readwrite'),s=t.objectStore('assets');for(const r of records)s.put(r);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});for(const r of records)this.records.set(r.id,r);}
- async remove(id){await new Promise((res,rej)=>{const t=this.db.transaction('assets','readwrite');t.objectStore('assets').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
+ async open(){this.db=await new Promise((res,rej)=>{const q=indexedDB.open('character-studio-assets',1);q.onupgradeneeded=()=>q.result.createObjectStore('assets',{keyPath:'id'});q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);q.onblocked=()=>rej(Error('Storage is blocked by another tab'));});const all=await new Promise((res,rej)=>{const q=this.db.transaction('assets').objectStore('assets').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});for(const r of all)this.records.set(r.id,r);}
+ async write(records){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction('assets','readwrite'),s=t.objectStore('assets');for(const r of records)s.put(r);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});for(const r of records)this.records.set(r.id,r);}
+ async remove(id){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction('assets','readwrite');t.objectStore('assets').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
  backup(){const files={};for(const r of this.records.values())for(const [p,b] of r.files)files[r.id+'/'+p]=b;return zipSync(files,{level:0});}
 }
 export const libraryKey=r=>'imported/'+r.id+'/'+r.id+'.json';

@@ -306,12 +306,40 @@ function renderLibrary(){
  const panel=$('panel'),section=make('section','asset-library');
  section.append(make('h2','','Asset library'));
  const tools=make('div','asset-toolbar');
- const picker=make('input');picker.type='file';picker.multiple=true;picker.accept='.zip,.mhclo,.obj,.mhmat,.png,.jpg,.jpeg,.webp,.proxy';picker.hidden=true;picker.setAttribute('aria-label','Import asset files');
- const imp=make('button','primary','Import ZIP / files');imp.disabled=!!libraryError;imp.onclick=()=>picker.click();
- picker.onchange=()=>{const files=[...picker.files];if(!files.length)return;action(async()=>{const incoming=await readAssetFiles(files),result=await inspectFiles(incoming,human.mesh.geometry.vertices.length);const fresh=[...new Map(result.records.map(r=>[r.id,r])).values()].filter(r=>!library.records.has(r.id));await library.write(fresh);importReport={added:fresh.length,duplicates:result.records.length-fresh.length,errors:result.errors};libraryMode='installed';libraryFilter='';},'Asset import finished');};
+ // Use actual, touchable native file controls. iOS Files providers can
+ // reject synthetic clicks on hidden inputs or extension-only accept lists.
+ const importFiles=async files=>{
+  if(!files.length||busy)return;
+  setBusy(true);importReport=null;
+  const progress=make('p','asset-import-progress');progress.setAttribute('role','status');tools.after(progress);
+  const update=message=>{progress.textContent=message;status(message,'busy');};
+  try{
+   update('Reading '+files.map(f=>f.name).join(', ')+'…');
+   await new Promise(resolve=>setTimeout(resolve,20));
+   const incoming=await readAssetFiles(files);
+   update('Checking MakeHuman mappings…');
+   await new Promise(resolve=>setTimeout(resolve,20));
+   const result=await inspectFiles(incoming,human.mesh.geometry.vertices.length);
+   const fresh=[...new Map(result.records.map(r=>[r.id,r])).values()].filter(r=>!library.records.has(r.id));
+   await library.write(fresh);
+   importReport={added:fresh.length,duplicates:result.records.length-fresh.length,errors:result.errors};
+   libraryMode='installed';libraryFilter='';
+   status(result.records.length?'Asset import finished':'No compatible assets installed',result.records.length?'ready':'error');
+  }catch(e){console.error(e);importReport={added:0,duplicates:0,errors:[e.message||String(e)]};status('Asset import failed','error');}
+  finally{setBusy(false);renderPanel();}
+ };
+ function filePicker(label,accessible,multiple,primary=false){
+  const control=make('label','asset-picker'+(primary?' primary':'')),picker=make('input');
+  picker.type='file';picker.multiple=multiple;picker.setAttribute('aria-label',accessible);
+  // No accept filter: ZIP MIME types vary between iOS Files providers.
+  // Validate the actual extension and contents after selection instead.
+  picker.onchange=()=>{const files=Array.from(picker.files||[]);picker.value='';importFiles(files);};
+  control.append(make('span','',label),picker);return control;
+ }
+ const zipPicker=filePicker('Import ZIP','Import ZIP archive',false,true),filesPicker=filePicker('Import files','Import asset files',true);
  const backup=make('button','subtle','Backup library');backup.disabled=!library.records.size;backup.onclick=()=>action(async()=>download('character-studio-assets.zip',library.backup(),'application/zip'),'Library backup downloaded');
  const external=make('a','asset-link','Browse MakeHuman asset packs');external.href='https://download.makehumancommunity.org/assets/assetpacks/index.html';external.target='_blank';external.rel='noopener noreferrer';
- const layersButton=make('button','subtle','Manage layers');layersButton.onclick=()=>showTab('layers');tools.append(imp,backup,picker,layersButton);section.append(tools,external,make('p','preview-note','Import ZIP packs or select the .mhclo, OBJ, material and texture files together. Assets are stored on this device; keep a ZIP backup.'));
+ const layersButton=make('button','subtle','Manage layers');layersButton.onclick=()=>showTab('layers');tools.append(zipPicker,filesPicker,backup,layersButton);section.append(tools,external,make('p','preview-note','Choose a ZIP from Files, or select the .mhclo, OBJ, material and texture files together. Assets are stored on this device; keep a ZIP backup.'));
  if(libraryError)section.append(make('p','asset-warning',libraryError));
  if(importReport){const report=make('details','asset-report');report.open=true;report.append(make('summary','',importReport.added+' installed · '+importReport.duplicates+' already present · '+importReport.errors.length+' skipped'));for(const e of importReport.errors.slice(0,80))report.append(make('p','',e));if(importReport.errors.length>80)report.append(make('p','','More skipped entries not shown.'));section.append(report);}
  const tabs=make('div','asset-modes');for(const [key,label] of [['installed','Installed ('+library.records.size+')'],['built-in','Built-in'],['active','On character']]){const b=make('button',libraryMode===key?'selected':'',label);b.onclick=()=>{libraryMode=key;libraryFilter='';renderPanel();};tabs.append(b);}section.append(tabs);
@@ -427,7 +455,7 @@ async function start(){
  setupCamera();setupUI();
  stage('Loading base mesh','Preparing the 3D model and materials.');
  human=new Human({...resources,defaultSkin:skin,baseUrl:'./data/'});scene.add(human);
- await human.loadModel();try{await library.open();}catch(e){libraryError='Local storage unavailable: '+e.message;}bodyHairPainter=new BodyHairPainter(human.mesh.geometry);bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();
+ await human.loadModel();try{await library.open();}catch(e){libraryError='Persistent asset storage unavailable. Imports will last only for this session; download a library backup before closing. '+(e.message||'');library.db?.close();library.db=null;}bodyHairPainter=new BodyHairPainter(human.mesh.geometry);bodyIndices=getBodyIndices(human.mesh.geometry);human.setPose();
  dimensions();fit('body');renderer.render(scene,camera);
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
  await human.loadTargets();human.modifiers.reset();modifierCatalog=buildModifierCatalog(human.modifiers.children);symmetryPairs=buildSymmetryPairs(human.modifiers.children);if(modifierCatalog.some(d=>d.category==='other')){const button=make('button','','Other');button.dataset.key='other';button.onclick=()=>showTab('other');$('tabs').insertBefore(button,$('tabs').querySelector('[data-key=appearance]'));}flush();setupLiveDock();

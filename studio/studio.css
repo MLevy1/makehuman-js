@@ -149,3 +149,11 @@
 .preview-modes button.selected{background:#3b4d52;color:#b7eddf}
 .preview-navigation .viewhint{position:static;transform:none;padding:5px 10px}
 @media(max-width:720px) and (orientation:portrait){.preview-navigation{bottom:4px;gap:2px}.preview-modes button{min-height:29px;padding:4px 12px}.editor-actions .subtle{padding:4px 7px}}
+
+/* Native file inputs receive the user's tap directly, including on iOS. */
+.asset-picker{flex:1;position:relative;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:8px;min-height:46px;padding:8px 12px;background:#2c313a;color:var(--text);font-weight:600;text-align:center;white-space:nowrap;overflow:hidden}
+.asset-picker.primary{background:var(--accent);color:#101e1b;border-color:var(--accent)}
+.asset-picker input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.asset-picker:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.asset-picker:has(input:disabled){opacity:.45;pointer-events:none}
+.asset-import-progress{padding:10px;border:1px solid var(--line);border-radius:8px;color:var(--accent);overflow-wrap:anywhere;font-size:13px}
