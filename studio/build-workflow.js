@@ -15,6 +15,7 @@ export function stepFor(d){
   if(/weight|muscle/.test(k))return 2;
   return 0;
  }
+ if(k.startsWith('back/'))return 3;
  if(k.startsWith('measure/')){
   if(/measure-bust|measure-waist(?:-|$)|measure-hips|neckcirc|wrist|ankle|thighcirc|calf|kneecirc|upperarm(?!lenght|length)/.test(k)&&!/underbust/.test(k))return 3;
   return 1;
@@ -50,6 +51,7 @@ export function stepEntries(catalog,step){
    else if(k.startsWith('hip/')||/measure-waisttohip/.test(k))group='Pelvis & hip frame';
    else if(/measure-shoulder/.test(k))group='Shoulders';
   }
+  if(step===3&&k.startsWith('back/'))group='Back & shoulders · '+d.group;
   if(step===3&&(/breast/.test(k)||/measure-bust-/.test(k))){group='Breast fullness & shape';if(/breastsize/.test(k))label='Breast fullness';}
   return {...d,category:'guided',group,label};
  });

@@ -523,3 +523,18 @@ The same texture compositor applies skin grading before body hair, and the
 skin tone values; older projects default to unmodified colors.
 Regional masks are approximations and may not perfectly match pigmentation
 on every third-party diffuse map.
+
+## v0.14.0 — Back & shoulders
+
+Eleven new bilateral surface morphs refine trapezius volume and shoulder slope,
+latissimus width and volume, rhomboid fullness, scapular prominence, spinal erector
+volume, lumbar curvature and fullness, and upper/lower back definition. Inspect
+back zooms to the region; reset back affects only these new sliders. They also
+appear in All sliders, Regional refinement and Reference Studio's shape controls.
+Custom targets are additive to the standard morph bake and retain the hm08
+topology, UVs, material groups and internal joint markers. Existing tights/skirt
+helpers receive matching local displacement fields so compatible attachments
+can follow the new shape. Values are included in the normal project modifier
+dictionary, autosave, unposed OBJ geometry and reference shape transfer.
+The controls are smooth, bounded approximations to surface anatomy, not
+individual muscle simulations or corrective pose shapes.

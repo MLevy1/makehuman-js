@@ -1,4 +1,5 @@
 import {readTargetRuns, accumulateRuns} from './target-runs.mjs'
+import {registerBackMorphs, applyBackMorphs} from './back-anatomy.mjs'
 /**
  * @name            MakeHuman
  * @copyright       MakeHuman Team 2001-2016
@@ -258,6 +259,7 @@ export class Targets extends TargetMetaData {
                 'loaded targets',
                 loadedTargets
             )
+            self.backMorphs = registerBackMorphs(self.human)
             self.loading = false
             return self.targetData
         })
@@ -282,10 +284,11 @@ export class Targets extends TargetMetaData {
         ) return false
 
         // skip if less than a second since last
-        if ((new Date().getTime() - this.lastBake) < this.human.minUpdateInterval) return false
+        const backChanged = this.backMorphs && !_.isEqual(this.lastBackValues, this.backMorphs.values)
+        if ((new Date().getTime() - this.lastBake) < (backChanged ? 65 : this.human.minUpdateInterval)) return false
 
         // check if it'schanged
-        if (_.isEqual(this.lastmorphTargetInfluences, this.human.morphTargetInfluences)) return false
+        if (!backChanged && _.isEqual(this.lastmorphTargetInfluences, this.human.morphTargetInfluences)) return false
 
         // let [m,n] =  this.targetData.size
         const m = this.human.geometry.vertices.length * 3
@@ -322,6 +325,10 @@ export class Targets extends TargetMetaData {
         const vertices = this.referenceVertices.map(v => v.clone())
         for (let i = 0; i < vertices.length; i += 1) {
             vertices[i].add({ x: dVert[i * 3] * 1e-3, y: dVert[i * 3 + 1] * 1e-3, z: dVert[i * 3 + 2] * 1e-3 })
+        }
+        if (this.backMorphs) {
+            applyBackMorphs(vertices, this.backMorphs.maps, this.backMorphs.values)
+            this.lastBackValues = this.backMorphs.values.slice()
         }
         this.human.geometry.vertices = vertices
 

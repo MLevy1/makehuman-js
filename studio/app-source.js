@@ -22,7 +22,7 @@ import {BodyHairPainter,hairRegions,defaultBodyHair,normalizeBodyHair} from './b
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
 const title = s => String(s).replace(/\.json$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
-const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['Torso','Torso'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['library','Assets'],['layers','Layers'],['pose','Pose'],['measurements','Measure']];
+const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['Torso','Torso'],['Back','Back & shoulders'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['library','Assets'],['layers','Layers'],['pose','Pose'],['measurements','Measure']];
 let modifierCatalog=[],symmetryPairs=new Map(),symmetryEnabled=true;
 let navigationMode='orbit';
 const skinChoices=[alignedFemaleSkin,...resources.skins.filter(p=>p!==alignedFemaleSkin)];
@@ -226,9 +226,9 @@ function dimensions(){
 }
 function fit(which=focus){
  focus=which;if(!human?.mesh)return;dimensions();
- cx=cz=0;cy=focus==='head'?centerY+bodyHeight*.34:centerY;
- const h=focus==='head'?bodyHeight*.42:bodyHeight*(viewport.clientHeight<450?1.42:1.23);
- radius=h/(2*Math.tan(camera.fov*Math.PI/360))/Math.min(1,camera.aspect);
+ cx=cz=0;cy=focus==='head'?centerY+bodyHeight*.34:focus==='back'?centerY+bodyHeight*.20:centerY;
+ const h=focus==='head'?bodyHeight*.42:focus==='back'?bodyHeight*Math.max(.50,.27/camera.aspect):bodyHeight*(viewport.clientHeight<450?1.42:1.23);
+ radius=h/(2*Math.tan(camera.fov*Math.PI/360))/(focus==='back'?1:Math.min(1,camera.aspect));
  phi=0;cameraUpdate();
  document.querySelectorAll('[data-focus]').forEach(b=>b.classList.toggle('selected',b.dataset.focus===focus));
 }
@@ -539,6 +539,7 @@ function renderPanel(){stopThumbnailObserver();
  if(!loaded)return;const y=$('panel').scrollTop;$('panel').replaceChildren();activeControls=[];
  const q=$('search').value.trim().toLowerCase();
  if(!q&&current==='Macro modelling')renderSummary();
+ if(!q&&current==='Back'){const head=make('section','build-heading');head.append(make('p','preview-note','Set muscle volume and shoulder shape first, then refine definition. These are symmetric surface morphs independent of overall muscle mass.'));const inspect=make('button','subtle','Inspect back');inspect.onclick=()=>{document.querySelector('[data-view=back]').click();fit('back');};const reset=make('button','subtle','Reset back');reset.onclick=()=>{for(const d of modifierCatalog.filter(d=>d.category==='Back'))human.modifiers.children[d.mod].resetValue();flush();sync();status('Back adjustments reset');};const tools=make('div','body-hair-actions');tools.append(inspect,reset);head.append(tools);$('panel').append(head);}
  const modelTab=!['build','layers','appearance','library','pose','measurements'].includes(current);
  if(modelTab||q){
   const words=q.split(/\s+/).filter(Boolean);
@@ -552,7 +553,7 @@ function renderPanel(){stopThumbnailObserver();
   const groups=groupModifiers(matches);
   for(const [i,g] of groups.entries()){
    const label=q||current==='all'?categoryLabel(g.category)+' / '+title(g.label):title(g.label);
-   const r=details(label,!!q||(current!=='all'&&i===0));
+   const r=details(label,!!q||current==='Back'||(current!=='all'&&i===0));
    r.parentElement.querySelector('summary').append(make('span','group-count',String(g.entries.length)));
    g.entries.forEach(d=>slider(r,d));
   }
