@@ -189,13 +189,27 @@ export function twistParameter(rig,key){
  return rig.params.findIndex(p=>p.joint===joint&&(p.label==='Twist'||joint==='head'&&p.label.startsWith('Y')));
 }
 const depthOf=(point,which,camera)=>basis(which,camera).direction.reduce((s,x,i)=>s+x*point[i],0);
-export function beginLandmarkDrag(rig,key,which,frame,camera,pose=[],markedKeys=[]){
+export function beginLandmarkDrag(rig,key,which,frame,camera,pose=[],markedKeys=[],options={}){
  if(!rig.points[key])return null;
- const chain=dragChain(key),indices=rig.params.map((p,i)=>chain.includes(p.joint)?i:-1).filter(i=>i>=0);
+ const chain=dragChain(key).slice();
+ // A second projection can keep the distal joint aligned while its upstream
+ // joint moves. Permit its hinge to compensate, never stretch a bone.
+ const side=key[0]==='l'?'L':'R';
+ if(options.reference&&key.endsWith('-elbow'))chain.push('lowerarm01.'+side);
+ if(options.reference&&key.endsWith('-knee'))chain.push('lowerleg01.'+side);
+ const indices=rig.params.map((p,i)=>chain.includes(p.joint)?i:-1).filter(i=>i>=0);
  if(!indices.length)return null;
  const start=zeroPose(rig).map((_,i)=>pose[i]||0),points=posedPoints(rig,start);
  const project=k=>projectPoint(points[k],which,camera,frame);
+ const reference=options.reference;
+ // Preserve the current projection (not assumed or unmarked photo targets).
+ // The selected target in the editing view remains the dominant goal.
+ const locks=reference?[...new Set(reference.keys||[key])].filter(k=>points[k]).map(k=>({
+  key:k,point:projectPoint(reference.targetPoints?.[k]||points[k],reference.which,reference.camera,reference.frame),
+  weight:k===key?1.8:1.15
+ })): [];
  return {rig,key,which,frame:{...frame},camera:{...camera},start,indices,origin:project(key),depth:depthOf(points[key],which,camera),
+  reference:reference?{which:reference.which,camera:{...reference.camera},frame:{...reference.frame},locks}:null,
   anchors:[...new Set(markedKeys)].filter(k=>k!==key&&points[k]).map(k=>({key:k,point:project(k),weight:.035}))};
 }
 function linearSolve(a,b){
@@ -209,13 +223,17 @@ function linearSolve(a,b){
  const x=Array(n).fill(0);for(let i=n-1;i>=0;i--){let v=b[i];for(let j=i+1;j<n;j++)v-=a[i][j]*x[j];x[i]=v/a[i][i];}return x;
 }
 export function dragLandmark(session,target,previous=session.start,depthTarget=null){
- const {rig,key,which,camera,frame,start,indices,anchors}=session;
+ const {rig,key,which,camera,frame,start,indices,anchors,reference}=session;
  const scale=Math.max(1,frame.ppm*camera.zoom),pose=start.slice();
  for(const i of indices)pose[i]=clamp(previous[i]??start[i],rig.params[i].min,rig.params[i].max);
  const goals=[{key,point:target,weight:1},...anchors],prior=.0012;
  function evaluate(v){
   const pts=posedPoints(rig,v),res=[];
   for(const g of goals){const p=projectPoint(pts[g.key],which,camera,frame),w=Math.sqrt(g.weight)/scale;res.push((p.x-g.point.x)*w,(p.y-g.point.y)*w);}
+  if(reference){
+   const refScale=Math.max(1,reference.frame.ppm*reference.camera.zoom);
+   for(const g of reference.locks){const p=projectPoint(pts[g.key],reference.which,reference.camera,reference.frame),w=Math.sqrt(g.weight)/refScale;res.push((p.x-g.point.x)*w,(p.y-g.point.y)*w);}
+  }
   if(Number.isFinite(depthTarget))res.push(depthOf(pts[key],which,camera)-depthTarget);
   for(const i of indices)res.push((v[i]-start[i])*prior);
   return {res,cost:res.reduce((s,x)=>s+x*x,0)};
@@ -244,6 +262,7 @@ export function dragLandmark(session,target,previous=session.start,depthTarget=n
    if(!choice)break;indices.forEach(i=>pose[i]=choice.candidate[i]);best=choice.trial;
   }
  }
- const projected=projectPoint(posedPoints(rig,pose)[key],which,camera,frame);
- return {pose,projected,depth:depthOf(posedPoints(rig,pose)[key],which,camera),error:Math.hypot(projected.x-target.x,projected.y-target.y)};
+ const finalPoints=posedPoints(rig,pose),projected=projectPoint(finalPoints[key],which,camera,frame);
+ const referenceError=reference?.locks.length?Math.sqrt(reference.locks.reduce((sum,g)=>{const p=projectPoint(finalPoints[g.key],reference.which,reference.camera,reference.frame);return sum+(p.x-g.point.x)**2+(p.y-g.point.y)**2;},0)/reference.locks.length):null;
+ return {pose,projected,depth:depthOf(finalPoints[key],which,camera),error:Math.hypot(projected.x-target.x,projected.y-target.y),referenceError};
 }

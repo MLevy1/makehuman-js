@@ -334,6 +334,7 @@ function flush(){
  if(!loaded&&!human?.targets?.targetData)return;
  if(dirtyMesh){meshRevision++;human.targets.lastBake=0;human.onBeforeRender();dirtyMesh=false;calcBounds();rebuildPoseRig();syncControls();for(const r of Object.values(refs))r.fitResult=null;}
  if(contextLost)return;
+ applyInspectorDrag();
  for(const r of Object.values(refs))if(!r.card.hidden){applyMeshDrag(r);drawRef(r);}
  if(tab==='camera'&&performance.now()-lastResidual>180){lastResidual=performance.now();updateMarkDeltas();}if(!$('pose-inspector').hidden)drawInspector();
 }
@@ -348,17 +349,140 @@ function labeledRange(parent,label,min,max,step,value,onChange,format=v=>Number(
  const row=make('div','slider'),top=make('label','',label),out=make('output','',format(value)),input=make('input');input.type='range';input.min=min;input.max=max;input.step=step;input.value=value;input.setAttribute('aria-label',label);top.append(out);row.append(top,input);parent.append(row);input.oninput=()=>{const n=Number(input.value);out.textContent=format(n);onChange(n);};return row;
 }
 function button(parent,label,fn,cls=''){const b=make('button',cls,label);b.onclick=fn;parent.append(b);return b;}
-let inspectorCamera=defaultCamera();
+// Edit the active reference pose from an independent virtual camera.
+// The inspector never replaces the source reference camera or photo coordinates.
+let inspectorCamera=defaultCamera(),inspectorViewport=defaultViewport(),inspectorMode='joints',inspectorKey=null,inspectorDrag=null,inspectorHistory=[],inspectorBase=null,inspectorLockPoints=null,inspectorPrior=null,inspectorChanged=false;
+const inspectorRef=()=>refs[inspectorKey||active];
+function inspectorState(){const frame=cameraFrame();return {...inspectorCamera,dy:H/2-frame.cy};}
+function inspectScreenPoint(point){return viewportPoint(projectPoint(point,'front',inspectorState(),cameraFrame()),inspectorViewport);}
+function inspectorLock(r,state){
+ if(!r.img||!$('inspect-lock').checked)return null;
+ const a=basis('front',state).direction,b=basis(r.key,r.camera).direction;
+ // Opposite views also share a projection plane: don't fight the user's
+ // pointer if looking nearly along the original line of sight.
+ if(Math.abs(a.reduce((s,x,i)=>s+x*b[i],0))>.94)return null;
+ const key=r.jointKey,side=key.slice(0,2);
+ const limb=key.endsWith('-shoulder')||key.endsWith('-elbow')||key.endsWith('-wrist')?['shoulder','elbow','wrist']:key.endsWith('-hip')||key.endsWith('-knee')||key.endsWith('-ankle')?['hip','knee','ankle']:[];
+ const keys=limb.length?limb.map(k=>side+k):['crown','nose'];
+ // Include observed surface/joint landmarks too: only the affected bones
+ // can influence these constraints, so unrelated points stay unchanged.
+ return {which:r.key,camera:r.camera,frame:cameraFrame(),keys:[key,...keys,...(key.endsWith('-shoulder')||key.endsWith('-hip')||key==='crown'||key==='nose'?Object.keys(r.marks):[])],targetPoints:inspectorLockPoints};
+}
+function drawInspectorPhoto(r){
+ const panel=$('inspect-photo-panel');panel.hidden=!r.img||!$('inspect-photo').checked;
+ if(panel.hidden)return;
+ const cv=$('inspect-photo-canvas'),ctx=cv.getContext('2d'),t=transform(r),v=r.viewport,c=viewportPoint(t,v);
+ ctx.fillStyle='#202630';ctx.fillRect(0,0,W,H);ctx.save();ctx.translate(c.x,c.y);ctx.rotate(t.angle);ctx.scale(t.s*t.sign*v.zoom,t.s*v.zoom);ctx.drawImage(r.img,-t.anchorX,-t.anchorY);ctx.restore();
+ const mesh=meshImage(r);if(mesh){ctx.globalAlpha=.55;ctx.drawImage(mesh,0,0);ctx.globalAlpha=1;}
+ const pt=referencePoints(r)[r.jointKey];if(pt){const p=viewportPoint(projectPoint(pt,r.key,r.camera,cameraFrame()),r.viewport);markPoint(ctx,p,'','#80d0bf',1,25);}
+}
 function drawInspector(){
- if(!loaded||!poseRig||contextLost)return;
- const cv=$('inspect-canvas'),ctx=cv.getContext('2d'),frame=cameraFrame();
+ if(!loaded||!poseRig||contextLost||!inspectorKey)return;
+ const r=inspectorRef(),cv=$('inspect-canvas'),ctx=cv.getContext('2d'),frame=cameraFrame(),state=inspectorState();
  ctx.fillStyle='#202630';ctx.fillRect(0,0,W,H);
- const state={...inspectorCamera,dy:H/2-frame.cy};
- ctx.drawImage(meshRender('front',frame.ppm,FLOOR,state,null,refs[active].pose),0,0);
+ ctx.drawImage(meshRender('front',frame.ppm,FLOOR,state,inspectorViewport,r.pose),0,0);
+ if(inspectorMode==='joints'){
+  const points=referencePoints(r),scale=Math.max(.01,Math.min(cv.clientWidth/W,cv.clientHeight/H)),selected=r.jointKey;
+  // Draw a subtle skeletal guide between actual projected joint centers.
+  ctx.save();ctx.strokeStyle='#80d0bf70';ctx.lineWidth=1.2/scale;
+  for(const side of ['l','r'])for(const [a,b] of [['shoulder','elbow'],['elbow','wrist'],['hip','knee'],['knee','ankle']]){
+   const p=inspectScreenPoint(points[side+'-'+a]),q=inspectScreenPoint(points[side+'-'+b]);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();
+  }ctx.restore();
+  for(const [key,point] of Object.entries(points))if(point&&isDraggable(key)&&key!==selected)markPoint(ctx,inspectScreenPoint(point),'','#80d0bf',scale,24);
+  if(points[selected])markPoint(ctx,inspectScreenPoint(points[selected]),markLabel(selected),'#f1cc89',scale,32);
+  if(inspectorDrag?.moved)markPoint(ctx,viewportPoint(inspectorDrag.target,inspectorViewport),'','#fff',scale,12);
+ }
+ drawInspectorPhoto(r);
+ $('inspect-undo').disabled=!inspectorHistory.length;
+ $('inspect-reset').disabled=!inspectorChanged;
+}
+function updateInspectorControls(){
+ const r=inspectorRef(),select=$('inspect-joint');select.value=r.jointKey||'';
+ $('inspect-lock').disabled=!r.img;$('inspect-photo').disabled=!r.img;
+ const box=$('inspect-angles');box.replaceChildren();
+ if(!r.jointKey){box.append(make('p','note','Select a joint on the mesh to show its rotation controls.'));return;}
+ const key=r.jointKey,side=key[0]==='l'?'L':'R';
+ let names=key.endsWith('-shoulder')?['clavicle.'+side,'shoulder01.'+side,'upperarm01.'+side]:key.endsWith('-elbow')?['upperarm01.'+side,'lowerarm01.'+side]:key.endsWith('-wrist')?['lowerarm01.'+side,'lowerarm02.'+side,'wrist.'+side]:key.endsWith('-hip')?['root','upperleg01.'+side]:key.endsWith('-knee')?['upperleg01.'+side,'lowerleg01.'+side]:key.endsWith('-ankle')?['lowerleg01.'+side,'lowerleg02.'+side,'foot.'+side]:['neck01','head'];
+ for(const joint of poseRig.joints.filter(j=>names.includes(j.name))){
+  for(const i of joint.params){const p=poseRig.params[i];let started=false;
+   const row=labeledRange(box,joint.label+' · '+p.label,p.min,p.max,.5,r.pose[i]||0,v=>{if(!started){rememberInspector(r);started=true;}r.pose[i]=v;r.fitResult=null;inspectorChanged=true;setInspectorNote('Rotation adjusted · photo camera unchanged');queue();},v=>v.toFixed(1)+'°');
+   row.querySelector('input').onchange=()=>{started=false;queue();};
+  }
+ }
+}
+function setInspectorNote(text){$('inspect-note').textContent=text;}
+function inspectorHelp(){setInspectorNote(inspectorMode==='joints'?'Drag a joint ring to pose · drag background to orbit · pinch to zoom / pan':inspectorMode==='orbit'?'Drag to orbit · pinch to zoom / pan':'Drag to pan · pinch to zoom');}
+function rememberInspector(r){
+ inspectorHistory.push(r.pose.slice());if(inspectorHistory.length>35)inspectorHistory.shift();
+ saveJointUndo(r);inspectorChanged=true;
+}
+function selectInspectorJoint(key){const r=inspectorRef();r.jointKey=key;updateInspectorControls();queue(false,false);}
+function hitInspector(p){
+ const r=inspectorRef(),cv=$('inspect-canvas'),scale=Math.max(.01,Math.min(cv.clientWidth/W,cv.clientHeight/H)),points=referencePoints(r),limit=19/scale;
+ let best=null,dist=limit;
+ for(const [key,point] of Object.entries(points)){if(!point||!isDraggable(key))continue;const q=inspectScreenPoint(point);if(q.x<0||q.x>W||q.y<0||q.y>H)continue;const d=Math.hypot(p.x-q.x,p.y-q.y);if(d<dist){best=key;dist=d;}}
+ if(r.jointKey&&points[r.jointKey]){const q=inspectScreenPoint(points[r.jointKey]);if(Math.hypot(p.x-q.x,p.y-q.y)<=limit&&Math.hypot(p.x-q.x,p.y-q.y)<=dist+6/scale)return r.jointKey;}
+ return best;
+}
+function beginInspectorDrag(p,id){
+ const r=inspectorRef(),key=hitInspector(p);if(!key)return false;
+ selectInspectorJoint(key);const state=inspectorState(),reference=inspectorLock(r,state);
+ const session=beginLandmarkDrag(poseRig,key,'front',cameraFrame(),state,r.pose,[],{reference});if(!session)return false;
+ const q=unviewportPoint(p,inspectorViewport);
+ inspectorDrag={id,key,session,target:session.origin,offset:{x:session.origin.x-q.x,y:session.origin.y-q.y},pending:false,moved:false};
+ return true;
+}
+function moveInspectorDrag(p){const d=inspectorDrag;if(!d)return;const q=unviewportPoint(p,inspectorViewport);d.target={x:q.x+d.offset.x,y:q.y+d.offset.y};d.pending=true;if(!d.moved){rememberInspector(inspectorRef());d.moved=true;}queue();}
+function applyInspectorDrag(){
+ const d=inspectorDrag;if(!d?.pending)return;d.pending=false;const r=inspectorRef(),out=dragLandmark(d.session,d.target,r.pose);r.pose=out.pose;r.fitResult=null;
+ const drift=out.referenceError==null?($('inspect-lock').checked&&r.img?' · same projection, lock paused':''): ' · photo fit drift '+(out.referenceError*10/(r.camera.zoom*cameraFrame().ppm)).toFixed(1)+' cm';
+ setInspectorNote(markLabel(d.key)+' · '+out.error.toFixed(1)+' px remaining'+drift);
+}
+function finishInspectorDrag(){if(!inspectorDrag)return;applyInspectorDrag();const moved=inspectorDrag.moved;inspectorDrag=null;if(moved){updateInspectorControls();queue();}else queue(false,false);}
+function undoInspector(){
+ finishInspectorDrag();const r=inspectorRef(),pose=inspectorHistory.pop();if(!pose)return;r.pose=pose;r.fitResult=null;
+ r.previousPose=inspectorHistory.length?inspectorHistory.at(-1).slice():inspectorPrior.pose;r.previousCamera=inspectorHistory.length?{...r.camera}:inspectorPrior.camera;
+ inspectorChanged=inspectorHistory.length>0;updateInspectorControls();setInspectorNote('Pose edit undone');queue();
+}
+function resetInspector(){
+ finishInspectorDrag();const r=inspectorRef();if(!inspectorChanged)return;
+ r.pose=inspectorBase.slice();inspectorLockPoints=referencePoints(r);r.previousPose=inspectorPrior.pose;r.previousCamera=inspectorPrior.camera;r.fitResult=null;inspectorHistory=[];inspectorChanged=false;updateInspectorControls();setInspectorNote('Restored pose from when you opened the editor');queue();
 }
 function showInspector(){
- inspectorCamera={...defaultCamera(),yaw:25,zoom:.85};
- $('pose-inspector').hidden=false;drawInspector();
+ if(!loaded||!poseRig||busy)return;
+ inspectorKey=active;const r=inspectorRef();inspectorBase=r.pose.slice();inspectorLockPoints=referencePoints(r);inspectorPrior={pose:r.previousPose?.slice()||null,camera:r.previousCamera?{...r.previousCamera}:null};inspectorHistory=[];inspectorChanged=false;inspectorDrag=null;
+ inspectorCamera={...defaultCamera(),yaw:0,zoom:.9};inspectorViewport=defaultViewport();inspectorMode='joints';
+ $('pose-inspector').hidden=false;$('inspect-title').textContent='Edit '+titles[r.key].toLowerCase()+' reference pose';$('inspect-lock').checked=!!r.img;$('inspect-photo').checked=!!r.img;$('inspect-detail').open=false;
+ $('workspace').inert=true;document.querySelector('header').inert=true;document.querySelector('aside').inert=true;
+ document.querySelectorAll('[data-inspect-mode]').forEach(b=>{b.classList.toggle('selected',b.dataset.inspectMode===inspectorMode);b.setAttribute('aria-pressed',String(b.dataset.inspectMode===inspectorMode));});
+ updateInspectorControls();inspectorHelp();drawInspector();
+}
+function closeInspector(){
+ finishInspectorDrag();$('pose-inspector').hidden=true;$('workspace').inert=false;document.querySelector('header').inert=expanded;document.querySelector('aside').inert=expanded;
+ const r=inspectorRef();if(inspectorChanged){status('3D pose adjusted · reference camera retained');updateView(r);renderPanel();}inspectorKey=null;queue();
+}
+function installInspector(){
+ const cv=$('inspect-canvas'),pointers=new Map();const midpoint=a=>({x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2}),distance=a=>Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
+ const orbit=(dx,dy)=>{inspectorCamera.yaw=(inspectorCamera.yaw+dx*.38+540)%360-180;inspectorCamera.pitch=Math.max(-85,Math.min(85,inspectorCamera.pitch+dy*.38));};
+ cv.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;e.preventDefault();const p=imagePoint(e,cv);if(pointers.size)finishInspectorDrag();pointers.set(e.pointerId,p);cv.setPointerCapture(e.pointerId);if(pointers.size===1&&inspectorMode==='joints')beginInspectorDrag(p,e.pointerId);});
+ cv.addEventListener('pointermove',e=>{
+  if(!pointers.has(e.pointerId))return;e.preventDefault();const old=pointers.get(e.pointerId),before=[...pointers.values()],p=imagePoint(e,cv);pointers.set(e.pointerId,p);const after=[...pointers.values()];
+  if(after.length===2){finishInspectorDrag();inspectorViewport=zoomViewport(inspectorViewport,Math.max(1,distance(after))/Math.max(1,distance(before)),midpoint(before),midpoint(after));queue(false,false);return;}
+  if(after.length!==1)return;
+  if(inspectorDrag?.id===e.pointerId){if(Math.hypot(p.x-old.x,p.y-old.y)>.05)moveInspectorDrag(p);return;}
+  if(inspectorMode==='pan')inspectorViewport=panViewport(inspectorViewport,p.x-old.x,p.y-old.y);else orbit(p.x-old.x,p.y-old.y);queue(false,false);
+ });
+ cv.addEventListener('pointerup',e=>{if(!pointers.has(e.pointerId))return;e.preventDefault();if(inspectorDrag?.id===e.pointerId){if(inspectorDrag.moved)moveInspectorDrag(imagePoint(e,cv));finishInspectorDrag();}pointers.delete(e.pointerId);});
+ for(const name of ['pointercancel','lostpointercapture'])cv.addEventListener(name,e=>{if(pointers.has(e.pointerId)){if(inspectorDrag?.id===e.pointerId)finishInspectorDrag();pointers.delete(e.pointerId);}});
+ cv.addEventListener('wheel',e=>{e.preventDefault();inspectorViewport=zoomViewport(inspectorViewport,Math.exp(-e.deltaY*.002),imagePoint(e,cv));queue(false,false);},{passive:false});
+ $('inspect-open').onclick=showInspector;$('inspect-close').onclick=closeInspector;
+ $('inspect-plus').onclick=()=>{inspectorViewport=zoomViewport(inspectorViewport,1.25);queue(false,false);};$('inspect-minus').onclick=()=>{inspectorViewport=zoomViewport(inspectorViewport,.8);queue(false,false);};
+ $('inspect-fit').onclick=()=>{inspectorViewport=defaultViewport();queue(false,false);};
+ $('inspect-undo').onclick=undoInspector;$('inspect-reset').onclick=resetInspector;
+ document.querySelectorAll('[data-inspect-angle]').forEach(b=>b.onclick=()=>{finishInspectorDrag();inspectorCamera.yaw=Number(b.dataset.inspectAngle);inspectorCamera.pitch=0;queue(false,false);});
+ document.querySelectorAll('[data-inspect-mode]').forEach(b=>b.onclick=()=>{finishInspectorDrag();inspectorMode=b.dataset.inspectMode;document.querySelectorAll('[data-inspect-mode]').forEach(x=>{x.classList.toggle('selected',x===b);x.setAttribute('aria-pressed',String(x===b));});inspectorHelp();queue(false,false);});
+ const select=$('inspect-joint');for(const [key,label] of marks)if(isDraggable(key))select.add(new Option(label,key));select.onchange=()=>selectInspectorJoint(select.value);
+ $('inspect-lock').onchange=()=>{finishInspectorDrag();if($('inspect-lock').checked)inspectorLockPoints=referencePoints(inspectorRef());inspectorHelp();queue(false,false);};$('inspect-photo').onchange=()=>queue(false,false);
 }
 function saveJointUndo(r){r.previousCamera={...r.camera};r.previousPose=r.pose.slice();r.fitResult=null;}
 function renderArticulation(){
@@ -511,7 +635,7 @@ function scheduleRecovery(){
 async function saveRecovery(){
  clearTimeout(recoveryTimer);if(!recoveryDirty||recoveryWriting||!loaded||restoring||!recoveryEnabled||!recoveryDB||busy)return;
  recoveryWriting=true;recoveryDirty=false;recoveryFirst=0;
- try{for(const r of Object.values(refs))applyMeshDrag(r);await writeRecovery(recoveryDB,snapshotWorkspace());if(recoveryEnabled)recoveryStatus(contextLost?'Graphics paused · saved on device':'Saved on device');}
+ try{applyInspectorDrag();for(const r of Object.values(refs))applyMeshDrag(r);await writeRecovery(recoveryDB,snapshotWorkspace());if(recoveryEnabled)recoveryStatus(contextLost?'Graphics paused · saved on device':'Saved on device');}
  catch(e){console.error(e);recoveryStatus('Autosave unavailable · save workspace');}
  finally{recoveryWriting=false;if(recoveryDirty&&recoveryEnabled)scheduleRecovery();}
 }
@@ -608,14 +732,8 @@ function initUI(){
  $('expanded-cancel').onclick=()=>{const r=refs[active];if(r.stage==='head'||r.stage==='floor')cancelHeight(r);else r.stage=null;updateView(r);renderPanel();queue();};
  $('expanded-pose-fit').onclick=()=>{const r=refs[active];setTab('camera');r.stage=null;fitReferencePose(r);updateView(r);};
  $('expanded-fit').onclick=()=>{const r=refs[active];setTab('camera');r.stage=null;fitReferenceCamera(r);updateView(r);};
- $('inspect-open').onclick=showInspector;$('inspect-close').onclick=()=>{$('pose-inspector').hidden=true;};
- const cv=$('inspect-canvas');let orbit=null;cv.onpointerdown=e=>{orbit={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId);};
- cv.onpointermove=e=>{if(!orbit)return;inspectorCamera.yaw=(inspectorCamera.yaw+(e.clientX-orbit.x)*.6+540)%360-180;inspectorCamera.pitch=Math.max(-85,Math.min(85,inspectorCamera.pitch+(e.clientY-orbit.y)*.6));orbit={x:e.clientX,y:e.clientY};drawInspector();};
- cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=()=>{orbit=null;};
- function zoomInspect(f){inspectorCamera.zoom=Math.max(.3,Math.min(3,inspectorCamera.zoom*f));drawInspector();}
- cv.addEventListener('wheel',e=>{e.preventDefault();zoomInspect(Math.exp(-e.deltaY*.002));},{passive:false});
- $('inspect-plus').onclick=()=>zoomInspect(1.25);$('inspect-minus').onclick=()=>zoomInspect(.8);
- document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('pose-inspector').hidden)$('pose-inspector').hidden=true;else if(expanded)toggleExpanded(refs[active]);}});
+ installInspector();
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('pose-inspector').hidden)closeInspector();else if(expanded)toggleExpanded(refs[active]);}});
  window.addEventListener('resize',()=>queue(false,false));
  document.addEventListener('visibilitychange',()=>{if(document.hidden)saveRecovery();else queue(false,false);});
  window.addEventListener('pagehide',()=>saveRecovery());

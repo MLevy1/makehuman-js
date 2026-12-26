@@ -76,3 +76,22 @@ assert(new THREE.Vector3(...posedPoints(rig2,zeroPose(rig2)).surface).distanceTo
 const v=zeroPose(rig2);v[rig2.params.findIndex(p=>p.joint==='spine02')]=25;
 assert(new THREE.Vector3(...posedPoints(rig2,v).surface).distanceTo(surfacePoint)>.05);
 console.log('Depth, new joint controls, and weighted surface landmarks passed');
+
+// Edit a side-fitted arm from the front. A horizontal correction is ambiguous
+// in the side image; the second projection should resist unnecessary drift.
+const sideCam={...defaultCamera(),yaw:7,pitch:3},frontCam=defaultCamera(),start=zeroPose(rig);
+start[rig.params.findIndex(p=>p.joint==='upperarm01.R'&&p.label.startsWith('Z'))]=30;
+start[rig.params.findIndex(p=>p.joint==='lowerarm01.R'&&p.label==='Flex')]=65;
+const sidePoints=posedPoints(rig,start),keys=['r-shoulder','r-elbow','r-wrist'];
+const free=beginLandmarkDrag(rig,'r-wrist','front',frame,frontCam,start);
+const locked=beginLandmarkDrag(rig,'r-wrist','front',frame,frontCam,start,[],{reference:{which:'side',camera:sideCam,frame,keys}});
+const goal={x:free.origin.x+35,y:free.origin.y};
+const loose=dragLandmark(free,goal),held=dragLandmark(locked,goal);
+function drift(pose){const pts=posedPoints(rig,pose);return Math.sqrt(keys.reduce((sum,k)=>{const a=projectPoint(pts[k],'side',sideCam,frame),b=projectPoint(sidePoints[k],'side',sideCam,frame);return sum+(a.x-b.x)**2+(a.y-b.y)**2;},0)/keys.length);}
+console.log('Side-fit drift from front edit:',drift(loose.pose).toFixed(2),'→',drift(held.pose).toFixed(2),'px; target residual',held.error.toFixed(2),'px');
+assert(drift(held.pose)<drift(loose.pose)*.8);assert(held.error<20);
+assert(Math.abs(held.referenceError-drift(held.pose))<1e-8);
+assert.deepEqual(locked.reference.camera,sideCam);assert.deepEqual(locked.camera,frontCam);
+assert.deepEqual(posedPoints(rig,held.pose)['l-wrist'],sidePoints['l-wrist']);
+assert(held.pose.every((v,i)=>v>=rig.params[i].min&&v<=rig.params[i].max));
+console.log('Independent-view pose editing with optional reference projection constraints passed.');
