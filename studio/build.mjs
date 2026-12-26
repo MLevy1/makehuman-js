@@ -28,6 +28,11 @@ const refStyle=await readFile(join(dir,'reference','reference.css'));const refSt
 await writeFile(join(refDir,refStyleName),refStyle);
 const refHTML=await readFile(join(dir,'reference','index.html'),'utf8');
 await writeFile(join(refDir,'index.html'),refHTML.replace('./reference.js','./'+refName).replace('./reference.css','./'+refStyleName));
+const hairDir=join(dist,'hair');await mkdir(hairDir,{recursive:true});
+await build({entryPoints:[join(dir,'hair','hair-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(hairDir,'hair.js'),nodePaths:[modules],minify:true});
+const hairName='hair-'+hash(await readFile(join(hairDir,'hair.js')))+'.js';await rename(join(hairDir,'hair.js'),join(hairDir,hairName));
+const hairStyle=await readFile(join(dir,'hair','hair.css'));const hairStyleName='hair-'+hash(hairStyle)+'.css';await writeFile(join(hairDir,hairStyleName),hairStyle);
+const hairHTML=await readFile(join(dir,'hair','index.html'),'utf8');await writeFile(join(hairDir,'index.html'),hairHTML.replace('./hair.js','./'+hairName).replace('./hair.css','./'+hairStyleName));
 await cp(join(modules,'makehuman-data/public/data'),join(dist,'data'),{recursive:true});
 const dense=await readFile(join(dist,'data','targets','targets.bin'));
 const model=JSON.parse(await readFile(join(dist,'data','models','human_full_size.json'),'utf8'));

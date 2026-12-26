@@ -538,3 +538,23 @@ can follow the new shape. Values are included in the normal project modifier
 dictionary, autosave, unposed OBJ geometry and reference shape transfer.
 The controls are smooth, bounded approximations to surface anatomy, not
 individual muscle simulations or corrective pose shapes.
+
+## v0.14.1 — Hair Studio v0.01
+
+Appearance → Open hair growth editor opens the separate `hair/` application
+with the current character shape and skin. It accepts Character Studio JSON or
+editable Hair Studio groom JSON; existing groom masks remain editable when
+opening another compatible hm08 shape. Paint, erase or soften the UV-anchored
+coverage on the unposed 3D skin, optionally mirror strokes, and orbit/pan/zoom.
+Up to eight independent regions have physical length (mm), density (hairs/cm²),
+diameter (µm), color, length/color variation, angle, direction and curl. Estimated
+counts follow actual surface area. Deterministic preview ribbons are capped at
+30,000 strands and have a small minimum visible width; dense bakes are sampled
+at up to 220,000 roots. PNG export projects hair onto the original skin UV layout,
+preserving source complexion (legacy body-hair overlays are excluded). Skin ZIP
+and direct local library installation provide MakeHuman material+PNG. Reset
+existing complexion/body-hair overlay when wearing the baked skin to avoid
+double application. Grooms autosave separately and can be downloaded as JSON.
+The first version is a short-hair surface groom, not a long-hair sculptor, hair
+card exporter or animated strand simulator; UV seam projection can truncate
+strands. Existing hair meshes remain available in Character Studio.
