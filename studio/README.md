@@ -508,3 +508,18 @@ tabs. Imported names are kept in IndexedDB and included in library ZIP backups;
 bundled display names and sort preference are local to the browser. Original
 asset identity, mapping files and project references are not affected.
 Filter by category and choose Category · A–Z, Name · A–Z or Name · Z–A.
+
+## v0.13.9 — complexion and regional skin grading
+
+Appearance now includes independent overall skin depth, warmth, olive/rosy
+undertone and saturation. These are non-destructive grades over the original
+selected diffuse map, and do not alter ancestry morphs or shape. Regional
+controls cover head/face, neck, chest, abdomen, back, hips, arms, hands, legs,
+feet, underarms, lips and nipples/areolae. Feathered masks use the hm08
+rest-mesh UV layout, so the pigment follows morphs and poses. Individual
+controls and regions can be reset without changing the chosen skin.
+The same texture compositor applies skin grading before body hair, and the
+2048px skin PNG export includes both. Projects and browser recovery carry
+skin tone values; older projects default to unmodified colors.
+Regional masks are approximations and may not perfectly match pigmentation
+on every third-party diffuse map.

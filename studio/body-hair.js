@@ -1,5 +1,6 @@
 /* Procedural body hair on the MakeHuman base UV layout. No geometry is added. */
 import * as THREE from 'three';
+import {createSkinMasks,defaultSkinTone,hasSkinTone,gradeSkinPixels} from './skin-tone.js';
 import {validHairColor} from './hair-color.js';
 
 export const hairRegions=[
@@ -50,7 +51,7 @@ function textureImage(texture){
 function drawBase(canvas,img,color){const ctx=canvas.getContext('2d');ctx.clearRect(0,0,SIZE,SIZE);if(img){ctx.drawImage(img,0,0,SIZE,SIZE);if(color.getHex()!==0xffffff){const pixels=ctx.getImageData(0,0,SIZE,SIZE),d=pixels.data;for(let i=0;i<d.length;i+=4){d[i]*=color.r;d[i+1]*=color.g;d[i+2]*=color.b;}ctx.putImageData(pixels,0,0);}}else{ctx.fillStyle='#'+color.getHexString();ctx.fillRect(0,0,SIZE,SIZE);}}
 export class BodyHairPainter {
  constructor(geometry){
-  this.roots=Object.fromEntries(hairRegions.map(([key])=>[key,[]]));this.record=null;this.mask=makeCanvas();const mask=this.mask.getContext('2d');
+  this.skinMasks=createSkinMasks(geometry);this.roots=Object.fromEntries(hairRegions.map(([key])=>[key,[]]));this.record=null;this.mask=makeCanvas();const mask=this.mask.getContext('2d');
   const rand=random(14789),v=geometry.vertices,uvs=geometry.faceVertexUvs[0];
   const arm=v.map((_,i)=>weightFor(geometry,i,/upperarm|lowerarm/i)),leg=v.map((_,i)=>weightFor(geometry,i,/upperleg|lowerleg/i));
   const body=geometry.faces.map((f,i)=>[f,i]).filter(([f])=>(f.oldMaterialIndex??f.materialIndex)===0);
@@ -92,18 +93,29 @@ export class BodyHairPainter {
   r.mat.map=r.originalMap;r.mat.color.copy(r.originalColor);r.mat.needsUpdate=true;
   if(r.texture)r.texture.dispose();this.record=null;
  }
- async apply(mat,state,exportOnly=false){
+ async apply(mat,state,exportOnly=false,skinTone=defaultSkinTone()){
   if(!mat)throw Error('Skin material not available');
   if(this.record&&this.record.mat!==mat)this.restore();
-  const active=hasBodyHair(state);
-  if(!active&&!exportOnly){this.restore();return null;}
+  const active=hasBodyHair(state),toneActive=hasSkinTone(skinTone);
+  if(!active&&!toneActive&&!exportOnly){this.restore();return null;}
   if(!this.record){
    const originalMap=mat.map,originalColor=mat.color.clone(),image=await textureImage(originalMap);
    const base=makeCanvas();drawBase(base,image,originalColor);
    this.record={mat,originalMap,originalColor,base,canvas:makeCanvas(),overlay:makeCanvas(),texture:null};
   }
   const r=this.record,ctx=r.canvas.getContext('2d'),hair=r.overlay.getContext('2d');
-  ctx.clearRect(0,0,SIZE,SIZE);ctx.drawImage(r.base,0,0);
+  ctx.clearRect(0,0,SIZE,SIZE);
+  if(toneActive){
+   const key=JSON.stringify(skinTone);
+   if(r.toneKey!==key){
+    if(!r.basePixels)r.basePixels=r.base.getContext('2d').getImageData(0,0,SIZE,SIZE).data;
+    if(!r.gradedPixels)r.gradedPixels=ctx.createImageData(SIZE,SIZE);
+    gradeSkinPixels(r.basePixels,r.gradedPixels.data,SIZE,SIZE,skinTone,this.skinMasks);
+    r.toneKey=key;
+   }
+   ctx.putImageData(r.gradedPixels,0,0);
+  }else ctx.drawImage(r.base,0,0);
+
   hair.clearRect(0,0,SIZE,SIZE);hair.lineCap='round';hair.lineJoin='round';
   if(active){
    for(const [key] of hairRegions){
@@ -121,7 +133,7 @@ export class BodyHairPainter {
    }
    hair.globalAlpha=1;hair.globalCompositeOperation='destination-in';hair.drawImage(this.mask,0,0);hair.globalCompositeOperation='source-over';ctx.drawImage(r.overlay,0,0);
   }
-  if(active){
+  if(active||toneActive){
    if(!r.texture){r.texture=r.originalMap?r.originalMap.clone():new THREE.Texture(r.canvas);r.texture.image=r.canvas;r.texture.format=THREE.RGBAFormat;r.texture.anisotropy=4;}
    r.texture.needsUpdate=true;mat.map=r.texture;mat.color.set(0xffffff);mat.needsUpdate=true;
   }else{
@@ -131,3 +143,4 @@ export class BodyHairPainter {
   return r.canvas;
  }
 }
+
