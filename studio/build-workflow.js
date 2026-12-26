@@ -7,7 +7,7 @@ export const steps=[
  {name:'Face & details',description:'Refine the head, facial features, hands, feet and remaining detail sliders. Earlier steps remain editable.',watch:['neck-height','wrist-circ','ankle-circ']},
  {name:'Appearance',description:'Set skin, hair, and surface details. These do not change the body measurements.',watch:[]},
  {name:'Layer assembly',description:'Add garments, then order clothing from skin outward. Adjust offsets and local clearances where layers intersect.',watch:[]},
- {name:'Export',description:'Save your editable project and back up imported assets. Layer baking and combined character export are planned for the next version.',watch:[]}
+ {name:'Export',description:'Save your editable project and back up imported assets. Export the fitted character as a textured GLB, with the optional native rig.',watch:[]}
 ];
 export function stepFor(d){
  const k=d.mod.toLowerCase(),g=d.group.toLowerCase();

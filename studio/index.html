@@ -5,8 +5,8 @@
 <title>Character Studio</title><link rel="stylesheet" href="./studio.css">
 </head>
 <body>
-<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.14.4</small></div></div><div class="actions">
-<button id="load" disabled>Open</button><button id="save" disabled>Save project</button><button id="export" class="primary" disabled>Export OBJ</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
+<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.15.0</small></div></div><div class="actions">
+<button id="load" disabled>Open</button><button id="save" disabled>Save project</button><button id="export" class="primary" disabled>Export GLB</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <main>
 <div class="workspace"><section class="viewport" id="viewport" aria-label="3D character viewport">
 <div class="viewbar" id="viewbar"><button data-view="front" class="selected">Front</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="three">¾</button><span></span><button data-focus="body" class="selected">Body</button><button data-focus="head">Face</button><button id="fit" title="Recenter camera">Fit</button></div>
@@ -28,6 +28,11 @@
 </aside>
 </main>
 <dialog id="save-dialog" aria-labelledby="save-title"><form id="save-form"><h2 id="save-title">Save character project</h2><label for="project-name">File name</label><div class="filename-row"><input id="project-name" type="text" maxlength="120" autocomplete="off" spellcheck="false" required><span>.json</span></div><p class="preview-note">Keep a downloaded copy for backup or transfer to another device.</p><div class="dialog-actions"><button type="button" id="cancel-save">Cancel</button><button type="submit" class="primary">Download JSON</button></div></form></dialog>
+<dialog id="glb-dialog" aria-labelledby="glb-title"><form id="glb-form"><h2 id="glb-title">Export assembled character</h2><label for="glb-name">File name</label><div class="filename-row"><input id="glb-name" type="text" maxlength="120" autocomplete="off" spellcheck="false" required><span>.glb</span></div>
+<label class="layer-check"><input type="checkbox" id="glb-rig" checked><span>Include native MakeHuman rig (experimental)</span></label>
+<p class="preview-note">Exports the body, visible fitted clothes, hair and other attachments with embedded textures in the rest pose. Native rig uses the existing joint weights; Animation Studio may need manual bone mapping. Uncheck to export an unrigged model.</p>
+<label class="layer-check"><input type="checkbox" id="glb-covered"><span>Keep covered body faces (otherwise follow clothing mask)</span></label>
+<div class="dialog-actions glb-actions"><button type="button" id="glb-obj" class="subtle">Base OBJ only</button><button type="button" id="glb-cancel">Cancel</button><button type="submit" class="primary">Download GLB</button></div></form></dialog>
 <dialog id="asset-name-dialog" aria-labelledby="asset-name-title"><form id="asset-name-form"><h2 id="asset-name-title">Rename asset</h2><label for="asset-name-input">Display name</label><input id="asset-name-input" type="text" maxlength="100" required autocomplete="off"><p id="asset-name-original" class="preview-note"></p><div class="asset-name-dialog-actions"><button type="button" id="asset-name-reset" class="subtle">Original name</button><button type="button" id="asset-name-cancel">Cancel</button><button type="submit" class="primary">Save name</button></div></form></dialog>
 <script type="module" src="./app.js"></script>
 </body></html>
