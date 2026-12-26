@@ -8,7 +8,7 @@ import {ALIGNED_SKIN} from '../skin-alignment.mjs';
 import {defaultBodyHair} from '../body-hair.js';
 import {W,H,FLOOR,HEAD,pixelsPerDM,calibratedPhoto,toPhoto,toCanvas,validHeightPoints} from './calibration.js';
 import {defaultCamera,basis,projectPoint,fitCamera,rmsError,residuals,cameraLimits} from './camera-fit.js';
-import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,isDraggable,twistParameter} from './pose-fit.js';
+import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition,isDraggable,twistParameter} from './pose-fit.js';
 import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys} from './workspace-storage.js';
 import {defaultViewport,viewportPoint,unviewportPoint,panViewport,zoomViewport,MIN_ZOOM,MAX_ZOOM} from './viewport-navigation.js';
 
@@ -355,12 +355,12 @@ let inspectorCamera=defaultCamera(),inspectorViewport=defaultViewport(),inspecto
 const inspectorRef=()=>refs[inspectorKey||active];
 function inspectorState(){const frame=cameraFrame();return {...inspectorCamera,dy:H/2-frame.cy};}
 function inspectScreenPoint(point){return viewportPoint(projectPoint(point,'front',inspectorState(),cameraFrame()),inspectorViewport);}
-function inspectorLock(r,state){
+function inspectorLock(r,state,world=false){
  if(!r.img||!$('inspect-lock').checked)return null;
  const a=basis('front',state).direction,b=basis(r.key,r.camera).direction;
  // Opposite views also share a projection plane: don't fight the user's
  // pointer if looking nearly along the original line of sight.
- if(Math.abs(a.reduce((s,x,i)=>s+x*b[i],0))>.94)return null;
+ if(!world&&Math.abs(a.reduce((s,x,i)=>s+x*b[i],0))>.94)return null;
  const key=r.jointKey,side=key.slice(0,2);
  const limb=key.endsWith('-shoulder')||key.endsWith('-elbow')||key.endsWith('-wrist')?['shoulder','elbow','wrist']:key.endsWith('-hip')||key.endsWith('-knee')||key.endsWith('-ankle')?['hip','knee','ankle']:[];
  const keys=limb.length?limb.map(k=>side+k):['crown','nose'];
@@ -399,14 +399,40 @@ function drawInspector(){
 function updateInspectorControls(){
  const r=inspectorRef(),select=$('inspect-joint');select.value=r.jointKey||'';
  $('inspect-lock').disabled=!r.img;$('inspect-photo').disabled=!r.img;
+ renderInspectorPosition(r);renderInspectorAngles(r);
+}
+function renderInspectorPosition(r){
+ const box=$('inspect-position');box.replaceChildren();
+ const hint=$('inspect-position-hint');hint.hidden=!r.jointKey;
+ const key=r.jointKey;
+ if(!key){box.append(make('p','note','Select a joint to move or rotate it.'));return;}
+ const base=referencePoints(r)[key];if(!base)return;
+ const rows=[],format=v=>(v>.05?'+':'')+(Math.abs(v)<.05?0:v).toFixed(1)+' cm';
+ const sync=(position,active=-1)=>{
+  rows.forEach((row,i)=>{const v=(position[i]-base[i])*10,input=row.querySelector('input');row.querySelector('output').textContent=format(v);if(i!==active)input.value=Math.max(Number(input.min),Math.min(Number(input.max),v));});
+ };
+ for(const [i,label] of ['X · left/right','Y · up/down','Z · front/back'].entries()){
+  let session=null,initial=null;
+  const row=labeledRange(box,label,-60,60,.5,0,v=>{
+   if(!session){session=beginLandmarkPosition(poseRig,key,cameraFrame(),r.pose,{reference:inspectorLock(r,inspectorState(),true)});if(!session)return;initial=referencePoints(r)[key];rememberInspector(r);}
+   const target=initial.slice();target[i]=base[i]+v/10;
+   const out=moveLandmarkPosition(session,target,r.pose);r.pose=out.pose;r.fitResult=null;
+   sync(out.position,i);setInspectorNote(markLabel(key)+' · '+(out.distance*10).toFixed(1)+' cm from target'+(out.referenceError!=null?' · photo lock on':''));
+   queue();
+  },format);
+  row.querySelector('input').onchange=()=>{session=null;sync(referencePoints(r)[key]);renderInspectorAngles(r);queue();};
+  rows.push(row);
+ }
+}
+function renderInspectorAngles(r){
  const box=$('inspect-angles');box.replaceChildren();
- if(!r.jointKey){box.append(make('p','note','Select a joint on the mesh to show its rotation controls.'));return;}
+ if(!r.jointKey)return;
  const key=r.jointKey,side=key[0]==='l'?'L':'R';
  let names=key.endsWith('-shoulder')?['clavicle.'+side,'shoulder01.'+side,'upperarm01.'+side]:key.endsWith('-elbow')?['upperarm01.'+side,'lowerarm01.'+side]:key.endsWith('-wrist')?['lowerarm01.'+side,'lowerarm02.'+side,'wrist.'+side]:key.endsWith('-hip')?['root','upperleg01.'+side]:key.endsWith('-knee')?['upperleg01.'+side,'lowerleg01.'+side]:key.endsWith('-ankle')?['lowerleg01.'+side,'lowerleg02.'+side,'foot.'+side]:['neck01','head'];
  for(const joint of poseRig.joints.filter(j=>names.includes(j.name))){
   for(const i of joint.params){const p=poseRig.params[i];let started=false;
    const row=labeledRange(box,joint.label+' · '+p.label,p.min,p.max,.5,r.pose[i]||0,v=>{if(!started){rememberInspector(r);started=true;}r.pose[i]=v;r.fitResult=null;inspectorChanged=true;setInspectorNote('Rotation adjusted · photo camera unchanged');queue();},v=>v.toFixed(1)+'°');
-   row.querySelector('input').onchange=()=>{started=false;queue();};
+   row.querySelector('input').onchange=()=>{started=false;renderInspectorPosition(r);queue();};
   }
  }
 }
@@ -481,8 +507,9 @@ function installInspector(){
  $('inspect-undo').onclick=undoInspector;$('inspect-reset').onclick=resetInspector;
  document.querySelectorAll('[data-inspect-angle]').forEach(b=>b.onclick=()=>{finishInspectorDrag();inspectorCamera.yaw=Number(b.dataset.inspectAngle);inspectorCamera.pitch=0;queue(false,false);});
  document.querySelectorAll('[data-inspect-mode]').forEach(b=>b.onclick=()=>{finishInspectorDrag();inspectorMode=b.dataset.inspectMode;document.querySelectorAll('[data-inspect-mode]').forEach(x=>{x.classList.toggle('selected',x===b);x.setAttribute('aria-pressed',String(x===b));});inspectorHelp();queue(false,false);});
- const select=$('inspect-joint');for(const [key,label] of marks)if(isDraggable(key))select.add(new Option(label,key));select.onchange=()=>selectInspectorJoint(select.value);
+ const select=$('inspect-joint');for(const [key,label] of marks)if(isDraggable(key))select.add(new Option(label,key));select.onchange=()=>{selectInspectorJoint(select.value);if(select.value)$('inspect-detail').open=true;};
  $('inspect-lock').onchange=()=>{finishInspectorDrag();if($('inspect-lock').checked)inspectorLockPoints=referencePoints(inspectorRef());inspectorHelp();queue(false,false);};$('inspect-photo').onchange=()=>queue(false,false);
+ $('inspect-photo-size').onclick=()=>{const small=$('inspect-photo-panel').classList.toggle('compact'),b=$('inspect-photo-size');b.textContent=small?'+':'−';b.setAttribute('aria-label',small?'Enlarge reference overlay':'Reduce reference overlay');b.title=b.getAttribute('aria-label');};
 }
 function saveJointUndo(r){r.previousCamera={...r.camera};r.previousPose=r.pose.slice();r.fitResult=null;}
 function renderArticulation(){

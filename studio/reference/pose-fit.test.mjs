@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import THREE from 'three';
-import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark} from './pose-fit.js';
+import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition} from './pose-fit.js';
 import {projectPoint,fitCamera,defaultCamera} from './camera-fit.js';
 
 // Test the actual MakeHuman joint hierarchy rather than a simplified stick figure.
@@ -95,3 +95,29 @@ assert.deepEqual(locked.reference.camera,sideCam);assert.deepEqual(locked.camera
 assert.deepEqual(posedPoints(rig,held.pose)['l-wrist'],sidePoints['l-wrist']);
 assert(held.pose.every((v,i)=>v>=rig.params[i].min&&v<=rig.params[i].max));
 console.log('Independent-view pose editing with optional reference projection constraints passed.');
+
+// Real skeleton, three independent world-space target axes.
+for(const key of ['r-wrist','l-ankle']){
+ const p=start.slice();
+ if(key==='l-ankle'){
+  p[rig.params.findIndex(p=>p.joint==='lowerleg01.L'&&p.label==='Flex')]=55;
+  p[rig.params.findIndex(p=>p.joint==='upperleg01.L'&&p.label.startsWith('X'))]=20;
+ }
+ const points=posedPoints(rig,p),initial=points[key],other=key==='r-wrist'?'l-wrist':'r-ankle';
+ for(let i=0;i<3;i++){
+  const target=initial.slice();target[i]+=.4;
+  const session=beginLandmarkPosition(rig,key,frame,p);
+  const out=moveLandmarkPosition(session,target);
+  console.log(key,'XYZ'[i],'requested 4 cm, achieved',((out.position[i]-initial[i])*10).toFixed(2),'cm; target residual',(out.distance*10).toFixed(2),'cm');
+  assert(out.distance<.19);
+  assert.deepEqual(posedPoints(rig,out.pose)[other],points[other]);
+  assert(out.pose.every((v,j)=>v>=rig.params[j].min&&v<=rig.params[j].max));
+ }
+}
+const xyzFree=beginLandmarkPosition(rig,'r-wrist',frame,start);
+const xyzLocked=beginLandmarkPosition(rig,'r-wrist',frame,start,{reference:{which:'side',camera:sideCam,frame,keys}});
+const target=sidePoints['r-wrist'].slice();target[2]+=.8;
+const xyzLoose=moveLandmarkPosition(xyzFree,target),xyzHeld=moveLandmarkPosition(xyzLocked,target);
+assert(drift(xyzHeld.pose)<drift(xyzLoose.pose));
+assert(xyzHeld.distance>xyzLoose.distance);
+console.log('World-space XYZ movement and optional photo lock passed.');

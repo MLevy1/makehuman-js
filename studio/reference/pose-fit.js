@@ -1,7 +1,7 @@
 // Pose controls are rotations of the existing MakeHuman head-pivot bones.
 // All coordinates used by the fit are in the neutral mesh's local space.
 import * as THREE from 'three';
-import {basis,fitCamera,projectPoint,rmsError,cameraLimits} from './camera-fit.js';
+import {basis,fitCamera,projectPoint,rmsError,cameraLimits,defaultCamera} from './camera-fit.js';
 const D=Math.PI/180,clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 const vec=a=>new THREE.Vector3(...a);
 const xyz=[new THREE.Vector3(1,0,0),new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1)];
@@ -265,4 +265,15 @@ export function dragLandmark(session,target,previous=session.start,depthTarget=n
  const finalPoints=posedPoints(rig,pose),projected=projectPoint(finalPoints[key],which,camera,frame);
  const referenceError=reference?.locks.length?Math.sqrt(reference.locks.reduce((sum,g)=>{const p=projectPoint(finalPoints[g.key],reference.which,reference.camera,reference.frame);return sum+(p.x-g.point.x)**2+(p.y-g.point.y)**2;},0)/reference.locks.length):null;
  return {pose,projected,depth:depthOf(finalPoints[key],which,camera),error:Math.hypot(projected.x-target.x,projected.y-target.y),referenceError};
+}
+
+// World-axis position targets use the same bounded inverse-kinematics solver,
+// regardless of the independent inspector camera's orientation.
+export function beginLandmarkPosition(rig,key,frame,pose=[],options={}){
+ return beginLandmarkDrag(rig,key,'front',frame,defaultCamera(),pose,[],options);
+}
+export function moveLandmarkPosition(session,target,previous=session.start){
+ const out=dragLandmark(session,projectPoint(target,'front',session.camera,session.frame),previous,target[2]);
+ const position=posedPoints(session.rig,out.pose)[session.key];
+ return {...out,position,distance:Math.hypot(...position.map((v,i)=>v-target[i]))};
 }

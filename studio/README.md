@@ -455,3 +455,9 @@ measurements, deform the neutral exported geometry or move other references.
 - **Preserve photo fit** uses a soft second-projection constraint against the pose when the editor opened (or when preservation was re-enabled). It tries to keep the affected limb aligned with the reference while correcting it from another viewing angle. The constraint is automatically paused for near-identical projection planes, and can be switched off. Exact simultaneous alignment is not always possible with fixed bone lengths.
 - An optional live **Reference overlay** inset shows the calibrated photo from its original viewpoint during edits.
 - Select a joint to reveal its native angle controls, including wrist/ankle articulation and forearm twist. These manual rotations intentionally override the soft preservation constraint. Undo individual edits or revert the entire editing session; Done returns to the reference with the edited pose. Workspace saving and local recovery use the same pose data as before.
+
+### Reference Studio v0.11 — XYZ joint editing
+
+- The live reference overlay is larger by default and can be compacted or enlarged with its header button.
+- Select a joint and expand **Joint position & angles**. X, Y and Z sliders target model-space displacement in centimeters (positive X = character left, Y = up, Z = forward), independent of the inspection angle. Positions are relative to the pose when the joint was selected or directly rotated.
+- The bounded IK solver moves bones without stretching them; slider readouts report achieved displacement and the status reports remaining target error. Preserve photo fit is an optional soft constraint for position sliders. Direct rotation controls remain available, as do Undo, Revert and workspace recovery.
