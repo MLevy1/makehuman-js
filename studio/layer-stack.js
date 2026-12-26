@@ -19,12 +19,13 @@ function vertexNormals(g){
  return out.map(v=>v.normalize());
 }
 export class SurfaceIndex {
- constructor(g,filter=()=>true){
+ constructor(g,filter=()=>true,searchReach=reach){
+  this.reach=searchReach;
   this.cells=new Map();this.large=[];const ab=new THREE.Vector3(),ac=new THREE.Vector3();
   for(const f of g.faces){if(!filter(f))continue;const a=g.vertices[f.a],b=g.vertices[f.b],c=g.vertices[f.c];ab.subVectors(b,a);ac.subVectors(c,a);const n=ab.cross(ac).clone();if(n.lengthSq()<1e-14)continue;n.normalize();
    const item={tri:new THREE.Triangle(a,b,c),n};
-   const lo=[grid(Math.min(a.x,b.x,c.x)-reach),grid(Math.min(a.y,b.y,c.y)-reach),grid(Math.min(a.z,b.z,c.z)-reach)];
-   const hi=[grid(Math.max(a.x,b.x,c.x)+reach),grid(Math.max(a.y,b.y,c.y)+reach),grid(Math.max(a.z,b.z,c.z)+reach)];
+   const lo=[grid(Math.min(a.x,b.x,c.x)-searchReach),grid(Math.min(a.y,b.y,c.y)-searchReach),grid(Math.min(a.z,b.z,c.z)-searchReach)];
+   const hi=[grid(Math.max(a.x,b.x,c.x)+searchReach),grid(Math.max(a.y,b.y,c.y)+searchReach),grid(Math.max(a.z,b.z,c.z)+searchReach)];
    if((hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)*(hi[2]-lo[2]+1)>240){this.large.push(item);continue;}
    for(let x=lo[0];x<=hi[0];x++)for(let y=lo[1];y<=hi[1];y++)for(let z=lo[2];z<=hi[2];z++){const k=hash(x,y,z);let list=this.cells.get(k);if(!list){list=[];this.cells.set(k,list);}list.push(item);}
   }
@@ -37,6 +38,20 @@ export class SurfaceIndex {
   for(const t of candidates)check(t);for(const t of this.large)check(t);
   return needed;
  }
+ // Hair cards have two sides and inconsistent winding. Use body surface
+ // normals, not card normals, to push shallow intersections outward.
+ outward(p,gap,limit){
+  const candidates=this.cells.get(hash(grid(p.x),grid(p.y),grid(p.z)))||[];
+  const q=new THREE.Vector3(),delta=new THREE.Vector3();let nearest=this.reach*this.reach,best=null;
+  const check=t=>{t.tri.closestPointToPoint(p,q);delta.subVectors(p,q);const ds=delta.lengthSq();if(ds>=nearest)return;
+   nearest=ds;const signed=delta.dot(t.n),tangent=ds-signed*signed;
+   best=tangent<=.0036?{signed,n:t.n}:null;
+  };
+  for(const t of candidates)check(t);for(const t of this.large)check(t);
+  if(!best)return new THREE.Vector3();
+  return best.n.clone().multiplyScalar(clamp(gap-best.signed,0,limit));
+ }
+
 }
 export function fitGeometry(g,offsetMM,clearanceMM,surfaces){
  if(!offsetMM&&!surfaces.length)return {adjusted:0,capped:0,maxMM:0,vertices:g.vertices.length};

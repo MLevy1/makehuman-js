@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,shapeHair,fitHairSurface} from './hair-fit.js';
+import {SurfaceIndex} from './layer-stack.js';
+function plane(z,reverse=false){const g=new THREE.Geometry();g.vertices=[[-1,-1,z],[1,-1,z],[1,1,z],[-1,1,z]].map(p=>new THREE.Vector3(...p));g.faces=[new THREE.Face3(0,1,2),new THREE.Face3(0,2,3)];if(reverse)for(const f of g.faces)[f.b,f.c]=[f.c,f.b];g.computeFaceNormals();g.computeVertexNormals();return g;}
+const body=plane(0),index=new SurfaceIndex(body,()=>true,.55);
+for(const reverse of [false,true]){
+ const hair=plane(-.04,reverse),r=fitHairSurface(hair,index,3);
+ assert.equal(r.adjusted,4);assert(hair.vertices.every(v=>Math.abs(v.z-.03)<1e-6));
+}
+const far=plane(-.8);assert.equal(fitHairSurface(far,index,3).adjusted,0);
+const mesh={material:new THREE.MeshPhongMaterial({map:new THREE.Texture(),transparent:true})};const s=hairDefaults();
+styleHairMaterials(mesh,s);assert.equal(mesh.material.transparent,false);assert.equal(mesh.material.depthWrite,true);assert.equal(mesh.material.alphaTest,.25);assert.equal(mesh.material.side,THREE.DoubleSide);
+styleHairMaterials(mesh,{...s,mode:'soft'});assert.equal(mesh.material.transparent,true);assert.equal(mesh.material.depthWrite,false);
+styleHairMaterials(mesh,s);assert.equal(mesh.material.transparent,false);
+const opaque={material:new THREE.MeshPhongMaterial()};styleHairMaterials(opaque,s);assert.equal(opaque.material.alphaTest,0);assert.equal(opaque.material.side,THREE.FrontSide);
+const g=plane(.2);shapeHair(g,{...s,length:150,width:125,volume:100});assert(Math.abs(g.vertices[0].x+1.25)<1e-6);assert(g.vertices[0].y<-1);
+const p={key:'hair',visible:true,mesh:{geometry:plane(-.04),material:mesh.material},updatePositions(){this.mesh.geometry.vertices=plane(-.04).vertices;}};
+const h={mesh:{geometry:body},proxies:{children:[p]}};const fitter=new HairFitter();
+fitter.apply(h,()=>true,()=>s);const first=p.mesh.geometry.vertices.map(v=>v.toArray());
+fitter.apply(h,()=>true,()=>s);assert.deepEqual(p.mesh.geometry.vertices.map(v=>v.toArray()),first);
+fitter.apply(h,()=>true,()=>({...s,fit:false}));assert(p.mesh.geometry.vertices.every(v=>Math.abs(v.z+.04)<1e-6));
+assert.deepEqual(sanitizeHair({length:999,mode:'bad'}),{...s,length:150});
+assert.equal(normalizeHairSettings({hair:{volume:113},bad:{}},k=>k==='hair').get('hair').volume,113);
+console.log('Hair rendering, two-sided clearance, shape, repeatability, reset and state tests passed');

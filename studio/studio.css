@@ -163,3 +163,9 @@
 .asset-import-toolbar .asset-picker,.asset-import-toolbar button{min-width:0;width:100%;white-space:normal;overflow-wrap:normal;padding:10px 7px;min-height:46px;font-size:13px}
 .asset-import-toolbar .asset-picker span{max-width:100%;text-align:center;line-height:1.2}
 @media(max-width:340px){.asset-import-toolbar .asset-picker,.asset-import-toolbar button{font-size:12px}}
+
+.hair-fit-controls{padding:4px 0 10px}
+.hair-fit-controls h3{margin:8px 0;font-size:14px}
+.hair-fit-controls .layer-check{margin:9px 0}
+.hair-fit-controls .layer-stat{display:block;margin:8px 0;color:var(--muted)}
+.hair-fit-controls .preview-note{margin:8px 0 0}

@@ -474,3 +474,9 @@ measurements, deform the neutral exported geometry or move other references.
 - Standard ZIP packs are indexed from the central directory and read one entry/asset at a time. There is no total 180 MB pack cap; individual entries are limited to 128 MB, and ZIP64/multivolume/encrypted archives are not supported. Device storage is still a practical limit. The IndexedDB catalog loads only summaries and fetches stored assets on demand; older installed assets migrate automatically. Imports are committed one asset at a time.
 - Skin .mhmat files and their diffuse images import as Skin assets; apply from Assets or Appearance. Skin selection is included in project saves. Complete shader features, maps other than diffuse, replacement topology, and anatomical mesh add-ons are not provided by skin textures.
 - Backup reads stored assets on demand and assembles a ZIP from per-file chunks.
+
+## Character Studio v0.13.6 — hair card rendering and fit
+
+- Transparent hair cards use double-sided alpha cutouts by default, with depth writing enabled and adjustable cutoff. A soft blended mode remains available, with depth writing disabled to reduce transparency artifacts; it can still sort incorrectly. Opaque sculpted hair retains its material settings.
+- Hair fit & rendering is available in Appearance and Assets when a hairstyle is attached. Volume, length, width and clearance adjustments are per hairstyle and persisted in project JSON.
+- Automatic clearance pushes nearby hair vertices outward using the resting body's surface normals, independently of hair card winding, with bounded corrections and modest smoothing. Corrections always start from the native fitted mesh. This is not strand simulation or collision handling for animation or other clothing layers, and deep intersections may remain.
