@@ -56,3 +56,10 @@ nav{grid-template-columns:repeat(4,minmax(0,1fr))}.camera-check{display:flex;gap
 .view-actions button[hidden]{display:none}
 @media(max-width:600px){.view-actions button{font-size:11px;padding:4px 7px}}
 .joint-controls{flex:none;border-top:1px solid var(--line);padding:5px 10px;background:#202630;max-height:32vh;overflow:auto}.joint-controls[hidden],.pose-inspector[hidden]{display:none}.joint-controls summary{cursor:pointer;font-weight:650;padding:5px 0;color:#c1e5dc}.joint-controls #joint-options{display:grid;grid-template-columns:minmax(130px,1fr) repeat(2,minmax(0,1fr));gap:8px;align-items:center}.joint-controls .slider{border:0;padding:4px 0}.joint-controls .slider label{font-size:11px}.joint-controls select{font-size:13px}.work-footer #inspect-open{min-height:28px;font-size:11px;padding:3px 8px}.pose-inspector{position:fixed;inset:0;z-index:30;background:#171b22;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}.inspect-bar{display:flex;gap:8px;align-items:center;padding:10px;border-bottom:1px solid var(--line)}.inspect-bar strong{flex:1}.pose-inspector canvas{flex:1;min-height:0;max-width:100%;width:100%;object-fit:contain;touch-action:none;cursor:grab}.inspect-note{text-align:center;color:var(--muted);padding:10px;font-size:12px}@media(max-width:600px){.joint-controls #joint-options{grid-template-columns:1fr 1fr}.joint-controls select{grid-column:1/-1}.joint-controls .slider label{flex-wrap:wrap}.joint-controls .slider output{margin-left:0}.joint-controls .slider input[type=range]{height:22px}}
+/* Prevent accidental browser pull-to-refresh while manipulating the workspace. */
+html,body{overscroll-behavior:none}
+.workspace,.view canvas,.pose-inspector{overscroll-behavior:none}
+#recovery-state{font-size:11px;color:#b4d9ce;min-width:0;overflow-wrap:anywhere;align-self:center}
+@media(max-width:790px) and (orientation:portrait){#recovery-state{font-size:10px;max-width:55%}}
+#save-expanded{display:none}
+.workspace.expanded #save-expanded{display:inline-flex;min-height:28px;font-size:11px;padding:3px 8px}

@@ -439,3 +439,12 @@ measurements, deform the neutral exported geometry or move other references.
 - Open **Joint depth & twist** below the viewport, select a joint (or drag its marker), then adjust toward/away from the camera and axial rotation. Depth is a relative offset; the displayed result reflects actual achieved motion, which can stop short at a joint limit.
 - **Inspect 3D** opens an independent rotatable preview of the active reference pose with its own zoom. It never changes the reference camera.
 - Angles are approximate adult mobility envelopes, not a biomechanical or collision simulation. A single orthographic photograph cannot establish unique depth, rotations, or true camera perspective.
+
+### Reference Studio v0.09 — full workspace projects and local recovery
+
+- **Save workspace** now downloads a portable `reference-workspace.json` with the body modifiers, working reference photos, all landmarks/calibration, per-view camera and skeletal pose, and viewing settings.
+- **Open project** accepts both this new format and previous `character-studio-1` shape files. Opening a shape-only file keeps the current reference setup. The old files never included cameras, poses or photos and cannot restore data that wasn't saved.
+- The Export panel still has **Save Character Studio shape**, OBJ and orthographic-sheet outputs. Those deliberately exclude the reference photographs and fitted poses.
+- One automatic recovery copy, including local working photos, is stored in the browser's IndexedDB. It is restored after reload. The Export panel lets you turn recovery off and delete that copy. It is not a cloud backup, and browser storage may be cleared. Full workspace downloads include photos; treat those files as private.
+- Reference Studio loads a lossless run-encoded version of the same morph library (144.6 MB → 38.1 MB). The original dense target file remains available for Character Studio's measurement solver. Run decoding preserves every coefficient and the floating-point accumulation order.
+- Photo imports use a working image of at most 2,000 pixels on the longest side. Preview rendering is throttled, unchanged mesh renders are cached, and pull-to-refresh is suppressed where supported. Browser/OS-driven tab eviction cannot be prevented, so local recovery and portable saves are provided.

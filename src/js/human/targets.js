@@ -1,3 +1,4 @@
+import {readTargetRuns, accumulateRuns} from './target-runs.mjs'
 /**
  * @name            MakeHuman
  * @copyright       MakeHuman Team 2001-2016
@@ -241,10 +242,12 @@ export class Targets extends TargetMetaData {
 
         return new Promise((resolve, reject) => self.bufferLoader.load(dataUrl, resolve, undefined, reject))
         .then((data) => {
-            self.targetData = new Int16Array(data)
-            const loadedTargets = self.human.targets.targetData.length / 3 / self.human.mesh.geometry.vertices.length
+            const stride = 3 * self.human.mesh.geometry.vertices.length
+            self.runTargets = dataUrl.endsWith('.runs.bin') ? readTargetRuns(data, stride, paths.length) : null
+            self.targetData = self.runTargets ? self.runTargets.data : new Int16Array(data)
+            const loadedTargets = self.runTargets ? self.runTargets.n : self.targetData.length / stride
             console.assert(
-                self.targetData.length % (3 * self.human.mesh.geometry.vertices.length) === 0,
+                self.runTargets || self.targetData.length % (3 * self.human.mesh.geometry.vertices.length) === 0,
                 'targets should be a multiple of nb_vertices*3'
             )
             console.assert(
@@ -301,14 +304,16 @@ export class Targets extends TargetMetaData {
         // json, msgpack etc do. It's also relativly fast and bypasses threejs
         // limit on the number of morphtargets you can have.
 
-        console.assert(this.targetData.length === m * n, `target data should be nb_targets*nb_vertices*3: ${m * n}`)
-        console.assert(_.sum(this.targetData.slice(3 * m, 4 * m)) === 2952)
-
-        // do the dot product over a flat targetData
-        for (let j = 0; j < n; j += 1) {
-            for (let i = 0; i < m; i += 1) {
-                if (this.human.morphTargetInfluences[j] !== 0 && this.targetData[i + j * m] !== 0) {
-                    dVert[i] += this.targetData[i + j * m] * this.human.morphTargetInfluences[j]
+        if (this.runTargets) {
+            accumulateRuns(this.runTargets, this.human.morphTargetInfluences, dVert)
+        } else {
+            console.assert(this.targetData.length === m * n, 'target data dimensions')
+            for (let j = 0; j < n; j += 1) {
+                const w = this.human.morphTargetInfluences[j]
+                if (w === 0) continue
+                const base = j * m
+                for (let i = 0; i < m; i += 1) {
+                    if (this.targetData[base + i] !== 0) dVert[i] += this.targetData[base + i] * w
                 }
             }
         }
@@ -331,3 +336,4 @@ export class Targets extends TargetMetaData {
 
 export const targetMetaData = new TargetMetaData()
 export default Targets
+

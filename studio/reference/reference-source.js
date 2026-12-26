@@ -9,6 +9,7 @@ import {defaultBodyHair} from '../body-hair.js';
 import {W,H,FLOOR,HEAD,pixelsPerDM,calibratedPhoto,toPhoto,toCanvas,validHeightPoints} from './calibration.js';
 import {defaultCamera,basis,projectPoint,fitCamera,rmsError,residuals,cameraLimits} from './camera-fit.js';
 import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,isDraggable,twistParameter} from './pose-fit.js';
+import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys} from './workspace-storage.js';
 import {defaultViewport,viewportPoint,unviewportPoint,panViewport,zoomViewport,MIN_ZOOM,MAX_ZOOM} from './viewport-navigation.js';
 
 const $=id=>document.getElementById(id);
@@ -41,11 +42,12 @@ const usual=[
  ['torso/torso-scale-horiz-decr|incr','Torso width'],['torso/torso-scale-depth-decr|incr','Torso depth'],['torso/torso-scale-vert-decr|incr','Torso length'],['hip/hip-scale-horiz-decr|incr','Hip width'],['hip/hip-scale-depth-decr|incr','Hip depth'],['hip/hip-scale-vert-decr|incr','Hip height'],['measure/measure-shoulder-decrease|increase','Shoulder length'],['measure/measure-waist-decrease|increase','Waist'],['measure/measure-underbust-decrease|increase','Underbust'],['breast/BreastSize','Breast fullness'],['breast/BreastFirmness','Breast firmness'],['buttocks/buttocks-volume-decr|incr','Buttocks volume'],['measure/measure-hips-decrease|increase','Hip circumference'],['legs/legs-upperlegheight-decr|incr','Upper leg length'],['legs/legs-lowerlegheight-decr|incr','Lower leg length'],['armslegs/r-upperarm-scale-vert-decr|incr','Upper arm length'],['armslegs/r-lowerarm-scale-vert-decr|incr','Forearm length'],['armslegs/r-upperleg-skinny|fat','Thigh fullness'],['armslegs/r-lowerleg-skinny|fat','Calf fullness']
 ];
 let human,scene,renderer,camera,body=[],bounds,measurements={},catalog=[],pairs=new Map(),active='front',layout='all',display='overlay',tab='calibrate',targetHeight=170,skin=ALIGNED_SKIN,linked=true,loaded=false,busy=false,pending=false,dirtyMesh=false,controlCache=[],fitMode='quick',filter='';
+let recoveryDB=null,recoveryEnabled=true,restoring=true,recoveryTimer=null,recoveryWriting=false,recoveryDirty=false,recoveryFirst=0,contextLost=false,meshRevision=0,lastFrame=0,lastResidual=0;
 let expanded=false,previousLayout='all',markerDiameter=30,poseRig=null;
-const refs=Object.fromEntries(Object.keys(titles).map(key=>[key,{key,img:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,showMarkers:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''}]));
+const refs=Object.fromEntries(Object.keys(titles).map(key=>[key,{key,img:null,photo:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,showMarkers:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''}]));
 function status(s){$('status').textContent=s;}
-function setBusy(v){busy=v;for(const id of ['open','save','match'])$(id).disabled=!loaded||v;document.querySelectorAll('#panel button,#panel input,#panel select').forEach(e=>e.disabled=v);}
-function download(name,content,type){const blob=content instanceof Blob?content:new Blob([content],{type});const url=URL.createObjectURL(blob);const a=make('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),15000);}
+function setBusy(v){busy=v;for(const id of ['open','save','save-expanded','match'])$(id).disabled=!loaded||v;document.querySelectorAll('#panel button,#panel input,#panel select').forEach(e=>e.disabled=v);}
+function download(name,content,type){const blob=content instanceof Blob?content:new Blob([content],{type});const url=URL.createObjectURL(blob);const a=make('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 function png(canvas,name){return new Promise((resolve,reject)=>canvas.toBlob(blob=>{if(!blob){reject(Error('PNG encoding failed'));return;}download(name,blob);resolve();},'image/png'));}
 function heightValue(){const n=Number($('height').value);return Number.isFinite(n)&&n>=100&&n<=230?n:null;}
 function transform(r){return calibratedPhoto(r,targetHeight);}
@@ -151,7 +153,7 @@ function installNavigation(r){
  for(const name of ['pointercancel','lostpointercapture'])cv.addEventListener(name,e=>{if(pointers.has(e.pointerId)){if(r.drag?.id===e.pointerId)finishMeshDrag(r);pointers.delete(e.pointerId);moved=!!pointers.size;}});
  cv.addEventListener('wheel',e=>{e.preventDefault();if(active!==r.key)setActive(r.key);const p=imagePoint(e,cv),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?220:1);changeViewport(r,zoomViewport(r.viewport,Math.exp(-delta*.0018),p));},{passive:false});
 }
-function clearRef(r){Object.assign(r,{img:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},stage:null,camera:defaultCamera(),viewport:defaultViewport(),fitScale:true,includeCrown:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''});updateView(r);renderPanel();queue();}
+function clearRef(r){if(r.img)r.img.src='';Object.assign(r,{img:null,photo:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},stage:null,camera:defaultCamera(),viewport:defaultViewport(),fitScale:true,includeCrown:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''});updateView(r);renderPanel();queue();}
 function setActive(key){active=key;for(const r of Object.values(refs))r.card.classList.toggle('active',r.key===key);if(tab==='calibrate'||tab==='camera')renderPanel();updateExpanded();queue();}
 function setLayout(value){if(expanded&&value==='all')value=active;layout=value;$('views').classList.toggle('single',value!=='all');for(const r of Object.values(refs))r.card.hidden=value!=='all'&&r.key!==value;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('selected',b.dataset.layout===value));if(value!=='all')setActive(value);queue();}
 function updateExpanded(){
@@ -184,14 +186,17 @@ function cancelHeight(r){
  }
 }
 function useLandmarks(r){cancelHeight(r);if(!r.floor)r.fitScale=true;setTab('camera');}
+function decodeImage(blob){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(blob),img=new Image();img.onload=()=>{URL.revokeObjectURL(url);resolve(img);};img.onerror=()=>{URL.revokeObjectURL(url);reject(Error('Image could not be decoded'));};img.src=url;});}
+function canvasPhoto(canvas){return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Photo conversion failed')),'image/jpeg',.9));}
 async function loadPhoto(r,file){
- if(!file)return;const url=URL.createObjectURL(file);
- try{const image=new Image();image.src=url;await image.decode();if(!image.naturalWidth)throw Error('Empty image');
- // Downsample very large photos locally to bound memory on mobile.
- const dest=document.createElement('canvas'),s=Math.min(1,2400/Math.max(image.naturalWidth,image.naturalHeight));dest.width=Math.max(1,Math.round(image.naturalWidth*s));dest.height=Math.max(1,Math.round(image.naturalHeight*s));dest.getContext('2d').drawImage(image,0,0,dest.width,dest.height);
- Object.assign(r,{img:dest,name:file.name,head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''});
+ if(!file||busy)return;setBusy(true);
+ try{const image=await decodeImage(file);if(!image.naturalWidth)throw Error('Empty image');
+ // Limit working image memory; saved coordinates belong to this exact bitmap.
+ const dest=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(image.naturalWidth,image.naturalHeight));dest.width=Math.max(1,Math.round(image.naturalWidth*scale));dest.height=Math.max(1,Math.round(image.naturalHeight*scale));dest.getContext('2d').fillStyle='#202630';dest.getContext('2d').fillRect(0,0,dest.width,dest.height);dest.getContext('2d').drawImage(image,0,0,dest.width,dest.height);image.src='';
+ const photo=await canvasPhoto(dest);dest.width=dest.height=1;const img=await decodeImage(photo);
+ Object.assign(r,{img,photo,name:file.name,head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''});
  active=r.key;setLayout(r.key);setTab('calibrate');updateView(r);status('Photo loaded locally');
- }catch(e){status('Image could not be opened: '+e.message);}finally{URL.revokeObjectURL(url);}
+ }catch(e){status('Image could not be opened: '+e.message);}finally{setBusy(false);queue();scheduleRecovery();}
 }
 function clickCanvas(r,e){
  if(active!==r.key){setActive(r.key);if(!r.stage)return;}
@@ -293,12 +298,19 @@ function meshRender(which,ppm=pixelsPerDM(targetHeight),floor=FLOOR,state=null,v
  finally{resetPose(poseRig);human.mesh.updateMatrixWorld(true);}
  return renderer.domElement;
 }
+function meshImage(r){
+ const key=JSON.stringify([meshRevision,targetHeight,r.camera,r.viewport,r.pose]);
+ if(r.meshCacheKey===key&&r.meshCache)return r.meshCache;
+ if(contextLost)return r.meshCache||null;
+ if(!r.meshCache){r.meshCache=make('canvas');r.meshCache.width=W;r.meshCache.height=H;}
+ const ctx=r.meshCache.getContext('2d');const rendered=meshRender(r.key,pixelsPerDM(targetHeight),FLOOR,r.camera,r.viewport,r.pose);ctx.clearRect(0,0,W,H);ctx.drawImage(rendered,0,0);r.meshCacheKey=key;return r.meshCache;
+}
 function drawRef(r){
  const ctx=r.cv.getContext('2d');ctx.fillStyle='#202630';ctx.fillRect(0,0,W,H);
  const isCal=!!r.stage&&['head','floor'].includes(r.stage),showPhoto=r.img&&(display!=='model'||isCal||r.stage);
  if(showPhoto){const t=transform(r),v=r.viewport,c=viewportPoint(t,v);ctx.save();ctx.translate(c.x,c.y);ctx.rotate(t.angle);ctx.scale(t.s*t.sign*v.zoom,t.s*v.zoom);ctx.drawImage(r.img,-t.anchorX,-t.anchorY);ctx.restore();}
  if(loaded&&bounds&&!isCal&&(display!=='photo'||!r.img)){
-  const alpha=r.img&&display==='overlay'?Number($('opacity').value)/100:1;ctx.globalAlpha=alpha;ctx.drawImage(meshRender(r.key,pixelsPerDM(targetHeight),FLOOR,r.camera,r.viewport,r.pose),0,0);ctx.globalAlpha=1;
+  const alpha=r.img&&display==='overlay'?Number($('opacity').value)/100:1;ctx.globalAlpha=alpha;const rendered=meshImage(r);if(rendered)ctx.drawImage(rendered,0,0);ctx.globalAlpha=1;
  }
  const navPoint=p=>viewportPoint(p,r.viewport);
  const screenScale=Math.max(.01,Math.min(r.cv.clientWidth/W,r.cv.clientHeight/H)),diameter=r.key===active?markerDiameter:Math.min(14,markerDiameter);
@@ -320,11 +332,17 @@ function drawRef(r){
 }
 function flush(){
  if(!loaded&&!human?.targets?.targetData)return;
- if(dirtyMesh){human.targets.lastBake=0;human.onBeforeRender();dirtyMesh=false;calcBounds();rebuildPoseRig();syncControls();for(const r of Object.values(refs))r.fitResult=null;}
+ if(dirtyMesh){meshRevision++;human.targets.lastBake=0;human.onBeforeRender();dirtyMesh=false;calcBounds();rebuildPoseRig();syncControls();for(const r of Object.values(refs))r.fitResult=null;}
+ if(contextLost)return;
  for(const r of Object.values(refs))if(!r.card.hidden){applyMeshDrag(r);drawRef(r);}
- if(tab==='camera')updateMarkDeltas();if(!$('pose-inspector').hidden)drawInspector();
+ if(tab==='camera'&&performance.now()-lastResidual>180){lastResidual=performance.now();updateMarkDeltas();}if(!$('pose-inspector').hidden)drawInspector();
 }
-function queue(mesh=false){dirtyMesh=dirtyMesh||mesh;if(!pending){pending=true;requestAnimationFrame(()=>{pending=false;try{flush();}catch(e){console.error(e);status('Preview error');}});}}
+function queue(mesh=false,save=true){
+ dirtyMesh=dirtyMesh||mesh;if(save)scheduleRecovery();
+ if(pending||document.hidden||contextLost)return;pending=true;
+ const delay=Math.max(0,(dirtyMesh?100:33)-(performance.now()-lastFrame));
+ setTimeout(()=>requestAnimationFrame(()=>{pending=false;if(document.hidden||contextLost)return;try{flush();lastFrame=performance.now();}catch(e){console.error(e);status('Preview error — work is retained');}}),delay);
+}
 function syncControls(){for(const {m,input,out} of controlCache){input.value=m.getValue();out.textContent=m.getValue().toFixed(2);}}
 function labeledRange(parent,label,min,max,step,value,onChange,format=v=>Number(v).toFixed(2)){
  const row=make('div','slider'),top=make('label','',label),out=make('output','',format(value)),input=make('input');input.type='range';input.min=min;input.max=max;input.step=step;input.value=value;input.setAttribute('aria-label',label);top.append(out);row.append(top,input);parent.append(row);input.oninput=()=>{const n=Number(input.value);out.textContent=format(n);onChange(n);};return row;
@@ -332,7 +350,7 @@ function labeledRange(parent,label,min,max,step,value,onChange,format=v=>Number(
 function button(parent,label,fn,cls=''){const b=make('button',cls,label);b.onclick=fn;parent.append(b);return b;}
 let inspectorCamera=defaultCamera();
 function drawInspector(){
- if(!loaded||!poseRig)return;
+ if(!loaded||!poseRig||contextLost)return;
  const cv=$('inspect-canvas'),ctx=cv.getContext('2d'),frame=cameraFrame();
  ctx.fillStyle='#202630';ctx.fillRect(0,0,W,H);
  const state={...inspectorCamera,dy:H/2-frame.cy};
@@ -370,7 +388,7 @@ function renderArticulation(){
 }
 function viewSelect(parent){const row=make('div','row');for(const [key,label] of Object.entries(titles))button(row,label,()=>layout==='all'?setActive(key):setLayout(key),active===key?'selected':'');parent.append(row);}
 function renderCalibration(panel){
- panel.append(make('h2','','Reference alignment'),make('p','note','Full-body or cropped photos are both supported. Photos remain in this browser session and are not included in exports.'));
+ panel.append(make('h2','','Reference alignment'),make('p','note','Full-body or cropped photos are both supported. Photos stay on this device. Full workspace saves include them; character exports do not.'));
  viewSelect(panel);const r=refs[active];
  if(!r.img){panel.append(make('p','note','Load a '+titles[active].toLowerCase()+' photo. Use any visible, identifiable part of the body.'));return;}
  const card=make('div','card');card.append(make('strong','',r.stage==='head'?'Tap the crown':r.stage==='floor'?'Tap the floor beneath the feet':r.floor?'Height calibrated':'Choose how to calibrate this photo'));
@@ -380,7 +398,7 @@ function renderCalibration(panel){
  if(r.stage==='head'||r.stage==='floor')button(actions,'Cancel height calibration',()=>{cancelHeight(r);renderPanel();queue();});
  else button(actions,r.floor?'Recalibrate full height':'Calibrate full height',()=>startCal(r));
  if(r.floor)button(actions,'Remove height calibration',()=>{r.head=null;r.floor=null;r.draftHead=null;r.stage=null;Object.assign(r,{dx:0,dy:0,zoom:1,angle:0,camera:defaultCamera(),viewport:defaultViewport(),fitScale:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''});updateView(r);renderPanel();queue();});
- button(actions,'Remove photo',()=>clearRef(r));card.append(actions);panel.append(card);
+ button(actions,'Remove photo',()=>{if(confirm('Remove this photo and its landmarks, camera and pose?'))clearRef(r);});card.append(actions);panel.append(card);
  panel.append(make('h3','','Photo registration'));
  labeledRange(panel,'Horizontal offset',-200,200,1,r.dx,v=>{r.dx=v;r.fitResult=null;queue();},v=>Math.round(v)+' px');
  labeledRange(panel,'Vertical offset',-150,150,1,r.dy,v=>{r.dy=v;r.fitResult=null;queue();},v=>Math.round(v)+' px');
@@ -400,7 +418,7 @@ function renderCamera(panel){
   card.append(make('p','note','Choose a landmark below, then tap the matching point on the photo. Use the subject’s left/right, not the viewer’s. Mark at least four well-spread points; six or more is better. Mark only joints you can actually locate; leave obscured joints unmarked.'));
   const count=make('p','note');count.id='fit-count';card.append(count);
   if(r.head&&!r.marks.crown)check(card,'Use calibrated crown as a landmark',r.includeCrown,v=>{r.includeCrown=v;r.fitResult=null;renderPanel();queue();});
-  check(card,'Fit image scale too (otherwise preserve camera zoom)',r.fitScale,v=>{r.fitScale=v;r.fitResult=null;});
+  check(card,'Fit image scale too (otherwise preserve camera zoom)',r.fitScale,v=>{r.fitScale=v;r.fitResult=null;queue();});
   check(card,'Show projected mesh landmarks',r.showMarkers,v=>{r.showMarkers=v;queue();});
   labeledRange(card,'Landmark ring diameter',18,48,2,markerDiameter,v=>{markerDiameter=v;queue();},v=>Math.round(v)+' px');
   const fit=button(card,'Fit camera from landmarks',()=>fitReferenceCamera(r),'primary');fit.id='fit-camera';fit.disabled=cameraPairs(r).length<4;
@@ -453,7 +471,7 @@ function renderFit(panel){
  panel.append(make('h2','','Shape adjustments'),make('p','note','Adjust the same mesh against every reference. Start with height and frame, then refine contours. Reference poses affect preview only; sliders change the shared neutral body.'));
  const preset=make('div','row');for(const [name,[g,s]] of Object.entries(presets))button(preset,name,()=>{if(!confirm('Reset shape to the '+name.toLowerCase()+' preset? Photos are retained.'))return;human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(g);skin=s;queue(true);renderPanel();});panel.append(preset);
  const m=make('div','metric-grid');for(const [key,label] of [['height','Height'],['bust-circ','Chest / bust'],['underbust-circ','Underbust'],['waist-circ','Waist'],['hips-circ','Hips'],['frontchest-dist','Chest width']]){const c=make('div','metric');const v=make('strong','',metric(measurements[key]));v.dataset.measure=key;c.append(make('span','',label),v);m.append(c);}panel.append(m);
- const controls=make('div','row');button(controls,'Symmetry: '+(linked?'On':'Off'),()=>{linked=!linked;renderPanel();},linked?'selected':'');button(controls,fitMode==='quick'?'All sliders':'Quick sliders',()=>{fitMode=fitMode==='quick'?'all':'quick';filter='';renderPanel();});panel.append(controls);
+ const controls=make('div','row');button(controls,'Symmetry: '+(linked?'On':'Off'),()=>{linked=!linked;renderPanel();scheduleRecovery();},linked?'selected':'');button(controls,fitMode==='quick'?'All sliders':'Quick sliders',()=>{fitMode=fitMode==='quick'?'all':'quick';filter='';renderPanel();scheduleRecovery();});panel.append(controls);
  const search=make('input');search.type='search';search.placeholder='Find any modifier…';search.value=filter;search.setAttribute('aria-label','Find modifier');panel.append(search);
  const list=make('div');panel.append(list);
  function listUpdate(){list.replaceChildren();controlCache=[];if(fitMode==='quick'&&!filter){usual.forEach(([mod,label])=>modifierSlider(list,{mod,label}));return;}
@@ -461,14 +479,114 @@ function renderFit(panel){
  search.oninput=()=>{filter=search.value;listUpdate();};listUpdate();
 }
 function renderExport(panel){
- panel.append(make('h2','','Export fitted character'),make('p','note','All exported geometry and projections come from a single generic mesh. Imported photos, calibration marks and filenames are not included.'));
- const row=make('div','export-actions');button(row,'Save Character Studio project',saveProject,'primary');button(row,'Export base mesh OBJ',()=>{flush();download('reference-base.obj',human.io.toObj(false),'text/plain');status('OBJ saved');});button(row,'Export six-view orthographic sheet',exportSheet);panel.append(row);
- panel.append(make('p','note','Open the saved JSON in Character Studio to refine appearance, clothing and layers. The orthographic sheet uses the exact same scale in all six views, including top and bottom.'));
+ panel.append(make('h2','','Save and export'));
+ const workspace=make('div','card');workspace.append(make('h3','','Continue later'),make('p','note','A workspace file contains the character, photos, landmarks, camera alignment, poses and view settings. Keep it private if your photos are private.'));
+ button(workspace,'Save full workspace',saveWorkspace,'primary');panel.append(workspace);
+ const local=make('div','card');local.append(make('h3','','Local recovery'),make('p','note','Autosave stores the latest workspace, including photos, on this device only. Browser data can be cleared by the OS or browser; download a copy for a durable backup.'));
+ check(local,'Automatically recover this workspace after reload',recoveryEnabled,setRecoveryEnabled);
+ button(local,'Forget saved local workspace',forgetRecovery);panel.append(local);
+ panel.append(make('h3','','Export character'),make('p','note','Shape-only exports intentionally exclude photographs, reference poses and camera alignment.'));
+ const row=make('div','export-actions');button(row,'Save Character Studio shape',saveProject);button(row,'Export base mesh OBJ',()=>{flush();download('reference-base.obj',human.io.toObj(false),'text/plain');status('OBJ saved');});button(row,'Export six-view orthographic sheet',exportSheet);panel.append(row);
+ panel.append(make('p','note','The shape JSON opens in Character Studio. The orthographic sheet uses the exact same scale in all six views.'));
  const a=make('a','','Open Character Studio');a.href='../';panel.append(a);
 }
 function setTab(t){if(t==='camera')cancelHeight(refs[active]);tab=t;document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===t));renderPanel();queue();}
-function renderPanel(){const p=$('panel');p.replaceChildren();controlCache=[];if(!loaded){p.append(make('p','note','Loading shared mesh…'));return;}if(tab==='calibrate')renderCalibration(p);else if(tab==='camera')renderCamera(p);else if(tab==='fit')renderFit(p);else renderExport(p);}
-function saveProject(){if(!loaded||busy)return;flush();download('reference-character.json',JSON.stringify({format:'character-studio-1',symmetry:linked,skin,pose:'',hairColor:null,bodyHair:defaultBodyHair(),proxies:[],layers:[],modifiers:human.modifiers.exportConfig()},null,2),'application/json');status('Character saved');}
+let renderedTab=null;
+function renderPanel(){const p=$('panel'),aside=document.querySelector('aside'),ay=renderedTab===tab?aside.scrollTop:0,y=renderedTab===tab?p.scrollTop:0,opened=renderedTab===tab?new Set([...p.querySelectorAll('details[open] summary')].map(x=>x.textContent)):new Set();renderedTab=tab;p.replaceChildren();controlCache=[];if(!loaded){p.append(make('p','note','Loading shared mesh…'));return;}if(tab==='calibrate')renderCalibration(p);else if(tab==='camera')renderCamera(p);else if(tab==='fit')renderFit(p);else renderExport(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;}
+function characterData(){return {format:'character-studio-1',symmetry:linked,skin,pose:'',hairColor:null,bodyHair:defaultBodyHair(),proxies:[],layers:[],modifiers:human.modifiers.exportConfig()};}
+function saveProject(){if(!loaded||busy)return;try{flush();download('reference-character.json',JSON.stringify(characterData(),null,2),'application/json');status('Character shape saved · reference poses and photos excluded');}catch(e){status('Save failed: '+e.message);}}
+function snapshotWorkspace(){
+ const views=Object.fromEntries(Object.values(refs).map(r=>[r.key,{
+  photo:r.photo,name:r.name,head:r.head,floor:r.floor,draftHead:r.draftHead,stage:r.stage,dx:r.dx,dy:r.dy,zoom:r.zoom,angle:r.angle,flip:r.flip,marks:{...r.marks},camera:{...r.camera},viewport:{...r.viewport},pose:encodePose(poseRig,r.pose),previousPose:r.previousPose?encodePose(poseRig,r.previousPose):null,previousCamera:r.previousCamera,includeCrown:r.includeCrown,fitScale:r.fitScale,showMarkers:r.showMarkers,dragMode:r.dragMode,jointKey:r.jointKey
+ }]));
+ return {format:FORMAT,savedAt:new Date().toISOString(),character:characterData(),views,settings:{targetHeight,active,layout,tab,display,expanded,previousLayout,markerDiameter,opacity:Number($('opacity').value),guides:$('guides').checked,fitMode,filter,jointControls:$('joint-controls').open}};
+}
+function recoveryStatus(message){const e=$('recovery-state');if(e.textContent!==message)e.textContent=message;}
+function scheduleRecovery(){
+ if(!loaded||restoring||!recoveryEnabled||!recoveryDB||busy)return;
+ recoveryDirty=true;const now=Date.now();if(!recoveryFirst)recoveryFirst=now;clearTimeout(recoveryTimer);
+ recoveryStatus('Changes pending');
+ recoveryTimer=setTimeout(saveRecovery,Math.max(0,Math.min(500,2000-(now-recoveryFirst))));
+}
+async function saveRecovery(){
+ clearTimeout(recoveryTimer);if(!recoveryDirty||recoveryWriting||!loaded||restoring||!recoveryEnabled||!recoveryDB||busy)return;
+ recoveryWriting=true;recoveryDirty=false;recoveryFirst=0;
+ try{for(const r of Object.values(refs))applyMeshDrag(r);await writeRecovery(recoveryDB,snapshotWorkspace());if(recoveryEnabled)recoveryStatus(contextLost?'Graphics paused · saved on device':'Saved on device');}
+ catch(e){console.error(e);recoveryStatus('Autosave unavailable · save workspace');}
+ finally{recoveryWriting=false;if(recoveryDirty&&recoveryEnabled)scheduleRecovery();}
+}
+async function setRecoveryEnabled(v){
+ recoveryEnabled=!!v;try{localStorage.setItem('reference-studio-autosave',v?'on':'off');}catch{}
+ if(!v){clearTimeout(recoveryTimer);recoveryDirty=false;if(recoveryDB){try{await clearRecovery(recoveryDB);}catch(e){recoveryStatus('Could not clear local recovery');return;}}recoveryStatus('Autosave off');}
+ else {try{if(!recoveryDB)recoveryDB=await openRecovery();scheduleRecovery();}catch(e){recoveryStatus('Local storage unavailable');}}
+ if(tab==='export')renderPanel();
+}
+async function forgetRecovery(){if(!confirm('Delete the automatic recovery copy from this device and turn autosave off? The open workspace and downloaded files will not be changed.'))return;await setRecoveryEnabled(false);status('Automatic recovery disabled');}
+async function saveWorkspace(){
+ if(!loaded||busy)return;setBusy(true);status('Saving full workspace…');
+ try{flush();const data=snapshotWorkspace();for(const v of Object.values(data.views))if(v.photo)v.photo=await blobDataUrl(v.photo);
+ download('reference-workspace.json',JSON.stringify(data),'application/json');status('Workspace saved · photos, poses and alignment included');recoveryStatus('Workspace downloaded');
+ }catch(e){status('Workspace export failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
+}
+function cameraState(v){const d=defaultCamera();return {yaw:finite(v?.yaw,d.yaw,...cameraLimits.yaw),pitch:finite(v?.pitch,d.pitch,...cameraLimits.pitch),roll:finite(v?.roll,d.roll,...cameraLimits.roll),zoom:finite(v?.zoom,1,...cameraLimits.zoom),dx:finite(v?.dx,0),dy:finite(v?.dy,0)};}
+async function prepareViews(data){
+ // Decode everything before mutating the currently open project.
+ const result={};for(const key of viewKeys){
+  const v=data.views[key]||{},photo=v.photo?await photoBlob(v.photo):null,img=photo?await decodeImage(photo):null;
+  if(img&&(img.naturalWidth>2400||img.naturalHeight>2400))throw Error('Embedded photo is larger than the supported working image');
+  const point=p=>{const q=normalizePoint(p);return img&&q&&q.x>=0&&q.y>=0&&q.x<=img.width&&q.y<=img.height?q:null;};
+  const marksOut={};for(const [k] of marks){const q=point(v.marks?.[k]);if(q)marksOut[k]=q;}
+  const stage=img&&(['head','floor',...marks.map(m=>m[0])].includes(v.stage))?v.stage:null;
+  result[key]={photo,img,name:typeof v.name==='string'?v.name.slice(0,256):'',head:point(v.head),floor:point(v.floor),draftHead:point(v.draftHead),stage,marks:marksOut,dx:finite(v.dx,0),dy:finite(v.dy,0),zoom:finite(v.zoom,1,.1,10),angle:finite(v.angle,0,-180,180),flip:!!v.flip,camera:cameraState(v.camera),viewport:{zoom:finite(v.viewport?.zoom,1,MIN_ZOOM,MAX_ZOOM),dx:finite(v.viewport?.dx,0),dy:finite(v.viewport?.dy,0)},pose:v.pose,previousPose:v.previousPose,previousCamera:v.previousCamera?cameraState(v.previousCamera):null,includeCrown:v.includeCrown!==false,fitScale:v.fitScale!==false,showMarkers:v.showMarkers!==false,dragMode:!!v.dragMode,jointKey:isDraggable(typeof v.jointKey==='string'?v.jointKey:'')?v.jointKey:'',drag:null,fitResult:null,meshCacheKey:null};
+ }
+ return result;
+}
+function applyCharacter(shape){
+ const children=human.modifiers.children,entries=Object.entries(shape.modifiers).filter(([k,v])=>Object.hasOwn(children,k)&&Number.isFinite(v));
+ if(!entries.length)throw Error('No compatible shape modifiers in this file');
+ human.modifiers.reset();
+ // Ethnicity is a coupled three-value factor. Restore all three together
+ // rather than repeatedly renormalizing the other two as each is loaded.
+ const ancestry=['macrodetails/African','macrodetails/Asian','macrodetails/Caucasian'];
+ const allAncestry=ancestry.every(k=>Number.isFinite(shape.modifiers[k]));
+ if(allAncestry){
+  const values=ancestry.map(k=>finite(shape.modifiers[k],1/3,0,1)),sum=values.reduce((a,b)=>a+b,0);
+  const f=human.factors,old=f.blockEthnicUpdates;f.blockEthnicUpdates=true;
+  try{ancestry.forEach((k,i)=>children[k].setValue(sum>0?values[i]/sum:1/3));}finally{f.blockEthnicUpdates=old;}
+ }
+ for(const [k,v] of entries){if(allAncestry&&ancestry.includes(k))continue;const m=children[k];m.setValue(Math.max(m.min,Math.min(m.max,v)));}
+ linked=shape.symmetry!==false;skin=(shape.skin===ALIGNED_SKIN||resources.skins.includes(shape.skin))?shape.skin:ALIGNED_SKIN;
+ dirtyMesh=true;flush();
+ return entries.length;
+}
+async function restoreWorkspace(data,prepared){
+ const settings=data.settings||{};targetHeight=finite(settings.targetHeight,170,100,230);$('height').value=targetHeight;
+ applyCharacter(data.character);
+ for(const key of viewKeys){const v=prepared[key];Object.assign(refs[key],v,{pose:decodePose(poseRig,v.pose),previousPose:v.previousPose?decodePose(poseRig,v.previousPose):null});}
+ active=viewKeys.includes(settings.active)?settings.active:'front';display=['overlay','model','photo'].includes(settings.display)?settings.display:'overlay';tab=['calibrate','camera','fit','export'].includes(settings.tab)?settings.tab:'calibrate';markerDiameter=finite(settings.markerDiameter,30,18,48);$('opacity').value=finite(settings.opacity,55,0,100);$('guides').checked=settings.guides!==false;fitMode=settings.fitMode==='all'?'all':'quick';filter=typeof settings.filter==='string'?settings.filter.slice(0,100):'';
+ expanded=!!settings.expanded;previousLayout=['all',...viewKeys].includes(settings.previousLayout)?settings.previousLayout:'all';
+ $('workspace').classList.toggle('expanded',expanded);document.querySelector('header').inert=expanded;document.querySelector('aside').inert=expanded;
+ document.querySelectorAll('[data-display]').forEach(b=>b.classList.toggle('selected',b.dataset.display===display));document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
+ setLayout(expanded?active:['all',...viewKeys].includes(settings.layout)?settings.layout:active);setActive(active);$('joint-controls').open=!!settings.jointControls;
+ for(const r of Object.values(refs))updateView(r);renderPanel();queue(false,false);
+}
+async function openProject(file){
+ if(!file||!loaded||busy)return;setBusy(true);status('Opening project…');restoring=true;
+ try{const parsed=parseProject(JSON.parse(await file.text()));
+  if(parsed.workspace){const prepared=await prepareViews(parsed.data);await restoreWorkspace(parsed.data,prepared);status('Workspace opened · photos, poses and alignment restored');}
+  else{if(parsed.shape.proxies?.length&&!confirm('Only the body shape will be imported, not clothing or attachments. Continue?'))return;const count=applyCharacter(parsed.shape);status('Shape opened · '+count+' modifiers; existing reference views retained');setTab('fit');}
+  recoveryStatus(parsed.workspace?'Workspace opened':'Shape opened');
+ }catch(e){console.error(e);status('Open failed: '+e.message);recoveryStatus('Open failed: '+e.message);}
+ finally{restoring=false;setBusy(false);renderPanel();queue();scheduleRecovery();}
+}
+async function initRecovery(){
+ try{recoveryEnabled=localStorage.getItem('reference-studio-autosave')!=='off';}catch{}
+ if(!recoveryEnabled){recoveryStatus('Autosave off');return;}
+ try{recoveryDB=await openRecovery();const data=await readRecovery(recoveryDB);
+  if(data){const parsed=parseProject(data);if(!parsed.workspace)throw Error('Invalid recovery copy');const prepared=await prepareViews(data);await restoreWorkspace(data,prepared);status('Recovered previous workspace');recoveryStatus('Recovered from device');}
+  else recoveryStatus('Autosave ready');
+ }catch(e){console.error(e);recoveryStatus('Recovery unavailable · save workspace');}
+}
 async function exportSheet(){
  if(!loaded||busy)return;setBusy(true);try{flush();const sheet=make('canvas');sheet.width=W*3;sheet.height=(H+32)*2+44;const ctx=sheet.getContext('2d');ctx.fillStyle='#202630';ctx.fillRect(0,0,sheet.width,sheet.height);
  const scale=Math.min((H-86)/(bounds.maxY-bounds.minY),(W-42)/(bounds.maxX-bounds.minX),(W-42)/(bounds.maxZ-bounds.minZ));
@@ -483,7 +601,7 @@ async function matchHeight(){
  try{const m=human.modifiers.children['macrodetails-height/Height'];let lo=m.min,hi=m.max,best=m.getValue(),error=Infinity;
   for(let i=0;i<16;i++){const v=i===0?lo:i===1?hi:(lo+hi)/2;m.setValue(v);human.targets.lastBake=0;human.onBeforeRender();calcBounds();const diff=measurements.height-targetHeight;if(Math.abs(diff)<error){error=Math.abs(diff);best=v;}if(i>=2){if(diff<0)lo=v;else hi=v;if(error<.06)break;}await new Promise(r=>setTimeout(r,0));}
   m.setValue(best);dirtyMesh=true;flush();status(error<.15?'Height matched':'Closest available height');
- }catch(e){console.error(e);status('Height fitting failed');}finally{setBusy(false);}}
+ }catch(e){console.error(e);status('Height fitting failed');}finally{setBusy(false);queue();}}
 function initUI(){
  makeViews();
  $('expanded-landmark').onchange=e=>{const k=e.target.value;if(!k)return;const r=refs[active];setTab('camera');r.stage=k;updateView(r);renderPanel();queue();};
@@ -498,16 +616,22 @@ function initUI(){
  cv.addEventListener('wheel',e=>{e.preventDefault();zoomInspect(Math.exp(-e.deltaY*.002));},{passive:false});
  $('inspect-plus').onclick=()=>zoomInspect(1.25);$('inspect-minus').onclick=()=>zoomInspect(.8);
  document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('pose-inspector').hidden)$('pose-inspector').hidden=true;else if(expanded)toggleExpanded(refs[active]);}});
- window.addEventListener('resize',()=>queue());
+ window.addEventListener('resize',()=>queue(false,false));
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)saveRecovery();else queue(false,false);});
+ window.addEventListener('pagehide',()=>saveRecovery());
+ document.addEventListener('change',()=>scheduleRecovery());
+ $('joint-controls').addEventListener('toggle',()=>scheduleRecovery());
  document.querySelectorAll('[data-layout]').forEach(b=>b.onclick=()=>setLayout(b.dataset.layout));document.querySelectorAll('[data-display]').forEach(b=>b.onclick=()=>{display=b.dataset.display;document.querySelectorAll('[data-display]').forEach(x=>x.classList.toggle('selected',x===b));queue();});document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
  $('opacity').oninput=()=>queue();$('guides').onchange=()=>queue();$('height').onchange=()=>{const v=heightValue();if(v===null){$('height').value=targetHeight;status('Height must be 100–230 cm');return;}targetHeight=v;for(const r of Object.values(refs))r.fitResult=null;calcBounds();queue();};
- $('match').onclick=matchHeight;$('save').onclick=saveProject;$('open').onclick=()=>$('project').click();$('project').onchange=async()=>{const f=$('project').files[0];$('project').value='';if(!f||busy)return;try{const j=JSON.parse(await f.text());if(j.format!=='character-studio-1'||!j.modifiers||typeof j.modifiers!=='object')throw Error('Not a Character Studio project');if(j.proxies?.length&&!confirm('Only the shape and skin selection will be imported; attachments are not included in Reference Studio. Continue?'))return;human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}linked=j.symmetry!==false;skin=(j.skin===ALIGNED_SKIN||resources.skins.includes(j.skin))?j.skin:ALIGNED_SKIN;for(const r of Object.values(refs)){r.pose=[];r.previousPose=null;r.previousCamera=null;}dirtyMesh=true;flush();status('Shape opened');renderPanel();}catch(e){status('Open failed: '+e.message);}};
+ $('match').onclick=matchHeight;$('save').onclick=saveWorkspace;$('save-expanded').onclick=saveWorkspace;$('open').onclick=()=>$('project').click();$('project').onchange=()=>{const f=$('project').files[0];$('project').value='';openProject(f);};
  $('retry').onclick=()=>location.reload();renderPanel();
 }
 async function start(){
  initUI();scene=new THREE.Scene();camera=new THREE.OrthographicCamera(-5,5,6,-6,.1,200);scene.add(new THREE.HemisphereLight(0xffffff,0x7b8491,.78));for(const [x,y,z,int] of [[12,18,25,.64],[-18,8,-10,.38],[0,20,-18,.42]]){const l=new THREE.DirectionalLight(0xffffff,int);l.position.set(x,y,z);scene.add(l);}
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});renderer.setSize(W,H,false);renderer.setClearColor(0x000000,0);
+ renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();contextLost=true;recoveryStatus('Graphics paused · workspace retained');saveRecovery();});
+ renderer.domElement.addEventListener('webglcontextrestored',()=>{contextLost=false;meshRevision++;for(const r of Object.values(refs))r.meshCacheKey=null;recoveryStatus('Graphics restored');queue(false,false);});
  human=new Human({...resources,baseUrl:'../data/'});scene.add(human);await human.loadModel();const old=human.mesh.material.materials[0];human.mesh.material.materials[0]=new THREE.MeshPhongMaterial({color:0xb5c8ce,shininess:12,skinning:true,side:THREE.DoubleSide});human.mesh.material.materials[0].name=old.name;human.setPose();body=getBodyIndices(human.mesh.geometry);human.mesh.geometry.computeBoundingBox();calcBounds();meshRender('front');
- $('loading-title').textContent='Loading morph library';await human.loadTargets();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);catalog=buildModifierCatalog(human.modifiers.children);pairs=buildSymmetryPairs(human.modifiers.children);loaded=true;dirtyMesh=true;$('loading').hidden=true;setBusy(false);renderPanel();status('Ready');flush();for(const r of Object.values(refs))updateView(r);renderPanel();updateExpanded();
+ $('loading-title').textContent='Loading morph library';await human.loadTargets('../data/targets/targets.runs.bin');human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);catalog=buildModifierCatalog(human.modifiers.children);pairs=buildSymmetryPairs(human.modifiers.children);loaded=true;dirtyMesh=true;setBusy(true);status('Ready');flush();$('loading-title').textContent='Checking local recovery';await initRecovery();restoring=false;$('loading').hidden=true;setBusy(false);for(const r of Object.values(refs))updateView(r);renderPanel();updateExpanded();queue(false,false);
 }
 start().catch(e=>{console.error(e);$('loading-title').textContent='Unable to start: '+e.message;$('loading').querySelector('.spinner').hidden=true;$('retry').hidden=false;status('Loading failed');});
