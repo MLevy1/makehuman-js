@@ -51,3 +51,28 @@ for(const which of ['front','side']){
  assert(r.pose.every((v,i)=>v>=rig.params[i].min&&v<=rig.params[i].max));
 }
 console.log('Interactive landmark drags passed');
+
+// A depth target uses the camera's third axis, rather than changing scale.
+// The same projected position admits two possible limb configurations.
+const bent=zeroPose(rig);bent[rig.params.findIndex(p=>p.joint==='lowerarm01.L')]=60;
+const ds=beginLandmarkDrag(rig,'l-wrist','front',frame,defaultCamera(),bent);
+const dp=dragLandmark(ds,ds.origin,ds.start,ds.depth+.8);
+console.log('Wrist depth: requested 8 cm, achieved '+((dp.depth-ds.depth)*10).toFixed(1)+' cm; screen residual '+dp.error.toFixed(2)+' px');
+assert(Math.abs(dp.depth-ds.depth-.8)<.35);assert(dp.error<12);
+assert.deepEqual(ds.camera,defaultCamera());
+for(const side of ['L','R']){
+ for(const joint of ['upperarm01','upperleg01','lowerarm02','lowerleg02','wrist','foot'])assert(rig.params.some(p=>p.joint===joint+'.'+side));
+ assert.equal(rig.params.filter(p=>p.joint==='lowerarm01.'+side).length,1);
+ assert.equal(rig.params.filter(p=>p.joint==='lowerleg01.'+side).length,1);
+}
+// Test surface association with two independently moving weighted bones.
+const g=new THREE.JSONLoader().parse({...data,materials:[]}).geometry;
+mesh.geometry=g;
+const ids=[8450,8451,8452,8453];
+const surfacePoint=ids.reduce((v,i)=>v.add(g.vertices[i]),new THREE.Vector3()).divideScalar(ids.length);
+const rig2=createPoseRig(mesh,0,{surface:{point:surfacePoint.toArray(),bone:'spine02',vertices:ids}});
+assert(rig2.points.surface.samples.length>0);
+assert(new THREE.Vector3(...posedPoints(rig2,zeroPose(rig2)).surface).distanceTo(surfacePoint)<1e-6);
+const v=zeroPose(rig2);v[rig2.params.findIndex(p=>p.joint==='spine02')]=25;
+assert(new THREE.Vector3(...posedPoints(rig2,v).surface).distanceTo(surfacePoint)>.05);
+console.log('Depth, new joint controls, and weighted surface landmarks passed');

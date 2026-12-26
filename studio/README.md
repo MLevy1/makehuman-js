@@ -431,3 +431,11 @@ Residual error is reported when a target lies beyond the reachable range.
 True depth and twist are not determined by one image; use the manual pose
 controls for those corrections. Dragging does not stretch bones, change
 measurements, deform the neutral exported geometry or move other references.
+
+### Reference Studio v0.08 — anatomical articulation and depth
+
+- Reference-only surface markers: eyes, ears, chin, nipples, navel and crotch/inseam. They appear when selected or marked; they follow the skinned surface and carry reduced fitting weight. They are not joint drag handles.
+- Upper arms and hips use flexion, abduction and axial rotation relative to their rest directions. Elbows and knees remain hinges; forearm and limited shin rotation use separate bones. Shoulder blade, wrist and ankle controls are available under Camera → Manual pose.
+- Open **Joint depth & twist** below the viewport, select a joint (or drag its marker), then adjust toward/away from the camera and axial rotation. Depth is a relative offset; the displayed result reflects actual achieved motion, which can stop short at a joint limit.
+- **Inspect 3D** opens an independent rotatable preview of the active reference pose with its own zoom. It never changes the reference camera.
+- Angles are approximate adult mobility envelopes, not a biomechanical or collision simulation. A single orthographic photograph cannot establish unique depth, rotations, or true camera perspective.
