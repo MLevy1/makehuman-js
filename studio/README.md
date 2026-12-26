@@ -496,3 +496,15 @@ the saved copy is retained so you can retry or explicitly replace it. Save
 project opens a filename dialog; opening a named project remembers its name.
 Browser storage is per device/browser, can be cleared by the browser, and is
 not a substitute for downloaded project and asset-library backups.
+
+## v0.13.8 — browsable asset catalog
+
+Asset rows show bundled or imported source thumbnails when supplied. Previously
+installed attachments and attachments without thumbnails get a small approximate
+mesh preview generated on demand from their existing OBJ and material; skins
+without thumbnails show their texture. The previews do not modify assets or wear
+them on the character. Names can be edited or reset to the original on all catalog
+tabs. Imported names are kept in IndexedDB and included in library ZIP backups;
+bundled display names and sort preference are local to the browser. Original
+asset identity, mapping files and project references are not affected.
+Filter by category and choose Category · A–Z, Name · A–Z or Name · Z–A.

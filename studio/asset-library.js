@@ -2,10 +2,11 @@
 import {Zip,ZipPassThrough,strFromU8} from 'fflate';
 import {zipEntries,looseEntry} from './archive-files.js';
 import * as THREE from 'three';
+import {catalogName,thumbnailPath} from './asset-catalog.js';
 import {Proxy} from '../src/js/human/proxy.js';
 
 const ext=p=>p.split('.').pop().toLowerCase();
-const allowed=p=>!p.replace(/\\/g,'/').split('/').some(part=>part==='__MACOSX'||part.startsWith('._'))&&['mhclo','obj','mhmat','png','jpg','jpeg','webp','thumb','proxy'].includes(ext(p));
+const allowed=p=>!p.replace(/\\/g,'/').split('/').some(part=>part==='__MACOSX'||part.startsWith('._'))&&(['mhclo','obj','mhmat','png','jpg','jpeg','webp','thumb','proxy'].includes(ext(p))||p.split('/').pop()==='character-studio-name.json');
 const clean=p=>{const a=[];for(const x of p.replace(/\\/g,'/').split('/')){if(x==='..'){if(!a.length)throw Error('Unsafe file path');a.pop();}else if(x&&x!=='.')a.push(x);}return a.join('/');};
 const dir=p=>p.includes('/')?p.slice(0,p.lastIndexOf('/')+1):'';
 const stem=p=>p.split('/').pop().replace(/\.[^.]+$/,'');
@@ -87,10 +88,19 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
  const materials=[...files.keys()].filter(p=>ext(p)==='mhmat');
  const hasObj=[...files.keys()].some(k=>ext(k)==='obj');
  const candidates=materials.filter(p=>/(^|\/)skins?(\/|$)/i.test(p)||/skin/i.test(stem(p))||(!mappings.length&&!hasObj));
+ const previewPaths=new Map(),manifestPaths=new Map();
+ for(const p of files.keys()){if(/\.thumb(?:\.(?:png|jpe?g|webp))?$/i.test(p)){const scope=dir(p);if(!previewPaths.has(scope))previewPaths.set(scope,[]);previewPaths.get(scope).push(p);}const m=p.match(/(?:^|\/)([a-f0-9]{24})\/character-studio-name\.json$/);if(m)manifestPaths.set(m[1],p);}
  let index=0,total=mappings.length+candidates.length;
  const get=async p=>{const e=files.get(p);return e instanceof Uint8Array?e:await e.read();};
  const text=async p=>strFromU8(await get(p));
- async function emit(record){if(onRecord)await onRecord(record);else records.push(record);}
+ async function emit(record){
+  const path=thumbnailPath(previewPaths.get(dir(record.source))||[],record.source,record.materialPath||'');
+  if(path)try{const entry=files.get(path);if((entry.size??entry.length)<=2*1024*1024)record.preview={path,bytes:await get(path)};}catch{}
+  const manifest=manifestPaths.get(record.id);
+  if(manifest)try{const entry=files.get(manifest);if((entry.size??entry.length)<=4096){const alias=JSON.parse(await text(manifest));if(alias.id===record.id&&typeof alias.name==='string'&&catalogName(alias.name)){record.originalName=record.name;record.name=catalogName(alias.name);}}}catch{}
+  delete record.materialPath;
+  if(onRecord)await onRecord(record);else records.push(record);
+ }
  const progress=async p=>{if(onProgress){onProgress(++index,total,stem(p));await new Promise(r=>setTimeout(r,0));}};
  const metaFields=(meta,source)=>{for(const field of ['author','license','description']){const match=source.match(new RegExp('^#\\s*'+field+'\\s*:?\\s*(.+)$','im'));if(match)meta[field]=match[1].trim();}return meta;};
  for(const p of mappings){
@@ -102,7 +112,7 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
    if(mp)usedMaterials.add(mp);
    const mb=mp?await get(mp):null,material=mb?parseMaterial(strFromU8(mb)):parseMaterial('');if(mp)used.set(mp,mb);let texture=null;
    if(material.texture){texture=resolve(files,mp,material.texture);if(!['png','jpg','jpeg','webp'].includes(ext(texture)))fail('Unsupported diffuse image');if(obj.faces.some(f=>f.some(c=>c[1]<0)))fail('Textured OBJ is missing UVs');used.set(texture,await get(texture));}
-   const id=await digest(used);await emit({id,name:meta.name||stem(p),kind:'attachment',category:category(p,meta),vertices:obj.vertices.length,source:p,files:[...used],meta,obj,material,texture});
+   const id=await digest(used);await emit({id,name:meta.name||stem(p),kind:'attachment',category:category(p,meta),vertices:obj.vertices.length,source:p,files:[...used],meta,obj,material,texture,materialPath:mp});
   }catch(e){errors.push(stem(p)+': '+(e.message||e.name));if(e.name==='QuotaExceededError')throw e;}
  }
  for(const p of candidates){
@@ -113,7 +123,7 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
    const texture=resolve(files,p,material.texture);
    if(!['png','jpg','jpeg','webp'].includes(ext(texture)))fail('Unsupported skin image');
    const used=new Map([[p,mb],[texture,await get(texture)]]);
-   const id=await digest(used);await emit({id,name:(material.name||stem(p)).replace(/_/g,' '),kind:'skin',category:'Skin',source:p,files:[...used],meta:metaFields({},source),material,texture});
+   const id=await digest(used);await emit({id,name:(material.name||stem(p)).replace(/_/g,' '),kind:'skin',category:'Skin',source:p,files:[...used],meta:metaFields({},source),material,texture,materialPath:p});
   }catch(e){errors.push(stem(p)+': '+(e.message||e.name));if(e.name==='QuotaExceededError')throw e;}
  }
  const proxyCount=[...files.keys()].filter(p=>ext(p)==='proxy').length;
@@ -121,7 +131,7 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
  if(!mappings.length&&!candidates.length)errors.push('No supported attachments or skin materials found. Import the original ZIP, or select the .mhclo/OBJ/material files or skin .mhmat and its diffuse image together.');
  return {records,errors};
 }
-function summary(r){return {id:r.id,name:r.name,kind:r.kind||'attachment',category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
+function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
 export class AssetLibrary{
  constructor(){this.records=new Map();this.db=null;}
  async open(){
@@ -132,12 +142,18 @@ export class AssetLibrary{
   });
   const all=await new Promise((res,rej)=>{const q=this.db.transaction('catalog').objectStore('catalog').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});for(const r of all)this.records.set(r.id,r);
  }
- async get(id){if(!this.db)return this.records.get(id);return new Promise((res,rej)=>{const q=this.db.transaction('assets').objectStore('assets').get(id);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});}
+ async get(id){if(!this.db)return this.records.get(id);return new Promise((res,rej)=>{const q=this.db.transaction('assets').objectStore('assets').get(id);q.onsuccess=()=>{const r=q.result,c=this.records.get(id);res(r&&c?{...r,name:c.name,originalName:c.originalName||r.originalName||r.name}:r);};q.onerror=()=>rej(q.error);});}
  async write(records){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');for(const r of records){t.objectStore('assets').put(r);t.objectStore('catalog').put(summary(r));}t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});for(const r of records)this.records.set(r.id,this.db?summary(r):r);}
+ async rename(id,value){
+  const old=this.records.get(id);if(!old)throw Error('Asset not installed');const name=catalogName(value);if(!name)throw Error('Enter an asset name');
+  const updated={...old,originalName:old.originalName||old.name,name};
+  if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction('catalog','readwrite');t.objectStore('catalog').put(updated);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});
+  this.records.set(id,updated);
+ }
  async remove(id){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');t.objectStore('assets').delete(id);t.objectStore('catalog').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
  async backup(){
   const parts=[];let failure;const zip=new Zip((err,bytes)=>{if(err)failure=err;else if(bytes)parts.push(new Blob([bytes]));});
-  for(const id of this.records.keys()){const r=await this.get(id);for(const [p,b] of r.files){const entry=new ZipPassThrough(id+'/'+(r.kind==='skin'?'skins/':'')+p);zip.add(entry);entry.push(b,true);}if(failure)throw failure;}
+  for(const id of this.records.keys()){const r=await this.get(id);const prefix=id+'/'+(r.kind==='skin'?'skins/':'');for(const [p,b] of [...r.files,...(r.preview?[[r.preview.path,r.preview.bytes]]:[])]){const entry=new ZipPassThrough(prefix+p);zip.add(entry);entry.push(b,true);}if(r.name!==r.originalName){const entry=new ZipPassThrough(id+'/character-studio-name.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({id,name:r.name})),true);}if(failure)throw failure;}
   zip.end();if(failure)throw failure;return new Blob(parts,{type:'application/zip'});
  }
 }
