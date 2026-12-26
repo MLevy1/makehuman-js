@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {rgb,hex,calibrate,correct,profiles,fitColor} from './core.mjs';
+const p=rgb('#ac8069');assert.equal(hex(p),'#ac8069');
+const repeat=c=>Array.from({length:30},()=>c);
+const neutral=rgb('#808080'),cast=[1.4,.8,.55],obs=neutral.map((v,i)=>v*cast[i]);
+const env={kind:'env',type:'Neutral gray',known:'#808080',lighting:'sun',weight:2,pixels:repeat(obs)};
+const c=calibrate([env],{},'sun');const fixed=correct(obs,c.gain);assert.ok(fixed.every((v,i)=>Math.abs(v-neutral[i])<.02));
+assert.deepEqual(calibrate([env],{},'shade').gain,[1,1,1]);
+const subj={kind:'subject',family:'Skin',region:'Forearm',lighting:'sun',weight:1,pixels:repeat(p.map((v,i)=>v*cast[i]))};
+const photos=[{id:'a',samples:[env,subj],manual:{}},{id:'b',samples:[{...env,lighting:'diffuse',pixels:repeat(neutral)},{...subj,lighting:'diffuse',pixels:repeat(p)}],manual:{}}];
+const result=profiles(photos,0)[0];assert.equal(result.photos,2);assert.equal(result.samples,2);assert.ok(result.baseColor.every((v,i)=>Math.abs(v-p[i])<.03));assert.deepEqual(fitColor(p,'Skin',0),p);
+console.log('Core calibration, grouping, fitting and palette tests passed');

@@ -28,6 +28,8 @@ const refStyle=await readFile(join(dir,'reference','reference.css'));const refSt
 await writeFile(join(refDir,refStyleName),refStyle);
 const refHTML=await readFile(join(dir,'reference','index.html'),'utf8');
 await writeFile(join(refDir,'index.html'),refHTML.replace('./reference.js','./'+refName).replace('./reference.css','./'+refStyleName));
+const colorDir=join(refDir,'colors');await mkdir(colorDir,{recursive:true});
+for(const file of ['index.html','app.mjs','core.mjs'])await cp(join(dir,'reference','colors',file),join(colorDir,file));
 const hairDir=join(dist,'hair');await mkdir(hairDir,{recursive:true});
 await build({entryPoints:[join(dir,'hair','hair-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(hairDir,'hair.js'),nodePaths:[modules],minify:true});
 const hairName='hair-'+hash(await readFile(join(hairDir,'hair.js')))+'.js';await rename(join(hairDir,'hair.js'),join(hairDir,hairName));
