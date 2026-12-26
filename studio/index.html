@@ -5,7 +5,7 @@
 <title>Character Studio</title><link rel="stylesheet" href="./studio.css">
 </head>
 <body>
-<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.13.6</small></div></div><div class="actions">
+<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.13.7</small></div></div><div class="actions">
 <button id="load" disabled>Open</button><button id="save" disabled>Save project</button><button id="export" class="primary" disabled>Export OBJ</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <main>
 <div class="workspace"><section class="viewport" id="viewport" aria-label="3D character viewport">
@@ -22,9 +22,12 @@
 <nav id="tabs" aria-label="Character categories"></nav>
 <div class="search"><input type="search" id="search" placeholder="Search all sliders…" aria-label="Search all sliders" disabled></div>
 <div id="panel" class="panel" aria-live="off"><p class="empty">Controls will appear after the morph library loads.</p></div>
+<div class="recovery-line"><span id="recovery-status" role="status">Preparing local autosave…</span><button id="retry-recovery" class="subtle" hidden>Retry</button><button id="replace-recovery" class="subtle" hidden>Replace</button></div>
 <div class="status"><span id="status-dot"></span><span id="status" role="status">Starting…</span><span id="height-readout" hidden></span></div>
 </aside>
-</main><script type="module" src="./app.js"></script>
+</main>
+<dialog id="save-dialog" aria-labelledby="save-title"><form id="save-form"><h2 id="save-title">Save character project</h2><label for="project-name">File name</label><div class="filename-row"><input id="project-name" type="text" maxlength="120" autocomplete="off" spellcheck="false" required><span>.json</span></div><p class="preview-note">Keep a downloaded copy for backup or transfer to another device.</p><div class="dialog-actions"><button type="button" id="cancel-save">Cancel</button><button type="submit" class="primary">Download JSON</button></div></form></dialog>
+<script type="module" src="./app.js"></script>
 </body></html>
 
 

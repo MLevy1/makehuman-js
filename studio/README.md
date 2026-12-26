@@ -480,3 +480,19 @@ measurements, deform the neutral exported geometry or move other references.
 - Transparent hair cards use double-sided alpha cutouts by default, with depth writing enabled and adjustable cutoff. A soft blended mode remains available, with depth writing disabled to reduce transparency artifacts; it can still sort incorrectly. Opaque sculpted hair retains its material settings.
 - Hair fit & rendering is available in Appearance and Assets when a hairstyle is attached. Volume, length, width and clearance adjustments are per hairstyle and persisted in project JSON.
 - Automatic clearance pushes nearby hair vertices outward using the resting body's surface normals, independently of hair card winding, with bounded corrections and modest smoothing. Corrections always start from the native fitted mesh. This is not strand simulation or collision handling for animation or other clothing layers, and deep intersections may remain.
+
+## v0.13.7 — high-poly eyes and local character recovery
+
+The bundled high-poly eyes are fitted to the original mesh but their supplied
+diffuse textures use the low-poly eye UV atlas. The build transfers the UVs
+from the working low-poly surface in MakeHuman rest coordinates; the higher
+resolution geometry, skin weights and texture choices are kept intact.
+
+Character Studio autosaves the active editable character (shape, skin, pose,
+symmetry, body hair, hair fit, wardrobe and layers) to this browser's local
+storage. It restores that character on reopening or refreshing. Imported asset
+files continue to live in the device's asset library. If restoration fails,
+the saved copy is retained so you can retry or explicitly replace it. Save
+project opens a filename dialog; opening a named project remembers its name.
+Browser storage is per device/browser, can be cleared by the browser, and is
+not a substitute for downloaded project and asset-library backups.

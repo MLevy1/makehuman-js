@@ -1,0 +1,23 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {repairHighPolyEyes} from './fix-eye-uv.mjs';
+import THREE from 'three';
+import {PNG} from 'pngjs';
+const dir=new URL('./node_modules/makehuman-data/public/data/',import.meta.url);
+const load=p=>JSON.parse(readFileSync(new URL(p,dir),'utf8'));
+test('high-poly eyes reuse working atlas without altering mesh or rig',()=>{
+ const high=load('proxies/eyes/HighPolyEyes/HighPolyEyes.json'),low=load('proxies/eyes/Low-Poly/Low-Poly.json'),base=load('models/human_full_size.json').vertices;
+ const repaired=repairHighPolyEyes(high,low,base);
+ assert.equal(repaired.vertices.length/3,1064);
+ for(const key of ['vertices','skinWeights','skinIndices','ref_vIdxs','weights','offsets','materials','bones'])assert.deepEqual(repaired[key],high[key]);
+ const geo=j=>new THREE.JSONLoader().parse({...j,materials:[]}).geometry;
+ const old=geo(high),next=geo(repaired);
+ assert.deepEqual(next.faces.map(f=>[f.a,f.b,f.c]),old.faces.map(f=>[f.a,f.b,f.c]));
+ const png=PNG.sync.read(readFileSync(new URL('proxies/eyes/HighPolyEyes/textures/blue_eye.png',dir)));
+ const alpha=uv=>png.data[(Math.min(png.height-1,Math.max(0,Math.round((1-uv.y)*(png.height-1))))*png.width+Math.min(png.width-1,Math.max(0,Math.round(uv.x*(png.width-1)))))*4+3];
+ const coords=high.ref_vIdxs.map((ids,i)=>ids.reduce((z,id,j)=>z+base[id*3+2]*high.weights[i][j],high.offsets[i][2]));
+ const max=Math.max(...coords);const front=g=>g.faces.flatMap((f,i)=>[f.a,f.b,f.c].map((id,j)=>coords[id]>max-.045?alpha(g.faceVertexUvs[0][i][j]):null).filter(a=>a!==null));
+ const visible=g=>{const a=front(g);return a.filter(x=>x>127).length/a.length;};
+ assert(visible(next)>0.9);assert(visible(next)>visible(old)+.4);
+});

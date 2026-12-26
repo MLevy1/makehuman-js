@@ -169,3 +169,14 @@
 .hair-fit-controls .layer-check{margin:9px 0}
 .hair-fit-controls .layer-stat{display:block;margin:8px 0;color:var(--muted)}
 .hair-fit-controls .preview-note{margin:8px 0 0}
+
+.recovery-line{display:flex;align-items:center;gap:6px;padding:5px 14px;border-top:1px solid var(--line);color:var(--accent);font-size:11px;flex:none;min-width:0}
+#recovery-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recovery-line button{min-height:26px;padding:3px 7px;font-size:11px}
+#save-dialog{color:var(--text);background:var(--panel);border:1px solid #4a5965;border-radius:14px;width:min(92vw,420px);padding:24px;max-height:90dvh}
+#save-dialog::backdrop{background:#101319b8}
+#save-dialog h2{margin:0 0 18px;font-size:20px}
+#save-dialog label{display:block;margin-bottom:8px;color:var(--muted)}
+.filename-row{display:flex;align-items:center;gap:8px;color:var(--muted)}
+.filename-row input{background:#171b21;color:var(--text);border:1px solid #46505b;border-radius:8px;padding:12px;width:100%;min-width:0;font-size:16px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}

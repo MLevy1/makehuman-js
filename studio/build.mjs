@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {packTargets} from '../src/js/human/target-runs.mjs';
+import {repairHighPolyEyes} from './fix-eye-uv.mjs';
 import {generateAlignedSkin} from './generate-aligned-skin.mjs';
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');
@@ -30,6 +31,10 @@ await writeFile(join(refDir,'index.html'),refHTML.replace('./reference.js','./'+
 await cp(join(modules,'makehuman-data/public/data'),join(dist,'data'),{recursive:true});
 const dense=await readFile(join(dist,'data','targets','targets.bin'));
 const model=JSON.parse(await readFile(join(dist,'data','models','human_full_size.json'),'utf8'));
+const highPath=join(dist,'data','proxies','eyes','HighPolyEyes','HighPolyEyes.json');
+const lowPath=join(dist,'data','proxies','eyes','Low-Poly','Low-Poly.json');
+const high=JSON.parse(await readFile(highPath,'utf8')),low=JSON.parse(await readFile(lowPath,'utf8'));
+await writeFile(highPath,JSON.stringify(repairHighPolyEyes(high,low,model.vertices)));
 const runs=packTargets(new Int16Array(dense.buffer,dense.byteOffset,dense.byteLength/2),model.vertices.length);
 await writeFile(join(dist,'data','targets','targets.runs.bin'),new Uint8Array(runs));
 console.log('Lossless reference targets:',(dense.byteLength/1e6).toFixed(1),'MB →',(runs.byteLength/1e6).toFixed(1),'MB');
