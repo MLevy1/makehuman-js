@@ -578,3 +578,11 @@ edits run after automatic clearance and are rebuilt from the fitted mesh
 without accumulating; they can introduce new overlaps. The automatic
 clearance readout does not measure these manual edits. Coarse hair cards
 remain limited by their topology and alpha texture.
+
+### v0.14.4 — touch-friendly hair selection
+
+Quick select can add approximate ends, front, back, side or crown areas
+without a viewport hit. Direct point picking frames the hairstyle, uses
+projected vertex snapping for misses near hair cards, and switches a posed
+character to rest pose before selection. Crown protection can prevent motion
+near the root band; the editor now displays this when applicable.

@@ -5,7 +5,7 @@ import {buildModifierCatalog,groupModifiers,categoryLabel} from './modifier-cata
 import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial,heightImperial} from './measurements.js';
 import {estimateProfile,profileDisplay} from './character-profile.js';
 import {hairSwatches,validHairColor,recolorHair} from './hair-color.js';
-import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,newHairEdit} from './hair-fit.js';
+import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,newHairEdit,hairRegionVertex} from './hair-fit.js';
 import {estimateBraSize} from './bra-sizing.js';
 import {AssetLibrary,readAssetFiles,inspectFiles,libraryKey,recordId,LocalProxy,localSkinMaterial} from './asset-library.js';
 import {catalogName,sortedAssets,loadCatalogPrefs,CATALOG_PREFS} from './asset-catalog.js';
@@ -87,17 +87,44 @@ const viewport=$('viewport');
 let hairPick=null,hairAreaFocus=null;
 const hairAreaSelection=new Map();
 function stopHairPick(){
- if(hairPick?.button)hairPick.button.textContent='Pick hair area';hairPick=null;if(renderer){renderer.domElement.style.cursor=navigationMode==='pan'?'move':'grab';$('viewhint').textContent=navigationMode==='pan'?'Drag to pan · Pinch or scroll to zoom':'Drag to orbit · Two-finger pan / pinch';}
+ if(hairPick?.button)hairPick.button.textContent='Pick hair area';hairPick=null;
+ viewport.classList.remove('hair-picking');if(renderer){renderer.domElement.style.cursor=navigationMode==='pan'?'move':'grab';$('viewhint').textContent=navigationMode==='pan'?'Drag to pan · Pinch or scroll to zoom':'Drag to orbit · Two-finger pan / pinch';}
+}
+function frameHair(p){
+ const g=p.mesh.geometry;g.computeBoundingBox();scene.updateMatrixWorld(true);
+ const box=g.boundingBox.clone();box.applyMatrix4(p.mesh.matrixWorld);const mid=box.getCenter(),size=box.getSize();
+ cx=mid.x;cy=mid.y;cz=mid.z;
+ const span=Math.max(size.y,Math.max(size.x,size.z)/Math.max(.3,camera.aspect));
+ // Leave room for the preview toolbar and touch targets.
+ radius=Math.max(2,span*1.65/(2*Math.tan(camera.fov*Math.PI/360)));
+ cameraUpdate();
 }
 function pickHairArea(e){
  const pick=hairPick;if(!pick)return false;
- const p=proxy(pick.key);if(!p?.visible||!p.mesh||pose||!pick.owner.isConnected){stopHairPick();return false;}
+ const p=proxy(pick.key);if(!p?.visible||!p.mesh||!pick.owner.isConnected){stopHairPick();return false;}
  const cv=renderer.domElement,r=cv.getBoundingClientRect(),ray=new THREE.Raycaster();
  const ndc=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
  scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);ray.setFromCamera(ndc,camera);
- const hit=ray.intersectObject(p.mesh,false)[0];if(!hit?.face){$('viewhint').textContent='Tap the hairstyle · Orbit or Pan to cancel';return true;}
- const v=p.mesh.worldToLocal(hit.point.clone()),ids=[hit.face.a,hit.face.b,hit.face.c],g=p.mesh.geometry;
- const vertex=ids.reduce((a,b)=>g.vertices[a].distanceToSquared(v)<=g.vertices[b].distanceToSquared(v)?a:b);
+ const g=p.mesh.geometry;let vertex=-1;
+ try{
+  const hit=ray.intersectObject(p.mesh,false)[0];
+  if(hit?.face){
+   const v=p.mesh.worldToLocal(hit.point.clone()),ids=[hit.face.a,hit.face.b,hit.face.c];
+   vertex=ids.reduce((a,b)=>g.vertices[a].distanceToSquared(v)<=g.vertices[b].distanceToSquared(v)?a:b);
+  }
+ }catch(err){console.warn('Hair ray pick:',err);}
+ // Hair cards can be thin, back-facing, or have holes. Snap near misses
+ // to the closest projected hair vertex, preferring the visible depth.
+ if(vertex<0){
+  const tolerance=e.pointerType==='touch'?48:32,pt=new THREE.Vector3();let best=tolerance*tolerance,bestDepth=Infinity;
+  for(let i=0;i<g.vertices.length;i++){
+   pt.copy(g.vertices[i]).applyMatrix4(p.mesh.matrixWorld).project(camera);
+   if(pt.z< -1||pt.z>1)continue;
+   const dx=r.left+(pt.x*.5+.5)*r.width-e.clientX,dy=r.top+(.5-pt.y*.5)*r.height-e.clientY,d=dx*dx+dy*dy;
+   if(d<best-.25||(Math.abs(d-best)<=.25&&pt.z<bestDepth)){best=d;bestDepth=pt.z;vertex=i;}
+  }
+ }
+ if(vertex<0){$('viewhint').textContent='No hair nearby — tap closer or use a preset area';return true;}
  stopHairPick();pick.onPick(vertex);return true;
 }
 function updateHairAreaMarker(){
@@ -272,7 +299,8 @@ function setupCamera(){
  const setNav=mode=>{stopHairPick();navigationMode=mode;cv.style.cursor=mode==='pan'?'move':'grab';document.querySelectorAll('[data-nav-mode]').forEach(b=>{const selected=b.dataset.navMode===mode;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));});$('viewhint').textContent=mode==='pan'?'Drag to pan · Pinch or scroll to zoom':'Drag to orbit · Two-finger pan / pinch';};
  document.querySelectorAll('[data-nav-mode]').forEach(b=>b.onclick=()=>setNav(b.dataset.navMode));setNav(navigationMode);
  cv.addEventListener('contextmenu',e=>e.preventDefault());
- cv.addEventListener('pointerdown',e=>{if(!loaded||busy)return;if(hairPick&&e.isPrimary&&e.button===0&&pickHairArea(e)){e.preventDefault();return;}cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});});
+ cv.addEventListener('pointerdown',e=>{if(!loaded||busy)return;if(hairPick&&(e.pointerType==='touch'||e.button===0)&&pickHairArea(e)){e.preventDefault();return;}cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});});
+ cv.addEventListener('click',e=>{if(hairPick&&loaded&&!busy){e.preventDefault();pickHairArea(e);}});
  cv.addEventListener('pointermove',e=>{
  if(!pointers.has(e.pointerId))return;
  const before=snap(),old=pointers.get(e.pointerId);pointers.set(e.pointerId,{...old,x:e.clientX,y:e.clientY});const after=snap();
@@ -352,21 +380,26 @@ function renderLocalHair(parent,p,s){
  function draw(){
   index=Math.min(index,s.localEdits.length-1);if(index<0&&s.localEdits.length)index=0;
   content.replaceChildren();
-  content.append(make('p','preview-note','Select a point on the hair, then move that area. The radius controls the gradual falloff. Use the front, side and back views to check the result.'));
+  content.append(make('p','preview-note','Add a preset area or tap the hair in the preview. Then adjust its radius and movement.'));
+  const createArea=vertex=>{if(vertex<0||s.localEdits.length>=20)return;stopHairPick();s.localEdits.push(newHairEdit(vertex));index=s.localEdits.length-1;hairAreaSelection.set(key,index);update(true);draw();};
+  const presets=[['ends','Lower ends'],['back','Back / middle'],['front','Front / middle'],['left','Left side'],['right','Right side'],['crown','Crown / hairline']];
+  const region=select(content,'Quick select area',presets,'ends',()=>{});
+  const addPreset=make('button','primary','Add selected region');addPreset.disabled=s.localEdits.length>=20;addPreset.onclick=()=>{const ref=hairFitter.localBases.get(key)?.reference||p.mesh.geometry.vertices;createArea(hairRegionVertex(ref,region.value));};content.append(addPreset);
   const actions=make('div','local-hair-actions'),add=make('button','primary','Pick hair area'),remove=make('button','subtle','Remove area');
-  add.disabled=s.localEdits.length>=20||!!pose;remove.disabled=index<0;
+  add.disabled=s.localEdits.length>=20;remove.disabled=index<0;
   add.onclick=()=>{if(hairPick?.owner===group){stopHairPick();add.textContent='Pick hair area';return;}
-   stopHairPick();hairPick={key,owner:group,button:add,onPick:vertex=>{s.localEdits.push(newHairEdit(vertex));index=s.localEdits.length-1;hairAreaSelection.set(key,index);update(true);draw();}};
+   stopHairPick();if(pose){human.setPose();pose='';status('Rest pose for hair selection');}frameHair(p);hairPick={key,owner:group,button:add,onPick:createArea};viewport.classList.add('hair-picking');
    renderer.domElement.style.cursor='crosshair';$('viewhint').textContent='Tap hair to select an area · Orbit or Pan to cancel';
    add.textContent='Cancel pick';
   };
   remove.onclick=()=>{stopHairPick();s.localEdits.splice(index,1);index=Math.min(index,s.localEdits.length-1);hairAreaSelection.set(key,index);update(true);draw();};
   actions.append(add,remove);content.append(actions);
-  if(pose)content.append(make('p','preview-note','Use the rest pose to pick new areas.'));
+  if(pose)content.append(make('p','preview-note','Picking on the mesh switches to rest pose. Quick select works without changing the pose.'));
   if(s.localEdits.length){
    select(content,'Selected area',s.localEdits.map((e,i)=>[String(i),'Area '+(i+1)]),String(index),v=>{index=Number(v);hairAreaSelection.set(key,index);draw();});
    const edit=s.localEdits[index];if(edit){
     hairAreaFocus={key,index,owner:group};
+    const ref=hairFitter.localBases.get(key)?.reference;if(s.protectRoots&&ref?.[edit.vertex]&&ref.reduce((m,v)=>Math.max(m,v.y),-Infinity)-ref[edit.vertex].y<.7)content.append(make('p','preview-note','This point is in the protected crown. Turn off crown protection to move it.'));
     for(const [field,label,min,max,step] of [['radius','Area radius',20,250,5],['x','X · left / right',-150,150,1],['y','Y · down / up',-150,150,1],['z','Z · back / forward',-150,150,1]]){
      const row=make('div','slider'),top=make('div','slider-top'),lab=make('label','',label),out=make('output','',edit[field]+' mm'),input=make('input');
      input.type='range';input.min=min;input.max=max;input.step=step;input.value=edit[field];input.setAttribute('aria-label',label);
@@ -377,7 +410,7 @@ function renderLocalHair(parent,p,s){
    }
   }else if(hairAreaFocus?.key===key)hairAreaFocus=null;
   const label=make('label','layer-check'),check=make('input');check.type='checkbox';check.checked=s.protectRoots;check.setAttribute('aria-label','Protect upper hair');
-  check.onchange=()=>{s.protectRoots=check.checked;update(true);};label.append(check,make('span','','Protect upper hair / crown'));content.append(label);
+  check.onchange=()=>{s.protectRoots=check.checked;update(true);draw();};label.append(check,make('span','','Protect upper hair / crown'));content.append(label);
   const reset=make('button','subtle','Clear all local edits');reset.disabled=!s.localEdits.length;reset.onclick=()=>{stopHairPick();s.localEdits=[];index=-1;hairAreaSelection.delete(key);update(true);draw();};content.append(reset);
   content.append(make('p','preview-note','Local edits happen after automatic clearance. They may introduce new intersections. Crown protection locks the upper 70 mm and gradually releases the next 80 mm; turn it off if you need to edit the hairline.'));
  }

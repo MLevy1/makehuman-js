@@ -14,6 +14,16 @@ export const newHairEdit=vertex=>({vertex,radius:100,x:0,y:0,z:0});
 export function sanitizeLocalEdits(edits){
  return (Array.isArray(edits)?edits:[]).filter(e=>Number.isSafeInteger(e?.vertex)&&e.vertex>=0).slice(0,20).map(e=>({vertex:e.vertex,radius:number(e.radius,100,20,250),x:number(e.x,0,-150,150),y:number(e.y,0,-150,150),z:number(e.z,0,-150,150)}));
 }
+// Quick region anchors are based on the shaped asset's bounding box, not
+// exact anatomical hair groups; use an actual vertex to preserve saved edits.
+export function hairRegionVertex(vertices,region){
+ if(!vertices?.length)return -1;
+ const targets={ends:[.5,.13,.5],back:[.5,.45,.08],front:[.5,.45,.92],left:[.12,.48,.5],right:[.88,.48,.5],crown:[.5,.91,.5]};
+ const t=targets[region]||targets.ends,b=new THREE.Box3().setFromPoints(vertices),size=b.getSize();
+ const wanted=new THREE.Vector3(b.min.x+t[0]*size.x,b.min.y+t[1]*size.y,b.min.z+t[2]*size.z);
+ let best=0,dist=Infinity;vertices.forEach((v,i)=>{const d=v.distanceToSquared(wanted);if(d<dist){dist=d;best=i;}});
+ return best;
+}
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
 export function localHairVertices(base,reference,settings){
  const s=sanitizeHair(settings),edits=s.localEdits.filter(e=>e.vertex<reference.length),top=reference.reduce((m,v)=>Math.max(m,v.y),-Infinity);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,shapeHair,fitHairSurface,newHairEdit,localHairVertices} from './hair-fit.js';
+import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,shapeHair,fitHairSurface,newHairEdit,localHairVertices,hairRegionVertex} from './hair-fit.js';
 import {SurfaceIndex,LayerFitter} from './layer-stack.js';
 function plane(z,reverse=false){const g=new THREE.Geometry();g.vertices=[[-1,-1,z],[1,-1,z],[1,1,z],[-1,1,z]].map(p=>new THREE.Vector3(...p));g.faces=[new THREE.Face3(0,1,2),new THREE.Face3(0,2,3)];if(reverse)for(const f of g.faces)[f.b,f.c]=[f.c,f.b];g.computeFaceNormals();g.computeVertexNormals();return g;}
 const body=plane(0),index=new SurfaceIndex(body,()=>true,.55);
@@ -52,3 +52,8 @@ fitter.applyLocal(p,{...settings,localEdits:[]});assert(p.mesh.geometry.vertices
 assert.deepEqual(sanitizeHair({localEdits:[{vertex:-1},{vertex:3,radius:999,x:999}]}).localEdits,[{vertex:3,radius:250,x:150,y:0,z:0}]);
 assert.equal(normalizeHairSettings({hair:settings},k=>k==='hair').get('hair').localEdits[0].z,30);
 console.log('Local hair area falloff, protected crown, persistence and repeatability passed');
+
+const regionVertices=[new THREE.Vector3(0,0,0),new THREE.Vector3(0,1,-1),new THREE.Vector3(0,1,1),new THREE.Vector3(-1,1,0),new THREE.Vector3(1,1,0),new THREE.Vector3(0,2,0)];
+for(const [region,id] of [['ends',0],['back',1],['front',2],['left',3],['right',4],['crown',5]])assert.equal(hairRegionVertex(regionVertices,region),id);
+assert.equal(hairRegionVertex([], 'ends'),-1);
+console.log('Quick region selection passed');
