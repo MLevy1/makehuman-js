@@ -157,3 +157,9 @@
 .asset-picker:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .asset-picker:has(input:disabled){opacity:.45;pointer-events:none}
 .asset-import-progress{padding:10px;border:1px solid var(--line);border-radius:8px;color:var(--accent);overflow-wrap:anywhere;font-size:13px}
+
+/* Use two equal columns for the file pickers and actions, even on narrow panels. */
+.asset-import-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.asset-import-toolbar .asset-picker,.asset-import-toolbar button{min-width:0;width:100%;white-space:normal;overflow-wrap:normal;padding:10px 7px;min-height:46px;font-size:13px}
+.asset-import-toolbar .asset-picker span{max-width:100%;text-align:center;line-height:1.2}
+@media(max-width:340px){.asset-import-toolbar .asset-picker,.asset-import-toolbar button{font-size:12px}}

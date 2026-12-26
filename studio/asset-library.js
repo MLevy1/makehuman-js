@@ -1,9 +1,9 @@
 /* Local MakeHuman attachment library. No asset files are uploaded. */
-import {unzipSync,zipSync,strFromU8} from 'fflate';
+import {Zip,ZipPassThrough,strFromU8} from 'fflate';
+import {zipEntries,looseEntry} from './archive-files.js';
 import * as THREE from 'three';
 import {Proxy} from '../src/js/human/proxy.js';
 
-const MAX=180*1024*1024, MAX_ENTRY=32*1024*1024;
 const ext=p=>p.split('.').pop().toLowerCase();
 const allowed=p=>!p.replace(/\\/g,'/').split('/').some(part=>part==='__MACOSX'||part.startsWith('._'))&&['mhclo','obj','mhmat','png','jpg','jpeg','webp','thumb','proxy'].includes(ext(p));
 const clean=p=>{const a=[];for(const x of p.replace(/\\/g,'/').split('/')){if(x==='..'){if(!a.length)throw Error('Unsafe file path');a.pop();}else if(x&&x!=='.')a.push(x);}return a.join('/');};
@@ -23,22 +23,13 @@ function resolve(files,base,ref,required=true){
  if(required)fail('Missing or ambiguous file '+ref);
  return null;
 }
-// Some Files providers expose FileReader even when Blob.arrayBuffer is unavailable.
-async function readBytes(file){
- if(typeof file.arrayBuffer==='function')try{return new Uint8Array(await file.arrayBuffer());}catch(e){if(typeof FileReader==='undefined')throw e;}
- return new Uint8Array(await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Could not read '+file.name+' from Files. Download it to this device and try again.'));reader.onabort=()=>reject(Error('File reading cancelled'));reader.readAsArrayBuffer(file);}));
-}
+// Map of lazy source entries; resolve paths before loading their bytes.
 export async function readAssetFiles(fileList){
- const files=new Map();let total=0;
- function add(p,b){if(!allowed(p))return;p=clean(p);if(b.length>MAX_ENTRY)fail('File too large: '+p);total+=b.length;if(total>MAX)fail('Import exceeds 180 MB unpacked; choose a smaller pack');if(files.has(p))fail('Duplicate path: '+p);files.set(p,b);}
+ const files=new Map();
+ function add(entry){if(!allowed(entry.name))return;const p=clean(entry.name);if(files.has(p))fail('Duplicate path: '+p);files.set(p,entry);}
  for(const f of fileList){
-  if(f.size>MAX)fail('Archive exceeds 180 MB; choose a smaller pack');
-  if(ext(f.name)!=='zip'&&!allowed(f.name))continue;
-  const b=await readBytes(f);
-  if(ext(f.name)==='zip'){
-   let size=0;let unpacked;try{unpacked=unzipSync(b,{filter:info=>{if(!allowed(info.name))return false;if(info.originalSize>MAX_ENTRY)fail('Large archive entry: '+info.name);size+=info.originalSize;if(total+size>MAX)fail('Archive exceeds 180 MB unpacked');return true;}});}catch(e){throw Error(f.name+': '+(e.message||'Unable to unpack ZIP')+'. Choose a valid, unencrypted ZIP archive.');}
-   for(const [p,v] of Object.entries(unpacked))add(p,v);
-  }else add(f.webkitRelativePath||f.name,b);
+  if(ext(f.name)==='zip'){try{for(const e of await zipEntries(f))add(e);}catch(e){throw Error(f.name+': '+e.message);}}
+  else if(allowed(f.name))add(await looseEntry(f));
  }
  return files;
 }
@@ -78,7 +69,8 @@ export function parseObj(text){
 }
 function parseMaterial(text){let m={color:[1,1,1],specular:[.08,.08,.08],opacity:1,transparent:false,shininess:20};
  for(const line of lines(text)){const [k,...t]=tokens(line),v=t.join(' ');
- if(k==='diffuseColor'||k==='specularColor'){let a=t.slice(0,3).map(Number);if(a.length===3&&a.every(Number.isFinite))m[k==='diffuseColor'?'color':'specular']=a.map(n=>Math.min(1,Math.max(0,n)));}
+ if(k==='name')m.name=v;
+ else if(k==='diffuseColor'||k==='specularColor'){let a=t.slice(0,3).map(Number);if(a.length===3&&a.every(Number.isFinite))m[k==='diffuseColor'?'color':'specular']=a.map(n=>Math.min(1,Math.max(0,n)));}
  else if(k==='diffuseTexture')m.texture=v;
  else if(k==='opacity'&&numeric(v))m.opacity=Math.max(0,Math.min(1,Number(v)));
  else if(k==='transparent')m.transparent=/^(true|1|yes)$/i.test(v);
@@ -87,27 +79,76 @@ function parseMaterial(text){let m={color:[1,1,1],specular:[.08,.08,.08],opacity
 }
 function category(path,meta){const s=(path+' '+meta.tags.join(' ')).toLowerCase();if(/(^|[\/ _])hair([\/ _]|$)|hairstyle/.test(s))return 'Hair';if(/eyebrows|eyelashes|eye lashes|eyes|teeth|tongue/.test(s))return 'Facial assets';if(/shoes|boots|footwear/.test(s))return 'Footwear';return 'Clothing / accessories';}
 async function digest(files){const chunks=[];let length=0;for(const [p,b] of [...files].sort(([a],[b])=>a.localeCompare(b))){const h=new TextEncoder().encode(p.split('/').pop()+'\0'+b.length+'\0');chunks.push(h,b);length+=h.length+b.length;}const bytes=new Uint8Array(length);let at=0;for(const b of chunks){bytes.set(b,at);at+=b.length;}return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(n=>n.toString(16).padStart(2,'0')).join('').slice(0,24);}
-export async function inspectFiles(files,baseCount){
- const records=[],errors=[];const mappings=[...files.keys()].filter(p=>ext(p)==='mhclo');
- for(const p of mappings){try{
-  const mappingText=strFromU8(files.get(p)),meta=parseMapping(mappingText,baseCount);for(const field of ['author','license','description']){const match=mappingText.match(new RegExp('^#\\s*'+field+'\\s*:?\\s*(.+)$','im'));if(match)meta[field]=match[1].trim();}const objPath=resolve(files,p,meta.obj_file||stem(p)+'.obj'),obj=parseObj(strFromU8(files.get(objPath)));
-  if(obj.vertices.length!==meta.refs.length)fail('OBJ vertex count '+obj.vertices.length+' does not match mapping '+meta.refs.length);
-  const used=new Map([[p,files.get(p)],[objPath,files.get(objPath)]]);const mp=resolve(files,p,meta.material||stem(p)+'.mhmat',!!meta.material);
-  const material=mp?parseMaterial(strFromU8(files.get(mp))):parseMaterial('');if(mp)used.set(mp,files.get(mp));let texture=null;
-  if(material.texture){texture=resolve(files,mp,material.texture);if(!['png','jpg','jpeg','webp'].includes(ext(texture)))fail('Unsupported diffuse image');if(obj.faces.some(f=>f.some(c=>c[1]<0)))fail('Textured OBJ is missing UVs');used.set(texture,files.get(texture));}
-  const id=await digest(used);records.push({id,name:meta.name||stem(p),category:category(p,meta),vertices:obj.vertices.length,source:p,files:[...used],meta,obj,material,texture});
- }catch(e){errors.push(stem(p)+': '+e.message);}}
+// Each asset is parsed and passed to storage before processing the next one.
+// This keeps large archive imports bounded by one asset rather than pack size.
+export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
+ const records=[],errors=[],usedMaterials=new Set();
+ const mappings=[...files.keys()].filter(p=>ext(p)==='mhclo');
+ const materials=[...files.keys()].filter(p=>ext(p)==='mhmat');
+ const hasObj=[...files.keys()].some(k=>ext(k)==='obj');
+ const candidates=materials.filter(p=>/(^|\/)skins?(\/|$)/i.test(p)||/skin/i.test(stem(p))||(!mappings.length&&!hasObj));
+ let index=0,total=mappings.length+candidates.length;
+ const get=async p=>{const e=files.get(p);return e instanceof Uint8Array?e:await e.read();};
+ const text=async p=>strFromU8(await get(p));
+ async function emit(record){if(onRecord)await onRecord(record);else records.push(record);}
+ const progress=async p=>{if(onProgress){onProgress(++index,total,stem(p));await new Promise(r=>setTimeout(r,0));}};
+ const metaFields=(meta,source)=>{for(const field of ['author','license','description']){const match=source.match(new RegExp('^#\\s*'+field+'\\s*:?\\s*(.+)$','im'));if(match)meta[field]=match[1].trim();}return meta;};
+ for(const p of mappings){
+  await progress(p);
+  try{
+   const mappingText=await text(p),meta=metaFields(parseMapping(mappingText,baseCount),mappingText),objPath=resolve(files,p,meta.obj_file||stem(p)+'.obj'),objBytes=await get(objPath),obj=parseObj(strFromU8(objBytes));
+   if(obj.vertices.length!==meta.refs.length)fail('OBJ vertex count '+obj.vertices.length+' does not match mapping '+meta.refs.length);
+   const used=new Map([[p,await get(p)],[objPath,objBytes]]),mp=resolve(files,p,meta.material||stem(p)+'.mhmat',!!meta.material);
+   if(mp)usedMaterials.add(mp);
+   const mb=mp?await get(mp):null,material=mb?parseMaterial(strFromU8(mb)):parseMaterial('');if(mp)used.set(mp,mb);let texture=null;
+   if(material.texture){texture=resolve(files,mp,material.texture);if(!['png','jpg','jpeg','webp'].includes(ext(texture)))fail('Unsupported diffuse image');if(obj.faces.some(f=>f.some(c=>c[1]<0)))fail('Textured OBJ is missing UVs');used.set(texture,await get(texture));}
+   const id=await digest(used);await emit({id,name:meta.name||stem(p),kind:'attachment',category:category(p,meta),vertices:obj.vertices.length,source:p,files:[...used],meta,obj,material,texture});
+  }catch(e){errors.push(stem(p)+': '+(e.message||e.name));if(e.name==='QuotaExceededError')throw e;}
+ }
+ for(const p of candidates){
+  await progress(p);if(usedMaterials.has(p))continue;
+  try{
+   const mb=await get(p),source=strFromU8(mb),material=parseMaterial(source);
+   if(!material.texture)fail('Skin material has no diffuse texture');
+   const texture=resolve(files,p,material.texture);
+   if(!['png','jpg','jpeg','webp'].includes(ext(texture)))fail('Unsupported skin image');
+   const used=new Map([[p,mb],[texture,await get(texture)]]);
+   const id=await digest(used);await emit({id,name:(material.name||stem(p)).replace(/_/g,' '),kind:'skin',category:'Skin',source:p,files:[...used],meta:metaFields({},source),material,texture});
+  }catch(e){errors.push(stem(p)+': '+(e.message||e.name));if(e.name==='QuotaExceededError')throw e;}
+ }
  const proxyCount=[...files.keys()].filter(p=>ext(p)==='proxy').length;
  if(proxyCount)errors.push(proxyCount+' body replacement .proxy file(s) skipped; separate topology not supported yet.');
- if(!mappings.length)errors.push('No .mhclo attachment files found. Include the mapping, OBJ and referenced material/texture.');
+ if(!mappings.length&&!candidates.length)errors.push('No supported attachments or skin materials found. Import the original ZIP, or select the .mhclo/OBJ/material files or skin .mhmat and its diffuse image together.');
  return {records,errors};
 }
+function summary(r){return {id:r.id,name:r.name,kind:r.kind||'attachment',category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
 export class AssetLibrary{
  constructor(){this.records=new Map();this.db=null;}
- async open(){this.db=await new Promise((res,rej)=>{const q=indexedDB.open('character-studio-assets',1);q.onupgradeneeded=()=>q.result.createObjectStore('assets',{keyPath:'id'});q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);q.onblocked=()=>rej(Error('Storage is blocked by another tab'));});const all=await new Promise((res,rej)=>{const q=this.db.transaction('assets').objectStore('assets').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});for(const r of all)this.records.set(r.id,r);}
- async write(records){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction('assets','readwrite'),s=t.objectStore('assets');for(const r of records)s.put(r);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});for(const r of records)this.records.set(r.id,r);}
- async remove(id){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction('assets','readwrite');t.objectStore('assets').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
- backup(){const files={};for(const r of this.records.values())for(const [p,b] of r.files)files[r.id+'/'+p]=b;return zipSync(files,{level:0});}
+ async open(){
+  this.db=await new Promise((res,rej)=>{
+   const q=indexedDB.open('character-studio-assets',2);
+   q.onupgradeneeded=()=>{const db=q.result,t=q.transaction;const assets=db.objectStoreNames.contains('assets')?t.objectStore('assets'):db.createObjectStore('assets',{keyPath:'id'});const catalog=db.createObjectStore('catalog',{keyPath:'id'});const cursor=assets.openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){catalog.put(summary(c.value));c.continue();}};};
+   q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);q.onblocked=()=>rej(Error('Storage is blocked by another tab. Close older Character Studio tabs and reload.'));
+  });
+  const all=await new Promise((res,rej)=>{const q=this.db.transaction('catalog').objectStore('catalog').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});for(const r of all)this.records.set(r.id,r);
+ }
+ async get(id){if(!this.db)return this.records.get(id);return new Promise((res,rej)=>{const q=this.db.transaction('assets').objectStore('assets').get(id);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});}
+ async write(records){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');for(const r of records){t.objectStore('assets').put(r);t.objectStore('catalog').put(summary(r));}t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});for(const r of records)this.records.set(r.id,this.db?summary(r):r);}
+ async remove(id){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');t.objectStore('assets').delete(id);t.objectStore('catalog').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
+ async backup(){
+  const parts=[];let failure;const zip=new Zip((err,bytes)=>{if(err)failure=err;else if(bytes)parts.push(new Blob([bytes]));});
+  for(const id of this.records.keys()){const r=await this.get(id);for(const [p,b] of r.files){const entry=new ZipPassThrough(id+'/'+(r.kind==='skin'?'skins/':'')+p);zip.add(entry);entry.push(b,true);}if(failure)throw failure;}
+  zip.end();if(failure)throw failure;return new Blob(parts,{type:'application/zip'});
+ }
+}
+// Load the imported skin's diffuse texture using the existing base UV layout.
+// Solid skin shader: don't make the entire human translucent from texture alpha.
+export async function localSkinMaterial(r){
+ const b=new Map(r.files).get(r.texture),url=URL.createObjectURL(new Blob([b],{type:'image/'+(ext(r.texture)==='jpg'?'jpeg':ext(r.texture))}));
+ try{
+  const map=await new Promise((res,rej)=>new THREE.TextureLoader().load(url,res,undefined,()=>rej(Error('Unable to decode imported skin texture'))));
+  const m=new THREE.MeshPhongMaterial({map,color:0xffffff,specular:new THREE.Color(...r.material.specular),shininess:r.material.shininess,skinning:true});m.name=r.name;return m;
+ }finally{URL.revokeObjectURL(url);}
 }
 export const libraryKey=r=>'imported/'+r.id+'/'+r.id+'.json';
 export function recordId(key){return /^imported\/([a-f0-9]{24})\//.exec(key)?.[1];}

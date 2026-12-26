@@ -467,3 +467,10 @@ measurements, deform the neutral exported geometry or move other references.
 - Separate native **Import ZIP** and **Import files** controls: ZIP selection is single-file, with no MIME/extension filter at the picker level to accommodate iOS Files providers; the importer validates contents.
 - Import shows reading/checking progress and an inline report even if an archive fails or contains no supported attachments. macOS ZIP metadata entries are skipped.
 - If persistent browser storage is unavailable, the asset library works in memory for the session with an explicit backup warning. Download a library backup before leaving the page.
+
+## Character Studio v0.13.5 — large asset packs and imported skins
+
+- Asset import controls occupy two equal columns, avoiding clipped button labels.
+- Standard ZIP packs are indexed from the central directory and read one entry/asset at a time. There is no total 180 MB pack cap; individual entries are limited to 128 MB, and ZIP64/multivolume/encrypted archives are not supported. Device storage is still a practical limit. The IndexedDB catalog loads only summaries and fetches stored assets on demand; older installed assets migrate automatically. Imports are committed one asset at a time.
+- Skin .mhmat files and their diffuse images import as Skin assets; apply from Assets or Appearance. Skin selection is included in project saves. Complete shader features, maps other than diffuse, replacement topology, and anatomical mesh add-ons are not provided by skin textures.
+- Backup reads stored assets on demand and assembles a ZIP from per-file chunks.
