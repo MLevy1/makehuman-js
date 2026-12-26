@@ -233,22 +233,23 @@ effects or a universal dependency map.
 attachments. Wear an item from Assets, then move it inward or outward,
 hide/show it without losing its settings, or remove it. Surface offset
 moves the mapped garment along its averaged normals in millimeters.
-Optional clearance fitting uses a spatial index of nearby similarly
-oriented body/inner garment triangles, pushing outer vertices locally
-with a 25 mm automatic correction cap. The gap is adjustable (0–10 mm)
-and surface offset is independent (0–25 mm). 'Fit all clothing' enables
-clearance fitting for visible clothing, while resets restore the native
-mapping without accumulating displacements. Auto-fit is off by default
-to preserve existing fits. Rest-mesh fitting reapplies on committed shape
-changes. The readout reports corrected vertices and cap hits, not an exact
-triangle intersection count. It is a bounded heuristic and may leave
-intersections, especially at openings, folds, thin geometry and complex
-or heavily overlapping garments; preview from multiple angles.
+Clearance fitting uses a bounding-volume hierarchy of nearby body and
+inner garment triangles. It checks vertices, edges and triangle centers
+over multiple bounded passes, with a 38 mm automatic correction cap.
+The gap is adjustable (0–10 mm); surface offset is independent
+(0–25 mm). 'Fit all layers' enables fitting for visible garments, then
+fits visible hairstyles over the completed stack. Newly added garments
+default to automatic fitting; existing explicit off settings are preserved.
+Hair clearance can be disabled independently for deliberately tucked hair.
+Every fit starts from native asset geometry rather than accumulating
+corrections. The status reports corrected vertices and remaining sampled
+contacts (not an exact intersection count). This is a bounded rest-mesh
+approximation: complex folds, openings and coarse hair cards may still
+intersect. Inspect from multiple angles.
 
 Project JSON retains layer order, visibility (through the active proxies
 list), offset, and clearance settings, including hidden layers. Legacy
-projects without layer records use their original assets with fitting
-disabled. Imported assets still require their library backup.
+projects without layer records use automatic fitting defaults. Imported assets still require their library backup.
 Neither original assets nor body modifiers are edited by layer fitting.
 The OBJ export continues to be the base body only; combined bake/export,
 pose-aware collision, cloth simulation and rig integration are later work.
@@ -478,7 +479,7 @@ measurements, deform the neutral exported geometry or move other references.
 ## Character Studio v0.13.6 — hair card rendering and fit
 
 - Transparent hair cards use double-sided alpha cutouts by default, with depth writing enabled and adjustable cutoff. A soft blended mode remains available, with depth writing disabled to reduce transparency artifacts; it can still sort incorrectly. Opaque sculpted hair retains its material settings.
-- Hair fit & rendering is available in Appearance and Assets when a hairstyle is attached. Volume, length, width and clearance adjustments are per hairstyle and persisted in project JSON.
+- Hair fit & rendering is available in Appearance, Assets and Layers when a hairstyle is attached. Volume, length, width and clearance adjustments are per hairstyle and persisted in project JSON.
 - Automatic clearance pushes nearby hair vertices outward using the resting body's surface normals, independently of hair card winding, with bounded corrections and modest smoothing. Corrections always start from the native fitted mesh. This is not strand simulation or collision handling for animation or other clothing layers, and deep intersections may remain.
 
 ## v0.13.7 — high-poly eyes and local character recovery
@@ -558,3 +559,8 @@ double application. Grooms autosave separately and can be downloaded as JSON.
 The first version is a short-hair surface groom, not a long-hair sculptor, hair
 card exporter or animated strand simulator; UV seam projection can truncate
 strands. Existing hair meshes remain available in Character Studio.
+
+### v0.14.2 — coordinated layer clearance
+
+Clothing is fitted in stack order; hair uses the resulting visible garment surfaces.
+Synthetic tests cover face-interior contacts, hidden garments, independent hair/clothing fit, and repeatability.

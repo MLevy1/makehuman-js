@@ -70,15 +70,15 @@ let layerEntries=[],layerDirty=true,lastLayerBake,layerTimer=0,buildStep=0,lastI
 const layerFitter=new LayerFitter();
 const hairFitter=new HairFitter();let hairSettings=new Map(),hairFitTimer=0;
 function hairSetting(key){if(!hairSettings.has(key))hairSettings.set(key,hairDefaults());return hairSettings.get(key);}
-function hairStat(key){const r=hairFitter.results.get(key);return !hairSetting(key).fit?'Body clearance off':r?r.adjusted.toLocaleString()+' vertices corrected · max '+r.maxMM.toFixed(1)+' mm'+(r.capped?' · '+r.capped+' at limit; inspect fit':''):'Not fitted';}
+function hairStat(key){const r=hairFitter.results.get(key);return !hairSetting(key).fit?'Automatic clearance off':r?r.adjusted.toLocaleString()+' vertices corrected · max '+r.maxMM.toFixed(1)+' mm'+(r.remaining?' · '+r.remaining+' sampled contacts remain; inspect fit':''):'Not fitted';}
 function updateHairStats(){for(const el of document.querySelectorAll('[data-hair-stat]'))el.textContent=hairStat(el.dataset.hairStat);}
 const measureNames=Object.fromEntries([['height','Height'],...measureGroups.flatMap(g=>g[1])]);
 function syncLayers(){layerEntries=normalizeLayerState(layerEntries,human.proxies.children.filter(p=>p.visible).map(p=>p.key),validAsset);}
-function updateLayerStats(){for(const el of document.querySelectorAll('[data-layer-stat]')){const e=layerEntries.find(x=>x.key===el.dataset.layerStat),r=layerFitter.results.get(el.dataset.layerStat);el.textContent=!proxy(e?.key)?.visible?'Hidden · not fitted':!e?.fit?'Auto fit off':r?r.adjusted.toLocaleString()+' vertices adjusted · max '+r.maxMM.toFixed(1)+' mm'+(r.capped?' · '+r.capped+' at correction limit; check clipping':''):'Not fitted';}}
+function updateLayerStats(){for(const el of document.querySelectorAll('[data-layer-stat]')){const e=layerEntries.find(x=>x.key===el.dataset.layerStat),r=layerFitter.results.get(el.dataset.layerStat);el.textContent=!proxy(e?.key)?.visible?'Hidden · not fitted':!e?.fit?'Auto fit off':r?r.adjusted.toLocaleString()+' vertices adjusted · max '+r.maxMM.toFixed(1)+' mm'+(r.remaining?' · '+r.remaining+' sampled contacts remain; inspect fit':''):'Not fitted';}}
 function refreshLayers(force=false){
  clearTimeout(layerTimer);layerTimer=0;if(!human?.mesh)return;
  const bake=human.targets.lastmorphTargetInfluences;if(!force&&!layerDirty&&lastLayerBake===bake)return;
- syncLayers();scheduleRecovery();layerFitter.apply(human,layerEntries,isClothing);hairFitter.apply(human,isHair,hairSetting);lastLayerBake=bake;layerDirty=false;updateLayerStats();updateHairStats();
+ syncLayers();scheduleRecovery();layerFitter.apply(human,layerEntries,isClothing);hairFitter.apply(human,isHair,hairSetting,layerFitter);lastLayerBake=bake;layerDirty=false;updateLayerStats();updateHairStats();
 }
 function scheduleLayerFit(){if(layerDirty||lastLayerBake===human.targets.lastmorphTargetInfluences||layerTimer)return;layerTimer=setTimeout(()=>{layerTimer=0;refreshLayers();},160);}
 
@@ -322,18 +322,19 @@ function renderHairFit(parent,p){
   if(immediate)run();else hairFitTimer=setTimeout(run,90);
  }
  const controls=[];
- for(const [field,label,min,max,step,unit] of [['volume','Volume',75,140,1,'%'],['length','Length',65,150,1,'%'],['width','Width',75,140,1,'%'],['clearance','Body clearance',0,25,.5,' mm'],['cutoff','Alpha cutoff',5,80,1,'%']]){
+ for(const [field,label,min,max,step,unit] of [['volume','Volume',75,140,1,'%'],['length','Length',65,150,1,'%'],['width','Width',75,140,1,'%'],['clearance','Clearance gap',0,25,.5,' mm'],['cutoff','Alpha cutoff',5,80,1,'%']]){
   const row=make('div','slider'),top=make('div','slider-top'),lab=make('label','',label),out=make('output','',s[field]+unit),input=make('input');
   input.type='range';input.min=min;input.max=max;input.step=step;input.value=s[field];input.setAttribute('aria-label',label);row.append(top,input);top.append(lab,out);area.append(row);
   input.oninput=()=>{s[field]=Number(input.value);out.textContent=s[field]+unit;apply(false);};
   input.onchange=()=>apply(true);
   controls.push(()=>{input.value=s[field];out.textContent=s[field]+unit;input.disabled=field==='clearance'&&!s.fit||field==='cutoff'&&s.mode==='soft';});
  }
- const check=make('label','layer-check'),box=make('input');box.type='checkbox';box.checked=s.fit;box.setAttribute('aria-label','Prevent hair clipping');box.onchange=()=>{s.fit=box.checked;controls.forEach(f=>f());apply(true);};check.append(box,make('span','','Automatic body clearance'));area.append(check);
+ const check=make('label','layer-check'),box=make('input');box.type='checkbox';box.checked=s.fit;box.setAttribute('aria-label','Prevent hair clipping');box.onchange=()=>{s.fit=box.checked;controls.forEach(f=>f());apply(true);};check.append(box,make('span','','Automatic clearance'));area.append(check);
+ const clothCheck=make('label','layer-check'),clothBox=make('input');clothBox.type='checkbox';clothBox.checked=s.clothing;clothBox.setAttribute('aria-label','Fit hair over clothing');clothBox.onchange=()=>{s.clothing=clothBox.checked;apply(true);};clothCheck.append(clothBox,make('span','','Fit hair over clothing'));area.append(clothCheck);controls.push(()=>{clothBox.checked=s.clothing;clothBox.disabled=!s.fit;});
  const mode=select(area,'Hair rendering',[['cutout','Alpha cutout (recommended)'],['soft','Soft transparency']],s.mode,v=>{s.mode=v;controls.forEach(f=>f());apply(true);});
  const stat=make('small','layer-stat',hairStat(key));stat.dataset.hairStat=key;area.append(stat);
  const reset=make('button','subtle','Reset hair adjustments');reset.onclick=()=>{Object.assign(s,hairDefaults());box.checked=s.fit;mode.value=s.mode;controls.forEach(f=>f());apply(true);};area.append(reset);
- area.append(make('p','preview-note','Cutout uses depth-correct hair cards. Clearance makes bounded corrections near the resting body; it is not cloth or hair physics. Soft mode restores blended edges, which can still have sorting artifacts.'));
+ area.append(make('p','preview-note','Cutout uses depth-correct hair cards. Clearance fits hair against the resting body and, by default, all visible fitted garments. Turn off clothing clearance for deliberately tucked hair. This is not hair physics. Soft mode restores blended edges, which can still have sorting artifacts.'));
  controls.forEach(f=>f());parent.append(area);updateHairStats();
 }
 function hairFitSection(parent,expanded=false){
@@ -511,10 +512,10 @@ function renderBuild(){
 }
 function renderLayers(){
  syncLayers();const panel=$('panel'),section=make('section','layer-stack'),head=make('div','section-heading');head.append(make('h2','','Layer stack'));section.append(head);
- const tools=make('div','asset-toolbar');const add=make('button','primary','Add from assets');add.onclick=()=>showTab('library');const fitAll=make('button','subtle','Fit all clothing');fitAll.onclick=()=>action(async()=>{for(const e of layerEntries)if(isClothing(e.key)&&proxy(e.key)?.visible)e.fit=true;layerDirty=true;},'Local clearance fitting applied');tools.append(add,fitAll);section.append(tools);
- section.append(make('p','preview-note','Inner → outer. Reorder layers, hide them temporarily, or remove them. Surface offset moves the garment itself; clearance fit makes bounded local corrections against the body and earlier clothing.'));
+ const tools=make('div','asset-toolbar');const add=make('button','primary','Add from assets');add.onclick=()=>showTab('library');const fitAll=make('button','subtle','Fit all layers');fitAll.onclick=()=>action(async()=>{for(const e of layerEntries)if(isClothing(e.key)&&proxy(e.key)?.visible)e.fit=true;for(const p of activeHair()){const s=hairSetting(p.key);s.fit=s.clothing=true;}layerDirty=true;},'Clothing and hair fitted');tools.append(add,fitAll);section.append(tools);
+ section.append(make('p','preview-note','Inner → outer. Fit all layers checks faces, edges and vertices against the body and earlier clothing, then fits hair over the finished stack. Reorder garments to tuck a shirt into pants or place it over them.'));
  const clothing=layerEntries.filter(e=>isClothing(e.key)),other=layerEntries.filter(e=>!isClothing(e.key));
- const reset=make('button','subtle','Reset all fitting');reset.onclick=()=>action(async()=>{for(const e of layerEntries)Object.assign(e,layerDefaults());layerDirty=true;},'Layer fitting reset');section.append(reset);
+ const reset=make('button','subtle','Reset clothing fitting');reset.onclick=()=>action(async()=>{for(const e of layerEntries)Object.assign(e,layerDefaults());layerDirty=true;},'Layer fitting reset');section.append(reset);
  const body=make('div','layer-body');body.append(make('strong','','Base body'),make('small','','Inner surface · fixed'));section.append(body);
  function row(e,i,clothes){
   const card=make('div','layer-card'),line=make('div','layer-top'),info=make('div','asset-info'),name=assetName(e.key),visible=!!proxy(e.key)?.visible;
@@ -534,7 +535,7 @@ function renderLayers(){
  clothing.forEach((e,i)=>row(e,i,true));
  if(!clothing.length)section.append(make('p','empty','No clothing layers. Add garments from Assets.'));
  if(other.length){section.append(make('h3','measure-heading','Other attachments'));other.forEach((e,i)=>row(e,i,false));}
- section.append(make('p','preview-note','Local clearance fitting is an approximate rest-mesh preview, not cloth simulation or a guarantee of no intersections. It does not change the original asset, body sliders, or exported base OBJ.'));panel.append(section);updateLayerStats();
+ section.append(make('p','preview-note','Fitting remains a bounded rest-mesh approximation. Complex intersections, very coarse meshes and posed garments may still need adjustment. Original assets, body sliders and exported base OBJ are unchanged.'));panel.append(section);hairFitSection(panel,true);updateLayerStats();
 }
 function renderPanel(){stopThumbnailObserver();
  if(!loaded)return;const y=$('panel').scrollTop;$('panel').replaceChildren();activeControls=[];

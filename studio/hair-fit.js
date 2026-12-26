@@ -1,12 +1,12 @@
 /* Hair cards: depth-safe alpha cutouts and non-destructive rest-mesh fitting. */
 import * as THREE from 'three';
-import {SurfaceIndex} from './layer-stack.js';
+import {SurfaceIndex,solveClearance} from './layer-stack.js';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const number=(n,d,a,b)=>typeof n==='number'&&Number.isFinite(n)?clamp(n,a,b):d;
-export const hairDefaults=()=>({length:100,width:100,volume:100,clearance:3,fit:true,mode:'cutout',cutoff:25});
+export const hairDefaults=()=>({length:100,width:100,volume:100,clearance:3,fit:true,clothing:true,mode:'cutout',cutoff:25});
 export function sanitizeHair(s={}){
  const d=hairDefaults();
- return {length:number(s?.length,d.length,65,150),width:number(s?.width,d.width,75,140),volume:number(s?.volume,d.volume,75,140),clearance:number(s?.clearance,d.clearance,0,25),fit:s?.fit!==false,mode:s?.mode==='soft'?'soft':'cutout',cutoff:number(s?.cutoff,d.cutoff,5,80)};
+ return {length:number(s?.length,d.length,65,150),width:number(s?.width,d.width,75,140),volume:number(s?.volume,d.volume,75,140),clearance:number(s?.clearance,d.clearance,0,25),fit:s?.fit!==false,clothing:s?.clothing!==false,mode:s?.mode==='soft'?'soft':'cutout',cutoff:number(s?.cutoff,d.cutoff,5,80)};
 }
 export function normalizeHairSettings(s,valid=()=>true){
  const out=new Map();
@@ -42,29 +42,12 @@ export function shapeHair(g,s){
 // at intersecting vertices. A bounded correction cannot guarantee all
 // intersections are resolved (especially fully buried cards or posed bodies).
 export function fitHairSurface(g,surface,clearanceMM){
- const gap=clearanceMM/100,limit=.45,vertices=g.vertices;
- if(!surface)return {adjusted:0,capped:0,maxMM:0};
- const offsets=vertices.map(v=>surface.outward(v,gap,limit));
- const adjacency=vertices.map(()=>new Set());
- for(const f of g.faces)for(const [a,b] of [[f.a,f.b],[f.b,f.c],[f.c,f.a]]){adjacency[a].add(b);adjacency[b].add(a);}
- const softened=offsets.map((d,i)=>{
-  const neighbors=adjacency[i];if(!neighbors.size)return d;
-  const avg=new THREE.Vector3();for(const n of neighbors)avg.add(offsets[n]);avg.multiplyScalar(.4/neighbors.size);
-  // Do not average opposing directions into a push through the body.
-  if(d.lengthSq()>.000001){if(avg.dot(d)<=0)return d;const n=d.clone().normalize(),extra=Math.max(0,avg.dot(n)-d.length());return d.clone().addScaledVector(n,extra);}
-  return avg;
- });
- let adjusted=0,capped=0,maxMM=0;
- for(let i=0;i<vertices.length;i++){
-  const d=softened[i],len=d.length();if(len<.0001)continue;
-  if(len>=limit-.0001)capped++;if(len>limit)d.multiplyScalar(limit/len);
-  vertices[i].add(d);adjusted++;maxMM=Math.max(maxMM,d.length()*100);
- }
- return {adjusted,capped,maxMM};
+ const surfaces=Array.isArray(surface)?surface:surface?[surface]:[];
+ return solveClearance(g,surfaces,clearanceMM,{twoSided:true,limit:.55,passes:3});
 }
 export class HairFitter{
  constructor(){this.body=null;this.vertices=null;this.results=new Map();}
- apply(human,isHair,getSettings){
+ apply(human,isHair,getSettings,layerFitter=null){
   const g=human.mesh.geometry;
   if(this.vertices!==g.vertices){this.body=null;this.vertices=g.vertices;}
   this.results.clear();
@@ -75,8 +58,9 @@ export class HairFitter{
    p.updatePositions();const geom=p.mesh.geometry;
    if(!geom.vertices.length)continue;
    shapeHair(geom,s);
-   if(s.fit&&!this.body)this.body=new SurfaceIndex(g,f=>(f.oldMaterialIndex??f.materialIndex)===0,.55);
-   const result=fitHairSurface(geom,s.fit?this.body:null,s.clearance);
+   if(s.fit&&!layerFitter&&!this.body)this.body=new SurfaceIndex(g,f=>(f.oldMaterialIndex??f.materialIndex)===0,.55);
+   const surfaces=s.fit?[layerFitter?layerFitter.bodySurface(human):this.body,...(s.clothing&&layerFitter?layerFitter.clothingSurfaces():[])]:[];
+   const result=fitHairSurface(geom,surfaces,s.clearance);
    this.results.set(p.key,result);
    geom.computeFaceNormals();geom.computeVertexNormals();geom.verticesNeedUpdate=true;geom.normalsNeedUpdate=true;geom.elementsNeedUpdate=true;geom.computeBoundingSphere();geom.computeBoundingBox();
   }

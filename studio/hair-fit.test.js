@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,shapeHair,fitHairSurface} from './hair-fit.js';
-import {SurfaceIndex} from './layer-stack.js';
+import {SurfaceIndex,LayerFitter} from './layer-stack.js';
 function plane(z,reverse=false){const g=new THREE.Geometry();g.vertices=[[-1,-1,z],[1,-1,z],[1,1,z],[-1,1,z]].map(p=>new THREE.Vector3(...p));g.faces=[new THREE.Face3(0,1,2),new THREE.Face3(0,2,3)];if(reverse)for(const f of g.faces)[f.b,f.c]=[f.c,f.b];g.computeFaceNormals();g.computeVertexNormals();return g;}
 const body=plane(0),index=new SurfaceIndex(body,()=>true,.55);
 for(const reverse of [false,true]){
@@ -22,4 +22,13 @@ fitter.apply(h,()=>true,()=>s);assert.deepEqual(p.mesh.geometry.vertices.map(v=>
 fitter.apply(h,()=>true,()=>({...s,fit:false}));assert(p.mesh.geometry.vertices.every(v=>Math.abs(v.z+.04)<1e-6));
 assert.deepEqual(sanitizeHair({length:999,mode:'bad'}),{...s,length:150});
 assert.equal(normalizeHairSettings({hair:{volume:113},bad:{}},k=>k==='hair').get('hair').volume,113);
+// Hair should clear the finished visible garment, not just the body.
+const clothing={key:'shirt',visible:true,mesh:{geometry:plane(.12)},updatePositions(){this.mesh.geometry.vertices=plane(.12).vertices;}};
+h.proxies.children.push(clothing);const layers=new LayerFitter(),entries=[{key:'shirt',fit:false,offset:0,clearance:2}];
+layers.apply(h,entries,k=>k==='shirt');fitter.apply(h,k=>k==='hair',()=>s,layers);
+assert(p.mesh.geometry.vertices.every(v=>Math.abs(v.z-(.12+s.clearance/100))<1e-6));
+fitter.apply(h,k=>k==='hair',()=>({...s,clothing:false}),layers);
+assert(p.mesh.geometry.vertices.every(v=>Math.abs(v.z-s.clearance/100)<1e-6));
+clothing.visible=false;layers.apply(h,entries,k=>k==='shirt');fitter.apply(h,k=>k==='hair',()=>s,layers);
+assert(p.mesh.geometry.vertices.every(v=>Math.abs(v.z-s.clearance/100)<1e-6));
 console.log('Hair rendering, two-sided clearance, shape, repeatability, reset and state tests passed');
