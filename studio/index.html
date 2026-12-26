@@ -5,12 +5,13 @@
 <title>Character Studio</title><link rel="stylesheet" href="./studio.css">
 </head>
 <body>
-<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.14.2</small></div></div><div class="actions">
+<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.14.3</small></div></div><div class="actions">
 <button id="load" disabled>Open</button><button id="save" disabled>Save project</button><button id="export" class="primary" disabled>Export OBJ</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <main>
 <div class="workspace"><section class="viewport" id="viewport" aria-label="3D character viewport">
 <div class="viewbar" id="viewbar"><button data-view="front" class="selected">Front</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="three">¾</button><span></span><button data-focus="body" class="selected">Body</button><button data-focus="head">Face</button><button id="fit" title="Recenter camera">Fit</button></div>
 <div class="loading" id="loading"><div class="spinner"></div><h2 id="loading-title">Preparing character studio</h2><p id="loading-message">Loading the model and morph library.</p><button id="retry" hidden>Reload</button></div>
+<div id="hair-area-marker" class="hair-area-marker" hidden aria-hidden="true"></div>
 <div class="preview-navigation"><div class="preview-modes" aria-label="Preview navigation"><button data-nav-mode="orbit" class="selected" aria-pressed="true">Orbit</button><button data-nav-mode="pan" aria-pressed="false">Pan</button></div><div class="viewhint" id="viewhint">Drag to orbit · Two-finger pan / pinch</div></div>
 </section>
 <section id="live-dock" class="live-dock" aria-label="Live measurements" hidden>

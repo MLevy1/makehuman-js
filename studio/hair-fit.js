@@ -3,11 +3,29 @@ import * as THREE from 'three';
 import {SurfaceIndex,solveClearance} from './layer-stack.js';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const number=(n,d,a,b)=>typeof n==='number'&&Number.isFinite(n)?clamp(n,a,b):d;
-export const hairDefaults=()=>({length:100,width:100,volume:100,clearance:3,fit:true,clothing:true,mode:'cutout',cutoff:25});
+export const hairDefaults=()=>({length:100,width:100,volume:100,clearance:3,fit:true,clothing:true,mode:'cutout',cutoff:25,protectRoots:true,localEdits:[]});
 export function sanitizeHair(s={}){
  const d=hairDefaults();
- return {length:number(s?.length,d.length,65,150),width:number(s?.width,d.width,75,140),volume:number(s?.volume,d.volume,75,140),clearance:number(s?.clearance,d.clearance,0,25),fit:s?.fit!==false,clothing:s?.clothing!==false,mode:s?.mode==='soft'?'soft':'cutout',cutoff:number(s?.cutoff,d.cutoff,5,80)};
+ return {length:number(s?.length,d.length,65,150),width:number(s?.width,d.width,75,140),volume:number(s?.volume,d.volume,75,140),clearance:number(s?.clearance,d.clearance,0,25),fit:s?.fit!==false,clothing:s?.clothing!==false,mode:s?.mode==='soft'?'soft':'cutout',cutoff:number(s?.cutoff,d.cutoff,5,80),protectRoots:s?.protectRoots!==false,localEdits:sanitizeLocalEdits(s?.localEdits)};
 }
+// Vertex IDs identify areas on the original asset, so edits survive morphs
+// and are independent of the automatic collision pass. Coordinates use dm.
+export const newHairEdit=vertex=>({vertex,radius:100,x:0,y:0,z:0});
+export function sanitizeLocalEdits(edits){
+ return (Array.isArray(edits)?edits:[]).filter(e=>Number.isSafeInteger(e?.vertex)&&e.vertex>=0).slice(0,20).map(e=>({vertex:e.vertex,radius:number(e.radius,100,20,250),x:number(e.x,0,-150,150),y:number(e.y,0,-150,150),z:number(e.z,0,-150,150)}));
+}
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+export function localHairVertices(base,reference,settings){
+ const s=sanitizeHair(settings),edits=s.localEdits.filter(e=>e.vertex<reference.length),top=reference.reduce((m,v)=>Math.max(m,v.y),-Infinity);
+ // The top 70 mm is kept unchanged by local edits; blend over the next
+ // 80 mm. This is a crown protection band, not actual follicle metadata.
+ return base.map((v,i)=>{
+  const r=reference[i],weight=s.protectRoots?smooth((top-r.y-.7)/.8):1,out=v.clone();
+  for(const e of edits){const d=r.distanceTo(reference[e.vertex])*100;if(d>=e.radius)continue;const w=smooth(1-d/e.radius)*weight/100;out.x+=w*e.x;out.y+=w*e.y;out.z+=w*e.z;}
+  return out;
+ });
+}
+function refreshGeometry(g){g.computeFaceNormals();g.computeVertexNormals();g.verticesNeedUpdate=true;g.normalsNeedUpdate=true;g.elementsNeedUpdate=true;g.computeBoundingSphere();g.computeBoundingBox();}
 export function normalizeHairSettings(s,valid=()=>true){
  const out=new Map();
  for(const [key,value] of Object.entries(s&&typeof s==='object'&&!Array.isArray(s)?s:{}))if(valid(key))out.set(key,sanitizeHair(value));
@@ -46,11 +64,11 @@ export function fitHairSurface(g,surface,clearanceMM){
  return solveClearance(g,surfaces,clearanceMM,{twoSided:true,limit:.55,passes:3});
 }
 export class HairFitter{
- constructor(){this.body=null;this.vertices=null;this.results=new Map();}
+ constructor(){this.body=null;this.vertices=null;this.results=new Map();this.localBases=new Map();}
  apply(human,isHair,getSettings,layerFitter=null){
   const g=human.mesh.geometry;
   if(this.vertices!==g.vertices){this.body=null;this.vertices=g.vertices;}
-  this.results.clear();
+  this.results.clear();this.localBases.clear();
   for(const p of human.proxies.children){
    if(!p.visible||!p.mesh||!isHair(p.key))continue;
    const s=sanitizeHair(getSettings(p.key));styleHairMaterials(p.mesh,s);
@@ -58,12 +76,18 @@ export class HairFitter{
    p.updatePositions();const geom=p.mesh.geometry;
    if(!geom.vertices.length)continue;
    shapeHair(geom,s);
+   const reference=geom.vertices.map(v=>v.clone());
    if(s.fit&&!layerFitter&&!this.body)this.body=new SurfaceIndex(g,f=>(f.oldMaterialIndex??f.materialIndex)===0,.55);
    const surfaces=s.fit?[layerFitter?layerFitter.bodySurface(human):this.body,...(s.clothing&&layerFitter?layerFitter.clothingSurfaces():[])]:[];
    const result=fitHairSurface(geom,surfaces,s.clearance);
    this.results.set(p.key,result);
-   geom.computeFaceNormals();geom.computeVertexNormals();geom.verticesNeedUpdate=true;geom.normalsNeedUpdate=true;geom.elementsNeedUpdate=true;geom.computeBoundingSphere();geom.computeBoundingBox();
+   this.localBases.set(p.key,{geometry:geom,reference,base:geom.vertices.map(v=>v.clone())});
+   this.applyLocal(p,s);
   }
   return this.results;
+ }
+ applyLocal(p,settings){
+  const entry=this.localBases.get(p.key);if(!entry||entry.geometry!==p.mesh?.geometry)return false;
+  const g=entry.geometry;g.vertices=localHairVertices(entry.base,entry.reference,settings);refreshGeometry(g);return true;
  }
 }

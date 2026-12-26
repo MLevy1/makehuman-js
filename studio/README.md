@@ -564,3 +564,17 @@ strands. Existing hair meshes remain available in Character Studio.
 
 Clothing is fitted in stack order; hair uses the resulting visible garment surfaces.
 Synthetic tests cover face-interior contacts, hidden garments, independent hair/clothing fit, and repeatability.
+
+### v0.14.3 — local mesh hair shaping
+
+In Layers or Appearance, expand Hair fit & rendering / Local hair shaping,
+then pick an area of the hairstyle in the rest-pose viewport. Each area has
+a radius and three model-axis offsets in millimeters. Select existing areas
+from the dropdown, reset them individually, remove them, or clear all.
+Upper hair protection (default) locks the top 70 mm of the shaped hair and
+blends over the following 80 mm; this is a geometric band, not known roots.
+Areas refer to original mesh vertex indices and save in project JSON. Local
+edits run after automatic clearance and are rebuilt from the fitted mesh
+without accumulating; they can introduce new overlaps. The automatic
+clearance readout does not measure these manual edits. Coarse hair cards
+remain limited by their topology and alpha texture.
