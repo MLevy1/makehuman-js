@@ -48,10 +48,10 @@ export class GLBWriter{
  async material(m,name){
   if(this.materialMap.has(m))return this.materialMap.get(m);
   const map=await this.texture(m.map,m.alphaMap),alpha=clamp(m.opacity??1,0,1);
-  const pbr={baseColorFactor:[...color(m),alpha],metallicFactor:0,roughnessFactor:clamp(Math.sqrt(2/((m.shininess??20)+2)),.2,1)};
+  const pbr={baseColorFactor:[...color(m),alpha],metallicFactor:clamp(m.userData?.studioMetallic??0,0,1),roughnessFactor:clamp(m.userData?.studioRoughness??clamp(Math.sqrt(2/((m.shininess??20)+2)),.2,1),0,1)};
   if(map!==undefined)pbr.baseColorTexture={index:map};
   const out={name:m.name||name,pbrMetallicRoughness:pbr,doubleSided:m.side===THREE.DoubleSide||m.side===THREE.BackSide};
-  if(m.alphaTest>0){out.alphaMode='MASK';out.alphaCutoff=clamp(m.alphaTest,0,1);}else if(m.transparent||alpha<1||m.alphaMap)out.alphaMode='BLEND';
+  if(alpha<1){out.alphaMode='BLEND';}else if(m.alphaTest>0){out.alphaMode='MASK';out.alphaCutoff=clamp(m.alphaTest,0,1);}else if(m.transparent||alpha<1||m.alphaMap)out.alphaMode='BLEND';
   // Normal maps use the same UV set on MakeHuman assets.
   if(m.normalMap){out.normalTexture={index:await this.texture(m.normalMap),scale:m.normalScale?.x??1};}
   const idx=this.j.materials.push(out)-1;this.materialMap.set(m,idx);return idx;
@@ -138,3 +138,4 @@ export async function exportAssembledGLB(human,{name='Character',rigged=false,ke
  if(!writer.j.meshes.length)throw Error('No visible meshes to export');
  return {blob:writer.finish(),meshCount:writer.j.meshes.length,jointCount:rigCount};
 }
+

@@ -624,3 +624,7 @@ in Split; full measurements are in the Measure category or the expanded
 dock in Preview. Picking a hair area from Edit automatically reveals the
 viewport. Landscape phones retain the side-by-side layout. The desktop
 and tablet UI is unchanged.
+
+
+### v0.16.0 — Materials
+Open **Materials**, select a worn attachment (or skin finish), and choose its native material, an imported alternative, or custom appearance values. Built-in low/high-poly eye atlases support independent iris color, brightness, saturation, limbal ring and a subtle sclera tint; other eye atlases can use a compatible alternative material instead. Use **Add eyes** if the character has none. Material import accepts .mhmat plus referenced diffuse/normal images or ZIP, without needing the original mesh. UV layouts must match the selected attachment. Imported alternatives are saved in the local asset library and included in library ZIP backups. Character JSON records overrides and imported material IDs; GLB includes edited textures, base color, opacity and PBR roughness/metallic values. The old Phong renderer approximates PBR response. Restore original material to remove overrides without resetting the body or layer fitting.

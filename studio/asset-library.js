@@ -73,6 +73,7 @@ function parseMaterial(text){let m={color:[1,1,1],specular:[.08,.08,.08],opacity
  if(k==='name')m.name=v;
  else if(k==='diffuseColor'||k==='specularColor'){let a=t.slice(0,3).map(Number);if(a.length===3&&a.every(Number.isFinite))m[k==='diffuseColor'?'color':'specular']=a.map(n=>Math.min(1,Math.max(0,n)));}
  else if(k==='diffuseTexture')m.texture=v;
+ else if(k==='normalmapTexture'||k==='normalMapTexture')m.normalTexture=v;
  else if(k==='opacity'&&numeric(v))m.opacity=Math.max(0,Math.min(1,Number(v)));
  else if(k==='transparent')m.transparent=/^(true|1|yes)$/i.test(v);
  else if(k==='shininess'&&numeric(v))m.shininess=Math.max(0,Math.min(100,Number(v)*100));}
@@ -87,10 +88,12 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
  const mappings=[...files.keys()].filter(p=>ext(p)==='mhclo');
  const materials=[...files.keys()].filter(p=>ext(p)==='mhmat');
  const hasObj=[...files.keys()].some(k=>ext(k)==='obj');
- const candidates=materials.filter(p=>/(^|\/)skins?(\/|$)/i.test(p)||/skin/i.test(stem(p))||(!mappings.length&&!hasObj));
+ const standalone=materials.filter(p=>/(^|\/)materials\//i.test(p));
+ const candidates=materials.filter(p=>!standalone.includes(p)&&(/(^|\/)skins?(\/|$)/i.test(p)||/skin/i.test(stem(p))||(!mappings.length&&!hasObj)));
  const previewPaths=new Map(),manifestPaths=new Map();
  for(const p of files.keys()){if(/\.thumb(?:\.(?:png|jpe?g|webp))?$/i.test(p)){const scope=dir(p);if(!previewPaths.has(scope))previewPaths.set(scope,[]);previewPaths.get(scope).push(p);}const m=p.match(/(?:^|\/)([a-f0-9]{24})\/character-studio-name\.json$/);if(m)manifestPaths.set(m[1],p);}
- let index=0,total=mappings.length+candidates.length;
+ const alternatives=[...new Set([...standalone,...(mappings.length?materials.filter(p=>!candidates.includes(p)):[])])];
+ let index=0,total=mappings.length+candidates.length+alternatives.length;
  const get=async p=>{const e=files.get(p);return e instanceof Uint8Array?e:await e.read();};
  const text=async p=>strFromU8(await get(p));
  async function emit(record){
@@ -126,9 +129,26 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
    const id=await digest(used);await emit({id,name:(material.name||stem(p)).replace(/_/g,' '),kind:'skin',category:'Skin',source:p,files:[...used],meta:metaFields({},source),material,texture,materialPath:p});
   }catch(e){errors.push(stem(p)+': '+(e.message||e.name));if(e.name==='QuotaExceededError')throw e;}
  }
+ for(const p of alternatives){
+  await progress(p);if(usedMaterials.has(p))continue;
+  try{await emit(await readMaterialRecord(files,p));}catch(e){errors.push(stem(p)+': '+e.message);if(e.name==='QuotaExceededError')throw e;}
+ }
  const proxyCount=[...files.keys()].filter(p=>ext(p)==='proxy').length;
  if(proxyCount)errors.push(proxyCount+' body replacement .proxy file(s) skipped; separate topology not supported yet.');
- if(!mappings.length&&!candidates.length)errors.push('No supported attachments or skin materials found. Import the original ZIP, or select the .mhclo/OBJ/material files or skin .mhmat and its diffuse image together.');
+ if(!mappings.length&&!candidates.length&&!standalone.length)errors.push('No supported attachments or skin materials found. Import the original ZIP, or select the .mhclo/OBJ/material files or skin .mhmat and its diffuse image together.');
+ return {records,errors};
+}
+async function readMaterialRecord(files,p){
+ const get=async p=>{const e=files.get(p);return e instanceof Uint8Array?e:await e.read();};
+ const mb=await get(p),material=parseMaterial(strFromU8(mb)),used=new Map([[p,mb]]);
+ async function image(ref){if(!ref)return null;const path=resolve(files,p,ref);if(!['png','jpg','jpeg','webp'].includes(ext(path)))fail('Unsupported material image');used.set(path,await get(path));return path;}
+ const texture=await image(material.texture),normalTexture=await image(material.normalTexture);
+ return {id:await digest(new Map([...used,['material-kind',new Uint8Array([1])]])),name:material.name||stem(p),kind:'material',category:'Material',source:p,files:[...used],meta:{},material,texture,normalTexture};
+}
+export async function inspectMaterialFiles(files,{onRecord}={}){
+ const errors=[],records=[],paths=[...files.keys()].filter(p=>ext(p)==='mhmat');
+ for(const p of paths)try{const r=await readMaterialRecord(files,p);if(onRecord)await onRecord(r);else records.push(r);}catch(e){errors.push(stem(p)+': '+e.message);if(e.name==='QuotaExceededError')throw e;}
+ if(!paths.length)errors.push('No .mhmat files found. Select a material and its referenced images, or a ZIP.');
  return {records,errors};
 }
 function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
@@ -153,7 +173,7 @@ export class AssetLibrary{
  async remove(id){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');t.objectStore('assets').delete(id);t.objectStore('catalog').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
  async backup(){
   const parts=[];let failure;const zip=new Zip((err,bytes)=>{if(err)failure=err;else if(bytes)parts.push(new Blob([bytes]));});
-  for(const id of this.records.keys()){const r=await this.get(id);const prefix=id+'/'+(r.kind==='skin'?'skins/':'');for(const [p,b] of [...r.files,...(r.preview?[[r.preview.path,r.preview.bytes]]:[])]){const entry=new ZipPassThrough(prefix+p);zip.add(entry);entry.push(b,true);}if(r.name!==r.originalName){const entry=new ZipPassThrough(id+'/character-studio-name.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({id,name:r.name})),true);}if(failure)throw failure;}
+  for(const id of this.records.keys()){const r=await this.get(id);const prefix=id+'/'+(r.kind==='skin'?'skins/':r.kind==='material'?'materials/':'');for(const [p,b] of [...r.files,...(r.preview?[[r.preview.path,r.preview.bytes]]:[])]){const entry=new ZipPassThrough(prefix+p);zip.add(entry);entry.push(b,true);}if(r.name!==r.originalName){const entry=new ZipPassThrough(id+'/character-studio-name.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({id,name:r.name})),true);}if(failure)throw failure;}
   zip.end();if(failure)throw failure;return new Blob(parts,{type:'application/zip'});
  }
 }
@@ -186,3 +206,4 @@ export class LocalProxy extends Proxy{
  updatePositions(){if(!this.visible||!this.mesh)return;const base=this.human.mesh.geometry.vertices,scale={x:1,y:1,z:1};for(const [axis,a,b,d] of this.record.meta.scales)scale[axis]=Math.abs(base[a][axis]-base[b][axis])/d;const o=this.record.meta.offsets;this.metadata.offsets=o.map(v=>[v[0]*scale.x,v[1]*scale.y,v[2]*scale.z]);return super.updatePositions();}
  dispose(){if(!this.mesh)return;this.mesh.geometry.dispose();for(const m of this.mesh.material.materials){m.map?.dispose();m.dispose();}}
 }
+
