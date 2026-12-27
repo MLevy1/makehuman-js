@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,generateGuides,generateHairGeometry,paintCoverage,partGap,growthFlow,NX,NY} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,NX,NY} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
@@ -63,3 +63,21 @@ assert(displacement>.1);
 for(const g of highFrame.filter(g=>g.region==='Back'&&Math.abs(g.root.x)<.15&&byId.has(g.id)))assert(g.points.at(-1).distanceTo(byId.get(g.id).points.at(-1))<1e-6);
 assert.equal(normalizeHairRecipe({}).faceFrame,65);
 console.log('Front root attachment, editable face framing, and independent rear flow passed');
+
+// The scalp shell must be continuous regardless of the part location;
+// the narrow seam is now alpha-masked, not whole deleted quads.
+const fullCap=96*(24*2-1);
+for(const part of [-60,-45,0,45,60]){
+ const recipe=normalizeHairRecipe({...rearRecipe,part});
+ const cap=generateHairGeometry(scalp,recipe,[]);
+ assert.equal(cap.faces.length,fullCap,'Part removed scalp quads');
+ const opacity=(x,z,s=recipe)=>scalpPartAlpha(Math.atan2(x,z),Math.asin(Math.hypot(x,z)),s);
+ for(let z=.13;z<=.60;z+=.025){
+  assert(opacity(part/100,z)<.5,'Part mask breaks along its center');
+  assert.equal(opacity(part/100+.04,z),1,'Part mask leaks away from seam');
+ }
+ assert.equal(opacity(part/100,-.30),1,'Part leaks down rear');
+ assert.equal(opacity(part/100,.40,{...recipe,partLength:0}),1);
+}
+assert(generateHairGeometry(scalp,masked,[]).faces.length<fullCap,'Paint erasing must still remove coverage');
+console.log('Continuous scalp geometry and tapered alpha part passed; painted coverage remains editable');

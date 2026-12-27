@@ -83,6 +83,18 @@ export function partGap(d,s,width=.035){
  const end=.65-s.partLength*.0105,fade=smooth((d.z-end)/.14);
  return fade>0&&Math.abs(d.x-s.part/100)<width*fade;
 }
+// Texture-space part rather than removing complete scalp quads. The
+// analytical curve follows the exact same surface UV mapping as the cap.
+// It reaches the hairline and tapers toward the crown, with a narrow
+// soft edge for antialiasing. Returns opacity, not coverage paint.
+export function scalpPartAlpha(a,p,s){
+ if(s.partLength<=0)return 1;
+ const sp=Math.sin(p),x=Math.sin(a)*sp,z=Math.cos(a)*sp;
+ const end=.65-s.partLength*.0105,fade=smooth((z-end)/.14);
+ if(fade<=0)return 1;
+ const radius=.014*fade,edge=.003;
+ return 1-fade*smooth((radius+edge-Math.abs(x-s.part/100))/(edge*2));
+}
 // Behind the crown, local growth follows its own rearward meridian. The
 // front part selects a side only in the anterior/temple region; blend into
 // rear flow without a hard boundary (or two diverging hanging curtains).
@@ -179,12 +191,13 @@ export function generateGuides(scalp,raw){
 function face(g,a,b,c,uvs,material=0){g.faces.push(new THREE.Face3(a,b,c,undefined,undefined,material));g.faceVertexUvs[0].push(uvs.map(u=>new THREE.Vector2(...u)));}
 export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw)){
  const s=normalizeHairRecipe(raw),g=new THREE.Geometry();g.faceVertexUvs[0]=[];g.bones=[];
- // A very thin scalp underlayer, cut at the painted hairline and part.
- // Scalp coverage is evaluated independently from the visible guide cards.
+ // A continuous fitted scalp underlayer. Coverage paint still removes
+ // geometry intentionally; a narrow part is cut by the texture alpha,
+ // not by deleting the entire mesh cell coincident with the part.
  const n=96,m=24;
- for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push(scalp.sample(a,p).addScaledVector(dir(a,p),.025));}
- for(let j=0;j<m;j++)for(let i=0;i<n;i++){const a=(i+.5)/n*Math.PI*2,p=(j+.5)/m*hairlineAngle(a,s),d=dir(a,p),r=regionAt(a,p);
-  if(arrayAt(s,(i+.5)/n,(j+.5)/m)<.35||s.regions[r].density<10||partGap(d,s,.014))continue;
+ for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push((scalp.exact||scalp.sample)(a,p).addScaledVector(dir(a,p),.033));}
+ for(let j=0;j<m;j++)for(let i=0;i<n;i++){const a=(i+.5)/n*Math.PI*2,p=(j+.5)/m*hairlineAngle(a,s),r=regionAt(a,p);
+  if(arrayAt(s,(i+.5)/n,(j+.5)/m)<.35||s.regions[r].density<10)continue;
   const a0=j*(n+1)+i,b=a0+1,c=a0+n+1,d0=c+1;
   const u=i/n,v=1-j/m,du=1/n,dv=1/m;
   if(j>0)face(g,a0,c,b,[[u,v],[u,v-dv],[u+du,v]],1);face(g,b,c,d0,[[u+du,v],[u,v-dv],[u+du,v-dv]],1);
@@ -216,16 +229,24 @@ export function hairTexture(s){
  ctx.globalAlpha=1;const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
 }
 function scalpTexture(s){
- const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
+ const c=document.createElement('canvas');c.width=1024;c.height=512;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
  ctx.fillStyle='#'+base.clone().multiplyScalar(.72).getHexString();ctx.fillRect(0,0,c.width,c.height);
  for(let i=0;i<1300;i++){const x=hash(i+s.seed)*c.width,col=base.clone().lerp(hi,hash(i*17)*s.highlights/170).multiplyScalar(.65+hash(i*13)*.38);
-  ctx.strokeStyle='#'+col.getHexString();ctx.lineWidth=.5+hash(i*31)*1.4;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-4,85,x+4,170,x+(hash(i*23)-.5)*8,256);ctx.stroke();}
+  ctx.strokeStyle='#'+col.getHexString();ctx.lineWidth=.5+hash(i*31)*1.4;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-4,c.height/3,x+4,c.height*2/3,x+(hash(i*23)-.5)*8,c.height);ctx.stroke();}
+ if(s.partLength>0){
+  const pixels=ctx.getImageData(0,0,c.width,c.height);
+  for(let i=0;i<c.width;i++){
+   const a=(i+.5)/c.width*Math.PI*2,limit=hairlineAngle(a,s);
+   for(let j=0;j<c.height;j++){const alpha=scalpPartAlpha(a,(j+.5)/c.height*limit,s);if(alpha<1)pixels.data[(j*c.width+i)*4+3]=Math.round(alpha*255);}
+  }
+  ctx.putImageData(pixels,0,0);
+ }
  const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
 }
 export function createHairMesh(scalp,recipe,human=null,guides=null){
  const s=normalizeHairRecipe(recipe),paths=guides||generateGuides(scalp,s),g=generateHairGeometry(scalp,s,paths);
  const map=hairTexture(s),card=new THREE.MeshPhongMaterial({name:'Hair strands',map,color:0xffffff,side:THREE.DoubleSide,alphaTest:.30,transparent:false,shininess:20,skinning:!!human});
- const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s),color:0xffffff,side:THREE.DoubleSide,shininess:5,skinning:!!human});
+ const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s),color:0xffffff,side:THREE.DoubleSide,alphaTest:.5,transparent:false,shininess:5,skinning:!!human});
  const material=new THREE.MultiMaterial([card,cap]);let mesh;
  if(human){const bones=human.skeleton.bones;let i=bones.findIndex(b=>b.name==='head');if(i<0)i=0;
   g.skinIndices=g.vertices.map(()=>new THREE.Vector4(i,0,0,0));g.skinWeights=g.vertices.map(()=>new THREE.Vector4(1,0,0,0));
