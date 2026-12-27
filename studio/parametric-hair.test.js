@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import * as THREE from 'three';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,generateGuides,generateHairGeometry,paintCoverage,NX,NY} from './parametric-hair.js';
+const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
+const model=new THREE.JSONLoader().parse(json).geometry;
+const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
+assert(guides.length>200&&guides.length<600);assert(g.faces.length<50000);assert(g.faces.length===g.faceVertexUvs[0].length);assert(g.vertices.every(v=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z)));
+assert(guides.every(a=>a.points.length===19));assert.deepEqual(guides.map(x=>x.id),generateGuides(scalp,r).map(x=>x.id));
+const empty={...r,coverage:Array(NX*NY).fill(0)};assert.equal(generateGuides(scalp,empty).length,0);assert.equal(generateHairGeometry(scalp,empty,[]).faces.length,0);
+const masked=normalizeHairRecipe(r);paintCoverage(masked,.04,.5,.15,0);assert(masked.coverage.some(x=>x<100));assert(generateGuides(scalp,masked).length<guides.length);
+const a=guides[0];const edited=normalizeHairRecipe({...r,guides:{[a.id]:{length:65,sweep:35,lift:20}}});const b=generateGuides(scalp,edited).find(x=>x.id===a.id);assert(b);assert(b.points.at(-1).distanceTo(a.points.at(-1))>.1);
+assert.equal(normalizeParametricHair(JSON.parse(JSON.stringify({recipe:edited,visible:true}))).recipe.guides[a.id].length,65);
+const short=generateHairGeometry(scalp,hairPreset('short'));assert(short.boundingBox.min.y>g.boundingBox.min.y);
+console.log('Parametric hair: scalp fit, deterministic guide IDs, vertex/UV geometry, coverage erase, guide editing, recipe round-trip and presets passed');

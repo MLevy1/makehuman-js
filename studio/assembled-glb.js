@@ -156,8 +156,10 @@ export async function exportAssembledGLB(human,{name='Character',rigged=false,ke
  onProgress('Baking body…');await writeMesh(writer,body,name+' body',convert,true,rigCount,keepCovered);
  const worn=human.proxies.children.filter(p=>p.visible&&p.mesh);
  for(const p of worn){const label=assetName(p);onProgress('Baking '+label+'…');await writeMesh(writer,p.mesh,label,convert,false,rigCount,false);}
+ if(human.parametricHairMesh?.visible){const mesh=human.parametricHairMesh;onProgress('Baking generated hair…');await writeMesh(writer,mesh,mesh.name||'Generated hair',convert,false,rigCount,false);}
  if(!writer.j.meshes.length)throw Error('No visible meshes to export');
  const expressionCount=rigCount&&faceClips.length?writeFaceClips(writer,faceClips):0;
  return {blob:writer.finish(),meshCount:writer.j.meshes.length,jointCount:rigCount,expressionCount};
 }
+
 

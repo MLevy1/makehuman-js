@@ -36,6 +36,11 @@ await build({entryPoints:[join(dir,'hair','hair-source.js')],bundle:true,format:
 const hairName='hair-'+hash(await readFile(join(hairDir,'hair.js')))+'.js';await rename(join(hairDir,'hair.js'),join(hairDir,hairName));
 const hairStyle=await readFile(join(dir,'hair','hair.css'));const hairStyleName='hair-'+hash(hairStyle)+'.css';await writeFile(join(hairDir,hairStyleName),hairStyle);
 const hairHTML=await readFile(join(dir,'hair','index.html'),'utf8');await writeFile(join(hairDir,'index.html'),hairHTML.replace('./hair.js','./'+hairName).replace('./hair.css','./'+hairStyleName));
+const groomDir=join(dist,'groom');await mkdir(groomDir,{recursive:true});
+await build({entryPoints:[join(dir,'groom','groom-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(groomDir,'groom.js'),nodePaths:[modules],minify:true});
+const groomName='groom-'+hash(await readFile(join(groomDir,'groom.js')))+'.js';await rename(join(groomDir,'groom.js'),join(groomDir,groomName));
+const groomStyle=await readFile(join(dir,'groom','groom.css'));const groomStyleName='groom-'+hash(groomStyle)+'.css';await writeFile(join(groomDir,groomStyleName),groomStyle);
+const groomHTML=await readFile(join(dir,'groom','index.html'),'utf8');await writeFile(join(groomDir,'index.html'),groomHTML.replace('./groom.js','./'+groomName).replace('./groom.css','./'+groomStyleName));
 await cp(join(modules,'makehuman-data/public/data'),join(dist,'data'),{recursive:true});
 const dense=await readFile(join(dist,'data','targets','targets.bin'));
 const model=JSON.parse(await readFile(join(dist,'data','models','human_full_size.json'),'utf8'));
@@ -50,4 +55,5 @@ await generateExemplars(join(dist,'data','skins'),join(colorDir,'skin-exemplars.
 await generateAlignedSkin(join(dist,'data','skins'));
 await writeFile(join(dist,'.nojekyll'),'');
 console.log('Character Studio ready in studio/dist:',appName,styleName);
+
 
