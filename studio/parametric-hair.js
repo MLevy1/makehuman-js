@@ -10,7 +10,7 @@ const hash=(n)=>{let x=Math.imul(n+127,0x9e3779b1);x^=x>>>16;x=Math.imul(x,0x85e
 const hex=(v,d)=>typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v)?v:d;
 const regional=()=>({length:100,volume:100,wave:100,density:100,sweep:0});
 export function hairPreset(name='loose'){
- const common={format:'parametric-hair-1',name:'Shoulder-length waves',seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
+ const common={format:'parametric-hair-1',name:'Shoulder-length waves',seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,faceFrame:65,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
  if(name==='bob')return {...common,name:'Side-parted bob',length:19,wave:12,layering:18,part:-25,volume:35};
  if(name==='straight')return {...common,name:'Long straight',length:43,wave:5,layering:16,part:0,volume:25};
  if(name==='short')return {...common,name:'Short swept hair',length:9,wave:15,layering:38,part:-40,volume:18};
@@ -18,14 +18,14 @@ export function hairPreset(name='loose'){
 }
 export function normalizeHairRecipe(s={}){
  const d=hairPreset();const out={...d,name:typeof s?.name==='string'?s.name.slice(0,80):d.name,seed:Math.round(num(s?.seed,d.seed,0,1e9)),color:hex(s?.color,d.color),highlight:hex(s?.highlight,d.highlight)};
- for(const [k,a,b] of [['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
+ for(const [k,a,b] of [['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['faceFrame',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
  if(Array.isArray(s?.coverage)&&s.coverage.length===NX*NY)out.coverage=s.coverage.map(v=>Math.round(num(v,100,0,100)));
  for(const r of REGIONS){const v=s?.regions?.[r];for(const [k,a,b] of [['length',20,180],['volume',0,200],['wave',0,200],['density',0,150],['sweep',-90,90]])out.regions[r][k]=num(v?.[k],d.regions[r][k],a,b);}
  for(const [key,g] of Object.entries(s?.guides||{}).slice(0,1000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100)};
  return out;
 }
 export function normalizeParametricHair(s){return s?.recipe?{visible:s.visible!==false,recipe:normalizeHairRecipe(s.recipe)}:null;}
-export function hairlineAngle(a,s){const front=Math.cos(a),base=front>=0?88-26*front:88-28*front;return rad(base+s.hairline+1.4*Math.sin(a*5)+.7*Math.cos(a*11));}
+export function hairlineAngle(a,s){const front=Math.cos(a),base=front>=0?88-30*front+3*Math.sin(a)**2*front:88-28*front;return rad(base+s.hairline+1.4*Math.sin(a*5)+.7*Math.cos(a*11));}
 export function regionAt(a,p){if(p<rad(34))return 'Crown';if(Math.cos(a)>.58)return 'Fringe';if(Math.cos(a)<-.62)return p>rad(89)?'Nape':'Back';return Math.sin(a)>0?'Left':'Right';}
 function arrayAt(s,u,v){const x=((Math.floor(u*NX)%NX)+NX)%NX,y=clamp(Math.floor(v*NY),0,NY-1);return s.coverage[y*NX+x]/100;}
 const dir=(a,p)=>new THREE.Vector3(Math.sin(a)*Math.sin(p),Math.cos(p),Math.cos(a)*Math.sin(p));
@@ -42,15 +42,17 @@ export function createScalp(g){
  const faces=g.faces.filter(f=>(f.oldMaterialIndex??f.materialIndex)===0&&Math.max(g.vertices[f.a].y,g.vertices[f.b].y,g.vertices[f.c].y)>centerY-height*.063).map(f=>[g.vertices[f.a],g.vertices[f.b],g.vertices[f.c]]);
  // Sample the fitted native scalp from its interior. Cache a spherical grid
  // so sliders regenerate guides without repeatedly tracing scalp triangles.
- const cache=new Map(),ray=new THREE.Ray(center,new THREE.Vector3()),hit=new THREE.Vector3();
+ const cache=new Map(),exactCache=new Map(),ray=new THREE.Ray(center,new THREE.Vector3()),hit=new THREE.Vector3();
+ function trace(q){ray.direction.copy(q);let best=Infinity;
+  for(const [a,b,c] of faces){const h=ray.intersectTriangle(a,b,c,false,hit);if(h){const t=h.distanceTo(center);if(t>.08&&t<best)best=t;}}
+  const fallback=1/Math.sqrt((q.x/rx)**2+(q.y/ry)**2+(q.z/rz)**2);
+  return Number.isFinite(best)?clamp(best,fallback*.5,fallback*1.7):fallback;
+ }
+ function exact(a,p){const q=dir(a,p),key=a+':'+p;let r=exactCache.get(key);if(r===undefined){r=trace(q);if(exactCache.size>6000)exactCache.clear();exactCache.set(key,r);}return center.clone().addScaledVector(q,r);}
  function sample(a,p){
   const na=Math.round(normAngle(a)*96)%96,np=clamp(Math.round(p/Math.PI*64),0,64),k=na+':'+np;
   let r=cache.get(k);const d=dir(a,p);
-  if(r===undefined){const q=dir(na/96*Math.PI*2,np/64*Math.PI);ray.direction.copy(q);let best=Infinity;
-   for(const [a,b,c] of faces){const h=ray.intersectTriangle(a,b,c,false,hit);if(h){const t=h.distanceTo(center);if(t>.08&&t<best)best=t;}}
-   const fallback=1/Math.sqrt((q.x/rx)**2+(q.y/ry)**2+(q.z/rz)**2);
-   r=Number.isFinite(best)?clamp(best,fallback*.65,fallback*1.45):fallback;cache.set(k,r);
-  }
+  if(r===undefined){r=trace(dir(na/96*Math.PI*2,np/64*Math.PI));cache.set(k,r);}
   return center.clone().addScaledVector(d,r);
  }
  // Smooth interpolation of radial samples avoids stair-stepped card roots.
@@ -70,7 +72,7 @@ export function createScalp(g){
  }
  function rearDepth(x,y){const i=Math.floor(x/spacing),j=Math.floor(y/spacing),tx=x/spacing-i,ty=y/spacing-j,a=depth.get(i+':'+j),b=depth.get((i+1)+':'+j),c=depth.get(i+':'+(j+1)),d=depth.get((i+1)+':'+(j+1));
   if([a,b,c,d].every(Number.isFinite))return (a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+d*tx)*ty;return Math.min(...[a,b,c,d].filter(Number.isFinite));}
- return {center,rx,rz,ry,top,height,sample:surface,collision,rearDepth};
+ return {center,rx,rz,ry,top,height,sample:surface,exact,collision,rearDepth};
 }
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
@@ -96,17 +98,23 @@ export function growthFlow(a,partSide,s,region,local,jitter=0){
 
 export function generateGuides(scalp,raw){
  const s=normalizeHairRecipe(raw),guides=[],rows=11,cols=36,part=s.part/100;
- for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65?2:1);copy++){
+ for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65||Math.cos(col/cols*Math.PI*2)>.4?2:1);copy++){
   const id=row+':'+col+':'+copy,seed=s.seed+row*1733+col*97+copy*7937;
   const a=(col+(row%2)*.5+(hash(seed)-.5)*.5+copy*.28)/cols*Math.PI*2;
   const v=(row+.4+(hash(seed+1)-.5)*.38)/rows,p=v*hairlineAngle(a,s),r=regionAt(a,p),region=s.regions[r],cover=arrayAt(s,normAngle(a),v);
   if(hash(seed+2)>Math.min(1,cover*s.density/100*region.density/100))continue;
-  const d=dir(a,p),root=scalp.sample(a,p),side=d.x<part?-1:1;
+  const d=dir(a,p),root=(scalp.exact||scalp.sample)(a,p),side=d.x<part?-1:1;
   // Keep a narrow visible part rather than covering it with a scalp shell.
   if(partGap(d,s,.028))continue;
   const local=s.guides[id]||{length:100,sweep:0,lift:0};
-  const {sweep,rear,back,front}=growthFlow(a,side,s,region,local,(hash(seed+12)-.5)*.24);
-  const exitP=rad(90-front*5+back*23),travel=Math.max(0,exitP-p);
+  const flow=growthFlow(a,side,s,region,local,(hash(seed+12)-.5)*.24);
+  const {rear,back,front}=flow;
+  // Anterior locks exit in front of the ears, not across the forehead
+  // in one horizontal sheet. Blend into the existing posterior groom.
+  const frame=(1-rear)*smooth((s.length-8)/9),frontBias=s.faceFrame/100;
+  const frontExit=side*rad(72-33*frontBias+14*(1-front)+8*(hash(seed+8)-.5))+rad(s.sweep*.24+region.sweep+local.sweep)*.65;
+  const sweep=flow.sweep+wrap(frontExit-a-flow.sweep)*frame;
+  const exitP=rad(90-front*5+back*23+frame*9),travel=Math.max(0,exitP-p);
   // Length is referenced to crown strands; lower rows start further down,
   // yielding a coherent hem rather than long tails at the nape.
   const variation=(hash(seed+3)-.5)*s.layering*.016;
@@ -114,7 +122,8 @@ export function generateGuides(scalp,raw){
   const lift=(.045+s.volume*.0024*region.volume/100+local.lift*.0025)*(1+(hash(seed+4)-.5)*.34);
   const points=[],steps=18,arcLength=Math.min(total*.8,travel*.73+Math.abs(sweep)*.14),exitFraction=clamp(arcLength/total,.18,.78);
   const exitSurf=scalp.sample(a+sweep,Math.max(p,exitP)),exitDir=dir(a+sweep,Math.max(p,exitP));
-  const exit=exitSurf.clone().addScaledVector(exitDir,lift+.04);
+  const frontLift=lift*(1-.42*frame);
+  const exit=exitSurf.clone().addScaledVector(exitDir,frontLift+.025);
   // Shoulder-length and longer rear locks share a hem envelope. Crown
   // locks travel farther along the scalp; nape locks need less length.
   // Blend rather than hard-clamp, so short styles and local edits survive.
@@ -122,17 +131,32 @@ export function generateGuides(scalp,raw){
   const targetHem=scalp.top-s.length*.112*region.length/100*local.length/100
    +Math.abs(Math.sin(a+sweep))*.26
    +s.layering*.0035*(1-v)+(hash(seed+3)-.5)*s.layering*.004;
-  const hang=(total-arcLength)*(1-drape)+Math.max(.05,exit.y-targetHem)*drape;
+  const frontHem=targetHem+.14+Math.abs(Math.sin(a+sweep))*.04;
+  const hang=(total-arcLength)*(1-drape-frame)+Math.max(.05,exit.y-targetHem)*drape+Math.max(.05,exit.y-frontHem)*frame;
+  // Direct path over the cranial surface in unit-vector space. Unlike
+  // interpolating longitude, it naturally arches away from the part
+  // before falling toward the temple and does not form a flat fringe.
+  const startDir=dir(a,p),endDir=dir(a+sweep,Math.max(p,exitP));
+  const theta=Math.acos(clamp(startDir.dot(endDir),-1,1)),sinTheta=Math.sin(theta);
   for(let j=0;j<=steps;j++){
    const t=j/steps;let point;
-   if(t<=exitFraction){const f=t/exitFraction,e=f*f*(3-2*f),ap=a+sweep*e,pp=p+travel*f;
-    point=scalp.sample(ap,pp).addScaledVector(dir(ap,pp),.018+lift*Math.sin(f*Math.PI*.5));
+   if(t<=exitFraction){const f=t/exitFraction,e=f*f*(3-2*f);let ap=a+sweep*e,pp=p+travel*f;
+    if(frame>.001&&sinTheta>.001){const u=startDir.clone().multiplyScalar(Math.sin((1-f)*theta)/sinTheta).addScaledVector(endDir,Math.sin(f*theta)/sinTheta);
+      ap+=wrap(azimuth(u)-ap)*frame;pp+=(Math.acos(clamp(u.y,-1,1))-pp)*frame;}
+    const scalpClear=.012+frontLift*Math.pow(Math.sin(f*Math.PI*.5),1+frame*1.7);
+    point=(j===0?root.clone():scalp.sample(ap,pp)).addScaledVector(dir(ap,pp),scalpClear);
    }else{
     const q=(t-exitFraction)/(1-exitFraction),drop=hang*q,wave=s.wave/100*region.wave/100;
     const amp=wave*.29*(.4+.6*q),phase=drop/(s.wavelength/10)*Math.PI*2+hash(seed+5)*2.5,dirOut=dir(a+sweep,Math.PI/2);
-    point=exit.clone();point.y-=drop;point.addScaledVector(dirOut,(lift*.75+.08)*Math.sin(q*Math.PI*.7)+amp*(1-.86*drape)*Math.sin(phase)*Math.sin(q*Math.PI*.8));
-    point.x+=side*(Math.max(0,drop-.65)*.11+amp*.8*Math.sin(phase+1.2)*q)*(1-rear);
-    point.z+=amp*.65*Math.cos(phase)*q*(1-rear);
+    point=exit.clone();point.y-=drop;point.addScaledVector(dirOut,(lift*.75+.08)*(1-.7*frame)*Math.sin(q*Math.PI*.7)+amp*(1-.86*drape)*(1-.85*frame)*Math.sin(phase)*Math.sin(q*Math.PI*.8));
+    point.x+=side*(Math.max(0,drop-.65)*.11+amp*.8*Math.sin(phase+1.2)*q)*(1-rear)*(1-frame);
+    point.z+=amp*.65*Math.cos(phase)*q*(1-rear)*(1-frame);
+    // Frame the cheek with a controlled vertical S-wave, not an
+    // outward flare. Independent phase keeps the ends from marching.
+    if(frame>.001){const ph=drop/(s.wavelength/10)*Math.PI*2+hash(s.seed+col*97)*Math.PI*2+row*.36;
+      point.x+=side*frame*(.045*Math.sin(q*Math.PI)+amp*.63*Math.sin(ph)*Math.sin(q*Math.PI*.75));
+      point.z+=frame*(frontBias*.31*Math.sin(q*Math.PI*.65)+amp*.23*Math.cos(ph)*q);
+    }
     // A rear lock waves around its own radial flow instead of being pulled
     // sideways by the front part. Stagger phase and preserve central cover.
     const tangent=new THREE.Vector3(Math.cos(a+sweep),0,-Math.sin(a+sweep));
@@ -157,19 +181,21 @@ export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw))
  const s=normalizeHairRecipe(raw),g=new THREE.Geometry();g.faceVertexUvs[0]=[];g.bones=[];
  // A very thin scalp underlayer, cut at the painted hairline and part.
  // Scalp coverage is evaluated independently from the visible guide cards.
- const n=48,m=16;
- for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push(scalp.sample(a,p).addScaledVector(dir(a,p),.024));}
+ const n=96,m=24;
+ for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push(scalp.sample(a,p).addScaledVector(dir(a,p),.025));}
  for(let j=0;j<m;j++)for(let i=0;i<n;i++){const a=(i+.5)/n*Math.PI*2,p=(j+.5)/m*hairlineAngle(a,s),d=dir(a,p),r=regionAt(a,p);
-  if(arrayAt(s,(i+.5)/n,(j+.5)/m)<.35||s.regions[r].density<10||partGap(d,s))continue;
-  const a0=j*(n+1)+i,b=a0+1,c=a0+n+1,d0=c+1;if(j>0)face(g,a0,c,b,[[0,0],[0,1],[1,0]],1);face(g,b,c,d0,[[1,0],[0,1],[1,1]],1);
+  if(arrayAt(s,(i+.5)/n,(j+.5)/m)<.35||s.regions[r].density<10||partGap(d,s,.014))continue;
+  const a0=j*(n+1)+i,b=a0+1,c=a0+n+1,d0=c+1;
+  const u=i/n,v=1-j/m,du=1/n,dv=1/m;
+  if(j>0)face(g,a0,c,b,[[u,v],[u,v-dv],[u+du,v]],1);face(g,b,c,d0,[[u+du,v],[u,v-dv],[u+du,v-dv]],1);
  }
  for(const guide of guides){
   const start=g.vertices.length,pts=guide.points,len=pts.length;
   for(let j=0;j<len;j++){
-   const t=j/(len-1),p=pts[j],direction=pts[Math.min(j+1,len-1)].clone().sub(pts[Math.max(0,j-1)]).normalize(),out=p.clone().sub(scalp.center);out.y*=.25;out.normalize();
+   const t=j/(len-1),p=pts[j],direction=pts[Math.min(j+1,len-1)].clone().sub(pts[Math.max(0,j-1)]).normalize(),out=p.clone().sub(scalp.center);out.y*=j<5?.85:.25;out.normalize();
    let cross=new THREE.Vector3().crossVectors(direction,out).normalize();if(cross.lengthSq()<.01)cross.set(1,0,0);
    const normal=new THREE.Vector3().crossVectors(cross,direction).normalize();if(normal.dot(out)<0)normal.negate();
-   const width=guide.width*(.65+.35*Math.sin(t*Math.PI))*(1-Math.pow(t,2.8)*s.taper*.0085*(1-(guide.rear||0)*.28));
+   const width=guide.width*(.65+.35*smooth(t/.15))*(.8+.2*Math.sin(t*Math.PI))*(1-Math.pow(t,2.8)*s.taper*.0085*(1-(guide.rear||0)*.28));
    for(const k of [-1,0,1])g.vertices.push(p.clone().addScaledVector(cross,k*width/2).addScaledVector(normal,k===0?width*.09:0));
   }
   const u0=guide.variant/4,u=(k)=>u0+.015+k*.22/2;
@@ -189,10 +215,17 @@ export function hairTexture(s){
  }
  ctx.globalAlpha=1;const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
 }
+function scalpTexture(s){
+ const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
+ ctx.fillStyle='#'+base.clone().multiplyScalar(.72).getHexString();ctx.fillRect(0,0,c.width,c.height);
+ for(let i=0;i<1300;i++){const x=hash(i+s.seed)*c.width,col=base.clone().lerp(hi,hash(i*17)*s.highlights/170).multiplyScalar(.65+hash(i*13)*.38);
+  ctx.strokeStyle='#'+col.getHexString();ctx.lineWidth=.5+hash(i*31)*1.4;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-4,85,x+4,170,x+(hash(i*23)-.5)*8,256);ctx.stroke();}
+ const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
+}
 export function createHairMesh(scalp,recipe,human=null,guides=null){
  const s=normalizeHairRecipe(recipe),paths=guides||generateGuides(scalp,s),g=generateHairGeometry(scalp,s,paths);
  const map=hairTexture(s),card=new THREE.MeshPhongMaterial({name:'Hair strands',map,color:0xffffff,side:THREE.DoubleSide,alphaTest:.30,transparent:false,shininess:20,skinning:!!human});
- const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',color:new THREE.Color(s.color).multiplyScalar(.58),side:THREE.DoubleSide,shininess:5,skinning:!!human});
+ const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s),color:0xffffff,side:THREE.DoubleSide,shininess:5,skinning:!!human});
  const material=new THREE.MultiMaterial([card,cap]);let mesh;
  if(human){const bones=human.skeleton.bones;let i=bones.findIndex(b=>b.name==='head');if(i<0)i=0;
   g.skinIndices=g.vertices.map(()=>new THREE.Vector4(i,0,0,0));g.skinWeights=g.vertices.map(()=>new THREE.Vector4(1,0,0,0));

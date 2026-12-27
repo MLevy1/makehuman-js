@@ -50,3 +50,16 @@ for(const part of [-60,0,60]){
  console.log('Rear visible card coverage',part,hit+'/'+count);
  assert(count>100&&hit/count>.88,'Rear drape has gaps at part '+part);
 }
+
+// Front roots stay attached; the framing control alters the anterior
+// hang independently of the central rear paths.
+const lowFrame=generateGuides(scalp,{...rearRecipe,faceFrame:0}),highFrame=generateGuides(scalp,{...rearRecipe,faceFrame:100});
+const byId=new Map(lowFrame.map(g=>[g.id,g]));
+const fringe=highFrame.filter(g=>g.region==='Fringe'&&byId.has(g.id));
+assert(fringe.length>30);
+assert(fringe.every(g=>Math.abs(g.points[0].distanceTo(g.root)-.012)<1e-6));
+const displacement=fringe.reduce((sum,g)=>sum+g.points.at(-1).distanceTo(byId.get(g.id).points.at(-1)),0)/fringe.length;
+assert(displacement>.1);
+for(const g of highFrame.filter(g=>g.region==='Back'&&Math.abs(g.root.x)<.15&&byId.has(g.id)))assert(g.points.at(-1).distanceTo(byId.get(g.id).points.at(-1))<1e-6);
+assert.equal(normalizeHairRecipe({}).faceFrame,65);
+console.log('Front root attachment, editable face framing, and independent rear flow passed');
