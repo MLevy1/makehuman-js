@@ -1,3 +1,4 @@
+import {multiplyQuaternion} from './face-expressions.mjs';
 /* GLB 2.0 writer for the legacy Three.js Geometry used by MakeHuman.
  * All coordinates are baked in meters relative to the character's floor.
  * Surfaces remain distinct, with one optional shared native armature.
@@ -87,6 +88,26 @@ function addRig(writer,human,convert){
  writer.j.skins=[{name:'Native MakeHuman skeleton',joints:bones.map((_,i)=>offset+i),inverseBindMatrices:inv,...(rootIds.length===1?{skeleton:rootIds[0]}:{})}];
  writer.j.scenes[0].nodes.push(...rootIds);return bones.length;
 }
+// Face clips animate only facial pivots; neutral skin bind remains unchanged.
+export function writeFaceClips(writer,clips){
+ const joints=writer.j.skins?.[0]?.joints||[];
+ const byName=new Map(joints.map(i=>[writer.j.nodes[i].name,i]));
+ const animations=[];
+ for(const clip of clips){
+  const blink=/blink|wink/i.test(clip.name),times=new Float32Array(blink?[0,.12,.18,.32]:[0,.35,1.25,1.6]);
+  const samplers=[],channels=[],input=writer.accessor(times,'SCALAR',5126,times.length,undefined,{min:[0],max:[times[times.length-1]]});
+  for(const [name,delta] of Object.entries(clip.rotations||{})){
+   const node=byName.get(name);if(node===undefined)continue;
+   const base=writer.j.nodes[node].rotation||[0,0,0,1];
+   let target=multiplyQuaternion(base,delta);if(base.reduce((s,v,i)=>s+v*target[i],0)<0)target=target.map(v=>-v);
+   const output=writer.accessor(new Float32Array([...base,...target,...target,...base]),'VEC4',5126,4);
+   channels.push({sampler:samplers.length,target:{node,path:'rotation'}});samplers.push({input,output,interpolation:'LINEAR'});
+  }
+  if(channels.length)animations.push({name:clip.name,samplers,channels});
+ }
+ if(animations.length)writer.j.animations=animations;
+ return animations.length;
+}
 function positionBounds(arr){const low=[Infinity,Infinity,Infinity],high=[-Infinity,-Infinity,-Infinity];for(let i=0;i<arr.length;i++){const k=i%3;low[k]=Math.min(low[k],arr[i]);high[k]=Math.max(high[k],arr[i]);}return {min:low,max:high};}
 async function writeMesh(writer,mesh,name,convert,body,rigCount,keepCovered){
  const g=mesh.geometry,materials=mats(mesh),groups=new Map();
@@ -123,7 +144,7 @@ async function writeMesh(writer,mesh,name,convert,body,rigCount,keepCovered){
 }
 // Caller flushes the current morph/layer geometry and supplies rest skeleton
 // matrices if rigged. Body helpers and hidden proxies are never exported.
-export async function exportAssembledGLB(human,{name='Character',rigged=false,keepCovered=false,assetName=p=>p.name||p.key,onProgress=()=>{},writer=new GLBWriter()}={}){
+export async function exportAssembledGLB(human,{name='Character',rigged=false,keepCovered=false,faceClips=[],assetName=p=>p.name||p.key,onProgress=()=>{},writer=new GLBWriter()}={}){
  human.updateMatrixWorld(true);
  const body=human.mesh,geom=body.geometry,used=new Set();
  for(const f of geom.faces)if((f.oldMaterialIndex??f.materialIndex)===0){used.add(f.a);used.add(f.b);used.add(f.c);}
@@ -136,6 +157,7 @@ export async function exportAssembledGLB(human,{name='Character',rigged=false,ke
  const worn=human.proxies.children.filter(p=>p.visible&&p.mesh);
  for(const p of worn){const label=assetName(p);onProgress('Baking '+label+'…');await writeMesh(writer,p.mesh,label,convert,false,rigCount,false);}
  if(!writer.j.meshes.length)throw Error('No visible meshes to export');
- return {blob:writer.finish(),meshCount:writer.j.meshes.length,jointCount:rigCount};
+ const expressionCount=rigCount&&faceClips.length?writeFaceClips(writer,faceClips):0;
+ return {blob:writer.finish(),meshCount:writer.j.meshes.length,jointCount:rigCount,expressionCount};
 }
 
