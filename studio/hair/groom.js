@@ -45,7 +45,7 @@ export function growthStats(atlas,regions){return regions.map(r=>{let area=0;for
 export function generateRoots(atlas,regions,cap=PREVIEW_CAP){
  const stats=growthStats(atlas,regions),expected=stats.reduce((s,r)=>s+r.count,0),ratio=Math.min(1,cap/Math.max(1,expected)),roots=[];
  for(let ri=0;ri<regions.length;ri++){const r=regions[ri];if(!r.length||!r.density||!stats[ri].area)continue;
-  for(const i of atlas.valid){if(!r.mask[i])continue;const id=atlas.ids[i],f=atlas.faces[id],rand=rng(Math.imul(i+1,73856093)^Math.imul(ri+11,19349663));const n=Math.floor(atlas.weight[id]*r.mask[i]/255*r.density*ratio+rand());
+  for(const i of atlas.valid){if(!r.mask[i])continue;const id=atlas.ids[i],f=atlas.faces[id],rand=rng(Math.imul(i+1,73856093)^Math.imul(r.seed??ri+11,19349663));const n=Math.floor(atlas.weight[id]*r.mask[i]/255*r.density*ratio+rand());
    for(let k=0;k<n&&roots.length<cap;k++){
     const [a,b,c]=f.p,dx=i%atlas.size+rand()-a[0],dy=Math.floor(i/atlas.size)+rand()-a[1];let s=(dx*(c[1]-a[1])-dy*(c[0]-a[0]))/f.den,t=((b[0]-a[0])*dy-(b[1]-a[1])*dx)/f.den;
     if(s<0||t<0||s+t>1){s=atlas.bx[i];t=atlas.by[i];}
@@ -62,3 +62,4 @@ export function generateRoots(atlas,regions,cap=PREVIEW_CAP){
 }
 export function pointOnHair(h,t){const lift=Math.sin(h.lean)*t*(1-.32*t),along=Math.cos(h.lean)*t+.15*t*t;return h.p.map((v,i)=>v+h.len*(h.pathScale||1)*(h.normal[i]*lift+h.tangent[i]*along+h.side[i]*Math.sin(t*Math.PI)*h.bend));}
 export function uvEnd(h){const {f,tangent}=h,d11=dot(f.e1,f.e1),d12=dot(f.e1,f.e2),d22=dot(f.e2,f.e2),det=d11*d22-d12*d12;if(det<1e-14)return [0,0];const p=dot(tangent,f.e1),q=dot(tangent,f.e2),s=(p*d22-q*d12)/det,t=(q*d11-p*d12)/det;const len=h.len*(h.pathScale||1)*Math.max(.04,Math.cos(h.lean)+.15);return [(s*(f.p[1][0]-f.p[0][0])+t*(f.p[2][0]-f.p[0][0]))*len,(s*(f.p[1][1]-f.p[0][1])+t*(f.p[2][1]-f.p[0][1]))*len];}
+

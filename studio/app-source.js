@@ -592,7 +592,7 @@ function renderAppearance(){
  const r=details('Skin');select(r,'Skin texture',[...skinChoices.map(p=>[p,p===alignedFemaleSkin?'Young Caucasian Female · Aligned (2048 px)':p===originalFemaleSkin?'Young Caucasian Female · Original (512 px)':title(p.split('/').pop())]),...[...library.records.values()].filter(r=>r.kind==='skin').map(r=>[libraryKey(r),r.name+' · imported'])],skin,v=>action(()=>changeSkin(v),'Skin updated'));
  r.append(make('p','preview-note','Aligned skin corrects the original female texture landmarks. Existing projects keep their selected skin; switch here to compare.'));
  renderSkinTone();
- const groom=make('section','body-overview');groom.append(make('h2','','Hair Studio'));const launch=make('button','primary','Open hair growth editor');launch.onclick=()=>{try{sessionStorage.setItem('hair-studio-handoff-v1',JSON.stringify(projectSnapshot()));}catch{}saveRecovery();location.href='./hair/?current=1';};groom.append(launch,make('p','preview-note','Paint custom growth regions, preview individual strands and bake the result to skin.'));$('panel').append(groom);
+ const groom=make('section','body-overview');groom.append(make('h2','','Surface Studio'));const launch=make('button','primary','Open Surface Studio');launch.onclick=()=>{try{sessionStorage.setItem('hair-studio-handoff-v1',JSON.stringify(projectSnapshot()));}catch{}saveRecovery();location.href='./hair/?current=1';};groom.append(launch,make('p','preview-note','Edit layered hair growth, tattoos and pigmentation on the 3D skin, then bake a reusable skin texture.'));$('panel').append(groom);
  hairFitSection($('panel'),true);renderBodyHair();
  const link=make('button','primary','Open asset library');link.onclick=()=>showTab('library');r.append(link);
  const imported=human.proxies.children.filter(p=>p.visible&&recordId(p.key));
@@ -850,6 +850,7 @@ async function start(){
  function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
 }
 start().catch(fail);
+
 
 
 
