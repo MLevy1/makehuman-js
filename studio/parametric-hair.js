@@ -10,7 +10,7 @@ const hash=(n)=>{let x=Math.imul(n+127,0x9e3779b1);x^=x>>>16;x=Math.imul(x,0x85e
 const hex=(v,d)=>typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v)?v:d;
 const regional=()=>({length:100,volume:100,wave:100,density:100,sweep:0});
 export function hairPreset(name='loose'){
- const common={format:'parametric-hair-1',name:'Shoulder-length waves',seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,faceFrame:65,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
+ const common={format:'parametric-hair-1',name:'Shoulder-length waves',seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,partExposure:0,faceFrame:65,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
  if(name==='bob')return {...common,name:'Side-parted bob',length:19,wave:12,layering:18,part:-25,volume:35};
  if(name==='straight')return {...common,name:'Long straight',length:43,wave:5,layering:16,part:0,volume:25};
  if(name==='short')return {...common,name:'Short swept hair',length:9,wave:15,layering:38,part:-40,volume:18};
@@ -18,7 +18,7 @@ export function hairPreset(name='loose'){
 }
 export function normalizeHairRecipe(s={}){
  const d=hairPreset();const out={...d,name:typeof s?.name==='string'?s.name.slice(0,80):d.name,seed:Math.round(num(s?.seed,d.seed,0,1e9)),color:hex(s?.color,d.color),highlight:hex(s?.highlight,d.highlight)};
- for(const [k,a,b] of [['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['faceFrame',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
+ for(const [k,a,b] of [['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['partExposure',0,100],['faceFrame',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
  if(Array.isArray(s?.coverage)&&s.coverage.length===NX*NY)out.coverage=s.coverage.map(v=>Math.round(num(v,100,0,100)));
  for(const r of REGIONS){const v=s?.regions?.[r];for(const [k,a,b] of [['length',20,180],['volume',0,200],['wave',0,200],['density',0,150],['sweep',-90,90]])out.regions[r][k]=num(v?.[k],d.regions[r][k],a,b);}
  for(const [key,g] of Object.entries(s?.guides||{}).slice(0,1000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100)};
@@ -88,11 +88,11 @@ export function partGap(d,s,width=.035){
 // It reaches the hairline and tapers toward the crown, with a narrow
 // soft edge for antialiasing. Returns opacity, not coverage paint.
 export function scalpPartAlpha(a,p,s){
- if(s.partLength<=0)return 1;
+ if(s.partLength<=0||!(s.partExposure>0))return 1;
  const sp=Math.sin(p),x=Math.sin(a)*sp,z=Math.cos(a)*sp;
  const end=.65-s.partLength*.0105,fade=smooth((z-end)/.14);
  if(fade<=0)return 1;
- const radius=.014*fade,edge=.003;
+ const radius=.014*fade*s.partExposure/100,edge=Math.min(.003,radius*.5);
  return 1-fade*smooth((radius+edge-Math.abs(x-s.part/100))/(edge*2));
 }
 // Behind the crown, local growth follows its own rearward meridian. The
@@ -110,7 +110,7 @@ export function growthFlow(a,partSide,s,region,local,jitter=0){
 
 export function generateGuides(scalp,raw){
  const s=normalizeHairRecipe(raw),guides=[],rows=11,cols=36,part=s.part/100;
- for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65||Math.cos(col/cols*Math.PI*2)>.4?2:1);copy++){
+ for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65||Math.cos(col/cols*Math.PI*2)>.4||(row>=6&&Math.cos(col/cols*Math.PI*2)>-.35)?2:1);copy++){
   const id=row+':'+col+':'+copy,seed=s.seed+row*1733+col*97+copy*7937;
   const a=(col+(row%2)*.5+(hash(seed)-.5)*.5+copy*.28)/cols*Math.PI*2;
   const v=(row+.4+(hash(seed+1)-.5)*.38)/rows,p=v*hairlineAngle(a,s),r=regionAt(a,p),region=s.regions[r],cover=arrayAt(s,normAngle(a),v);
@@ -135,7 +135,10 @@ export function generateGuides(scalp,raw){
   const points=[],steps=18,arcLength=Math.min(total*.8,travel*.73+Math.abs(sweep)*.14),exitFraction=clamp(arcLength/total,.18,.78);
   const exitSurf=scalp.sample(a+sweep,Math.max(p,exitP)),exitDir=dir(a+sweep,Math.max(p,exitP));
   const frontLift=lift*(1-.42*frame);
-  const exit=exitSurf.clone().addScaledVector(exitDir,frontLift+.025);
+  // Root ribbons must sit on the outside of the fitted coverage shell.
+  // A root below the shell creates a large flat patch even at 100% coverage.
+  const rootClear=.045+.010*frame;
+  const exit=exitSurf.clone().addScaledVector(exitDir,frontLift+rootClear);
   // Shoulder-length and longer rear locks share a hem envelope. Crown
   // locks travel farther along the scalp; nape locks need less length.
   // Blend rather than hard-clamp, so short styles and local edits survive.
@@ -155,7 +158,7 @@ export function generateGuides(scalp,raw){
    if(t<=exitFraction){const f=t/exitFraction,e=f*f*(3-2*f);let ap=a+sweep*e,pp=p+travel*f;
     if(frame>.001&&sinTheta>.001){const u=startDir.clone().multiplyScalar(Math.sin((1-f)*theta)/sinTheta).addScaledVector(endDir,Math.sin(f*theta)/sinTheta);
       ap+=wrap(azimuth(u)-ap)*frame;pp+=(Math.acos(clamp(u.y,-1,1))-pp)*frame;}
-    const scalpClear=.012+frontLift*Math.pow(Math.sin(f*Math.PI*.5),1+frame*1.7);
+    const scalpClear=rootClear+frontLift*Math.pow(Math.sin(f*Math.PI*.5),1+frame*1.7);
     point=(j===0?root.clone():scalp.sample(ap,pp)).addScaledVector(dir(ap,pp),scalpClear);
    }else{
     const q=(t-exitFraction)/(1-exitFraction),drop=hang*q,wave=s.wave/100*region.wave/100;
@@ -192,7 +195,7 @@ function face(g,a,b,c,uvs,material=0){g.faces.push(new THREE.Face3(a,b,c,undefin
 export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw)){
  const s=normalizeHairRecipe(raw),g=new THREE.Geometry();g.faceVertexUvs[0]=[];g.bones=[];
  // A continuous fitted scalp underlayer. Coverage paint still removes
- // geometry intentionally; a narrow part is cut by the texture alpha,
+ // geometry intentionally; optional part exposure is defined by texture alpha,
  // not by deleting the entire mesh cell coincident with the part.
  const n=96,m=24;
  for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push((scalp.exact||scalp.sample)(a,p).addScaledVector(dir(a,p),.033));}
@@ -228,25 +231,64 @@ export function hairTexture(s){
  }
  ctx.globalAlpha=1;const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
 }
-function scalpTexture(s){
- const c=document.createElement('canvas');c.width=1024;c.height=512;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
- ctx.fillStyle='#'+base.clone().multiplyScalar(.72).getHexString();ctx.fillRect(0,0,c.width,c.height);
- for(let i=0;i<1300;i++){const x=hash(i+s.seed)*c.width,col=base.clone().lerp(hi,hash(i*17)*s.highlights/170).multiplyScalar(.65+hash(i*13)*.38);
-  ctx.strokeStyle='#'+col.getHexString();ctx.lineWidth=.5+hash(i*31)*1.4;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-4,c.height/3,x+4,c.height*2/3,x+(hash(i*23)-.5)*8,c.height);ctx.stroke();}
- if(s.partLength>0){
-  const pixels=ctx.getImageData(0,0,c.width,c.height);
-  for(let i=0;i<c.width;i++){
-   const a=(i+.5)/c.width*Math.PI*2,limit=hairlineAngle(a,s);
-   for(let j=0;j<c.height;j++){const alpha=scalpPartAlpha(a,(j+.5)/c.height*limit,s);if(alpha<1)pixels.data[(j*c.width+i)*4+3]=Math.round(alpha*255);}
+function scalpTexture(s,scalp,guides){
+ const c=document.createElement('canvas');c.width=1024;c.height=512;
+ const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight),pixels=ctx.createImageData(c.width,c.height);
+ // The root layer follows the lateral flow away from the front part,
+ // rather than projecting all its stripes out of one polar singularity.
+ const lifts=[base.r,base.g,base.b].map(v=>Math.round(v*255));
+ for(let i=0;i<c.width;i++){
+  const a=(i+.5)/c.width*Math.PI*2,limit=hairlineAngle(a,s),ca=Math.cos(a),sa=Math.sin(a);
+  for(let j=0;j<c.height;j++){
+   const p=(j+.5)/c.height*limit,sp=Math.sin(p),x=sp*sa,z=sp*ca;
+   const side=x-s.part/100,front=smooth((z+.22)/.62);
+   // Hair-grain curves: front/swept strands and rear meridional strands.
+   const u=z+.25*Math.abs(side)+.12*side*side,grain1=.055*Math.sin(u*490+.65*Math.sin(u*67))+.045*Math.sin(u*1173);
+   const grain2=(.05*Math.sin(a*191)+.03*Math.sin(a*431))*smooth(sp/.22);
+   const shadow=s.partLength>0? .13*Math.exp(-Math.pow(side/.04,2))*smooth((z-(.65-s.partLength*.0105))/.16):0;
+   const l=.86+front*grain1+(1-front)*grain2-shadow+(hash(i*101+j*733+s.seed)-.5)*.045,k=(j*c.width+i)*4;
+   for(let channel=0;channel<3;channel++)pixels.data[k+channel]=Math.round(lifts[channel]*l);
+   pixels.data[k+3]=255;
   }
-  ctx.putImageData(pixels,0,0);
+ }
+ ctx.putImageData(pixels,0,0);
+ // Draw the actual projected root paths onto the textured base; this
+ // reduces the visual discontinuity between the cap and the hair cards.
+ for(let index=0;index<guides.length;index++){
+  const guide=guides[index],path=[];let previous=null;
+  for(const point of guide.points){
+   const q=scalpCoords(scalp,point,s);
+   if(q.v>1.025)break;
+   let u=q.u;if(previous!==null)u+=Math.round(previous-u);
+   previous=u;path.push([u*c.width,q.v*c.height]);
+  }
+  if(path.length<2)continue;
+  for(let strand=0;strand<7;strand++){
+   const n=index*19+strand+s.seed,col=base.clone().lerp(hi,hash(n*7)*s.highlights/150).multiplyScalar(.76+hash(n*23)*.33),offset=(strand-3)*1.65;
+   ctx.strokeStyle='#'+col.getHexString();ctx.globalAlpha=.65;ctx.lineWidth=.7+hash(n*13)*.85;ctx.lineCap='round';
+   for(const shift of [-c.width,0,c.width]){ctx.beginPath();for(let j=0;j<path.length;j++){
+     const [x,y]=path[j],a=path[Math.max(0,j-1)],b=path[Math.min(path.length-1,j+1)],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1;
+     const px=x+shift-dy/len*offset,py=y+dx/len*offset;
+     if(j===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+    }ctx.stroke();}
+  }
+ }
+ ctx.globalAlpha=1;
+ // Full coverage is the default. A user can choose actual exposed scalp
+ // as a separate styling parameter rather than as a side effect of parting.
+ if(s.partLength>0&&s.partExposure>0){
+  const data=ctx.getImageData(0,0,c.width,c.height);
+  for(let i=0;i<c.width;i++){const a=(i+.5)/c.width*Math.PI*2,limit=hairlineAngle(a,s);
+   for(let j=0;j<c.height;j++){const alpha=scalpPartAlpha(a,(j+.5)/c.height*limit,s);if(alpha<1)data.data[(j*c.width+i)*4+3]=Math.round(alpha*255);}
+  }
+  ctx.putImageData(data,0,0);
  }
  const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
 }
 export function createHairMesh(scalp,recipe,human=null,guides=null){
  const s=normalizeHairRecipe(recipe),paths=guides||generateGuides(scalp,s),g=generateHairGeometry(scalp,s,paths);
  const map=hairTexture(s),card=new THREE.MeshPhongMaterial({name:'Hair strands',map,color:0xffffff,side:THREE.DoubleSide,alphaTest:.30,transparent:false,shininess:20,skinning:!!human});
- const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s),color:0xffffff,side:THREE.DoubleSide,alphaTest:.5,transparent:false,shininess:5,skinning:!!human});
+ const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s,scalp,paths),color:0xffffff,side:THREE.DoubleSide,alphaTest:.5,transparent:false,shininess:5,skinning:!!human});
  const material=new THREE.MultiMaterial([card,cap]);let mesh;
  if(human){const bones=human.skeleton.bones;let i=bones.findIndex(b=>b.name==='head');if(i<0)i=0;
   g.skinIndices=g.vertices.map(()=>new THREE.Vector4(i,0,0,0));g.skinWeights=g.vertices.map(()=>new THREE.Vector4(1,0,0,0));

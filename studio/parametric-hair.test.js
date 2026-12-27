@@ -57,7 +57,7 @@ const lowFrame=generateGuides(scalp,{...rearRecipe,faceFrame:0}),highFrame=gener
 const byId=new Map(lowFrame.map(g=>[g.id,g]));
 const fringe=highFrame.filter(g=>g.region==='Fringe'&&byId.has(g.id));
 assert(fringe.length>30);
-assert(fringe.every(g=>Math.abs(g.points[0].distanceTo(g.root)-.012)<1e-6));
+assert(fringe.every(g=>g.points[0].distanceTo(g.root)>=.0449&&g.points[0].distanceTo(g.root)<=.0551));
 const displacement=fringe.reduce((sum,g)=>sum+g.points.at(-1).distanceTo(byId.get(g.id).points.at(-1)),0)/fringe.length;
 assert(displacement>.1);
 for(const g of highFrame.filter(g=>g.region==='Back'&&Math.abs(g.root.x)<.15&&byId.has(g.id)))assert(g.points.at(-1).distanceTo(byId.get(g.id).points.at(-1))<1e-6);
@@ -68,7 +68,7 @@ console.log('Front root attachment, editable face framing, and independent rear 
 // the narrow seam is now alpha-masked, not whole deleted quads.
 const fullCap=96*(24*2-1);
 for(const part of [-60,-45,0,45,60]){
- const recipe=normalizeHairRecipe({...rearRecipe,part});
+ const recipe=normalizeHairRecipe({...rearRecipe,part,partExposure:100});
  const cap=generateHairGeometry(scalp,recipe,[]);
  assert.equal(cap.faces.length,fullCap,'Part removed scalp quads');
  const opacity=(x,z,s=recipe)=>scalpPartAlpha(Math.atan2(x,z),Math.asin(Math.hypot(x,z)),s);
@@ -78,6 +78,8 @@ for(const part of [-60,-45,0,45,60]){
  }
  assert.equal(opacity(part/100,-.30),1,'Part leaks down rear');
  assert.equal(opacity(part/100,.40,{...recipe,partLength:0}),1);
+ assert.equal(opacity(part/100,.40,{...recipe,partExposure:0}),1);
 }
 assert(generateHairGeometry(scalp,masked,[]).faces.length<fullCap,'Paint erasing must still remove coverage');
-console.log('Continuous scalp geometry and tapered alpha part passed; painted coverage remains editable');
+assert.equal(normalizeHairRecipe({}).partExposure,0);
+console.log('Continuous scalp geometry, optional part exposure, and editable paint coverage passed');
