@@ -83,3 +83,28 @@ for(const part of [-60,-45,0,45,60]){
 assert(generateHairGeometry(scalp,masked,[]).faces.length<fullCap,'Paint erasing must still remove coverage');
 assert.equal(normalizeHairRecipe({}).partExposure,0);
 console.log('Continuous scalp geometry, optional part exposure, and editable paint coverage passed');
+
+// Straight hair reveals abrupt shoulder routing and ribbon-frame flips
+// that are less obvious in wavy hair. Test every built-in preset.
+for(const name of ['straight','loose','bob','short']){
+ const recipe=hairPreset(name),paths=generateGuides(scalp,recipe);
+ let maxTurn=0,contacts=0,penetrations=0;
+ for(const guide of paths){
+  for(let j=1;j<guide.points.length-1;j++){
+   const prev=guide.points[j].clone().sub(guide.points[j-1]),next=guide.points[j+1].clone().sub(guide.points[j]);
+   if(prev.lengthSq()>1e-9&&next.lengthSq()>1e-9)maxTurn=Math.max(maxTurn,prev.angleTo(next)*180/Math.PI);
+  }
+  if(name==='straight'||name==='loose')for(const p of guide.points.filter(p=>p.y<scalp.center.y-.65)){
+   const z=(guide.routeRear?scalp.rearDepth:scalp.frontDepth)(p.x,p.y);
+   if(!Number.isFinite(z))continue;contacts++;if((p.z-z)*(guide.routeRear?-1:1)<-.01)penetrations++;
+  }
+ }
+ assert(maxTurn<60,name+' guide has an abrupt bend: '+maxTurn);
+ if(name==='straight'||name==='loose')assert(contacts>1000&&penetrations===0,name+' had centerline body intersections');
+ const mesh=generateHairGeometry(scalp,recipe,paths);let start=97*25;
+ for(const guide of paths){let last=null;for(let i=0;i<guide.points.length;i++){
+  const cross=mesh.vertices[start+i*3+2].clone().sub(mesh.vertices[start+i*3]).normalize();
+  if(last)assert(cross.dot(last)>-.001,'Ribbon frame flips sign');last=cross;
+ }start+=guide.points.length*3;}
+ console.log(name+' max turn '+maxTurn.toFixed(1)+' degrees; '+penetrations+'/'+contacts+' sampled torso intersections');
+}

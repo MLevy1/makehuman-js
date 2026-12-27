@@ -65,14 +65,15 @@ export function createScalp(g){
  const collision=new SurfaceIndex(g,f=>(f.oldMaterialIndex??f.materialIndex)===0&&Math.max(g.vertices[f.a].y,g.vertices[f.b].y,g.vertices[f.c].y)>top-8,.48);
  // A posterior depth field prevents rear locks from passing through the
  // neck/back where a nearest-surface query can miss deep intersections.
- const spacing=.045,depth=new Map();
+ const spacing=.045,depth=new Map(),frontDepthMap=new Map();
  for(const f of upperFaces){const [a,b,c]=[g.vertices[f.a],g.vertices[f.b],g.vertices[f.c]],den=(b.y-c.y)*(a.x-c.x)+(c.x-b.x)*(a.y-c.y);if(Math.abs(den)<1e-8)continue;
   const minX=Math.ceil(Math.min(a.x,b.x,c.x)/spacing),maxX=Math.floor(Math.max(a.x,b.x,c.x)/spacing),minY=Math.ceil(Math.min(a.y,b.y,c.y)/spacing),maxY=Math.floor(Math.max(a.y,b.y,c.y)/spacing);
-  for(let i=minX;i<=maxX;i++)for(let j=minY;j<=maxY;j++){const x=i*spacing,y=j*spacing,u=((b.y-c.y)*(x-c.x)+(c.x-b.x)*(y-c.y))/den,v=((c.y-a.y)*(x-c.x)+(a.x-c.x)*(y-c.y))/den;if(u<-.00001||v<-.00001||u+v>1.00001)continue;const z=u*a.z+v*b.z+(1-u-v)*c.z,k=i+':'+j;depth.set(k,Math.min(depth.get(k)??Infinity,z));}
+  for(let i=minX;i<=maxX;i++)for(let j=minY;j<=maxY;j++){const x=i*spacing,y=j*spacing,u=((b.y-c.y)*(x-c.x)+(c.x-b.x)*(y-c.y))/den,v=((c.y-a.y)*(x-c.x)+(a.x-c.x)*(y-c.y))/den;if(u<-.00001||v<-.00001||u+v>1.00001)continue;const z=u*a.z+v*b.z+(1-u-v)*c.z,k=i+':'+j;depth.set(k,Math.min(depth.get(k)??Infinity,z));frontDepthMap.set(k,Math.max(frontDepthMap.get(k)??-Infinity,z));}
  }
- function rearDepth(x,y){const i=Math.floor(x/spacing),j=Math.floor(y/spacing),tx=x/spacing-i,ty=y/spacing-j,a=depth.get(i+':'+j),b=depth.get((i+1)+':'+j),c=depth.get(i+':'+(j+1)),d=depth.get((i+1)+':'+(j+1));
-  if([a,b,c,d].every(Number.isFinite))return (a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+d*tx)*ty;return Math.min(...[a,b,c,d].filter(Number.isFinite));}
- return {center,rx,rz,ry,top,height,sample:surface,exact,collision,rearDepth};
+ function depthAt(field,x,y,back){const i=Math.floor(x/spacing),j=Math.floor(y/spacing),tx=x/spacing-i,ty=y/spacing-j,a=field.get(i+':'+j),b=field.get((i+1)+':'+j),c=field.get(i+':'+(j+1)),d=field.get((i+1)+':'+(j+1));
+  if([a,b,c,d].every(Number.isFinite))return (a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+d*tx)*ty;const values=[a,b,c,d].filter(Number.isFinite);return values.length?(back?Math.min(...values):Math.max(...values)):NaN;}
+ const rearDepth=(x,y)=>depthAt(depth,x,y,true),frontDepth=(x,y)=>depthAt(frontDepthMap,x,y,false);
+ return {center,rx,rz,ry,top,height,sample:surface,exact,collision,rearDepth,frontDepth};
 }
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
@@ -108,6 +109,45 @@ export function growthFlow(a,partSide,s,region,local,jitter=0){
  return {exitA,sweep:wrap(exitA-a),rear,back,front};
 }
 
+// Apply a consistent front or rear route to the whole hanging lock,
+// then distribute collision clearance upstream and downstream. A single
+// point may never suddenly jump to the opposite side of the body.
+export function smoothLock(points,exitFraction,scalp,toRear,clearance=.10,count=19){
+ const n=points.length,dist=[0];
+ for(let i=1;i<n;i++)dist.push(dist[i-1]+points[i].distanceTo(points[i-1]));
+ const first=Math.min(n-1,Math.ceil(exitFraction*(n-1))),sign=toRear?-1:1,depth=toRear?scalp.rearDepth:scalp.frontDepth;
+ const required=points.map((p,i)=>{
+  if(i<first||first===n-1||!depth)return 0;
+  const z=depth(p.x,p.y);
+  return Number.isFinite(z)?Math.max(0,(z-p.z)*sign+clearance):0;
+ });
+ // Gaussian influence gives a long smooth bend around shoulders, rather
+ // than a row of individual collision corrections. Large deviations get
+ // a wider influence radius. At the closest point, full clearance holds.
+ const routed=points.map((point,i)=>{
+  let shift=0;
+  for(let j=first;j<n;j++){const d=required[j];if(d<=0)continue;const radius=.28+.75*d,delta=(dist[j]-dist[i])/radius;shift=Math.max(shift,d*Math.exp(-delta*delta));}
+  const anchor=i<first?smooth(i/Math.max(1,first)):1;
+  const p=point.clone();p.z+=shift*anchor*sign;return p;
+ });
+ // Filter both the scalp-to-hanging junction and contact envelope in
+ // arc-length space. Keep the root and the ends fixed.
+ const step=dist[n-1]/(n-1),uniform=[];
+ let k=0;
+ for(let i=0;i<n;i++){const target=i*step;while(k<n-2&&dist[k+1]<target)k++;const t=(target-dist[k])/Math.max(1e-8,dist[k+1]-dist[k]);uniform.push(routed[k].clone().lerp(routed[k+1],clamp(t,0,1)));}
+ for(let pass=0;pass<4;pass++){
+  const old=uniform.map(p=>p.clone());
+  for(let i=1;i<n-1;i++){const t=i/(n-1),weight=.38*smooth(t/.10)*smooth((1-t)/.08);
+   uniform[i].lerp(old[i-1].clone().add(old[i+1]).multiplyScalar(.5),weight);
+  }
+ }
+ // Resample evenly along the final path, retaining the existing mesh budget.
+ const lengths=[0];for(let i=1;i<n;i++)lengths.push(lengths[i-1]+uniform[i].distanceTo(uniform[i-1]));
+ const out=[];k=0;
+ for(let i=0;i<count;i++){const target=lengths[n-1]*i/(count-1);while(k<n-2&&lengths[k+1]<target)k++;const t=(target-lengths[k])/Math.max(1e-8,lengths[k+1]-lengths[k]);out.push(uniform[k].clone().lerp(uniform[k+1],clamp(t,0,1)));}
+ return out;
+}
+
 export function generateGuides(scalp,raw){
  const s=normalizeHairRecipe(raw),guides=[],rows=11,cols=36,part=s.part/100;
  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65||Math.cos(col/cols*Math.PI*2)>.4||(row>=6&&Math.cos(col/cols*Math.PI*2)>-.35)?2:1);copy++){
@@ -132,7 +172,10 @@ export function generateGuides(scalp,raw){
   const variation=(hash(seed+3)-.5)*s.layering*.016;
   const total=Math.max(.12,s.length/10*region.length/100*local.length/100 - (1-d.y)*scalp.ry*.58 - (hash(seed+11)*s.layering*.006)+variation);
   const lift=(.045+s.volume*.0024*region.volume/100+local.lift*.0025)*(1+(hash(seed+4)-.5)*.34);
-  const points=[],steps=18,arcLength=Math.min(total*.8,travel*.73+Math.abs(sweep)*.14),exitFraction=clamp(arcLength/total,.18,.78);
+  const points=[],steps=54,fullTravel=travel*.73+Math.abs(sweep)*.14;
+  const shortGroom=1-smooth((total-.85)/.7),available=clamp(total/Math.max(.001,fullTravel),.08,1);
+  const scalpReach=1-shortGroom*(1-available*.90);
+  const arcLength=Math.min(total*.8,fullTravel),exitFraction=clamp(arcLength/total,.18,.78);
   const exitSurf=scalp.sample(a+sweep,Math.max(p,exitP)),exitDir=dir(a+sweep,Math.max(p,exitP));
   const frontLift=lift*(1-.42*frame);
   // Root ribbons must sit on the outside of the fitted coverage shell.
@@ -177,17 +220,24 @@ export function generateGuides(scalp,raw){
     const tangent=new THREE.Vector3(Math.cos(a+sweep),0,-Math.sin(a+sweep));
     const rearPhase=drop/(s.wavelength/10)*Math.PI*2+hash(s.seed+col*97)*Math.PI*2+row*.25+copy*.24;
     point.addScaledVector(tangent,rear*amp*(.53*(1-drape)+.76*drape)*Math.sin(phase*(1-drape)+rearPhase*drape+1.2)*q);
-    // Keep the center curtain anchored laterally. The wave oscillates
-    // around each lock's own lane rather than parting at the midline.
-    if(drape>.01){const z=scalp.rearDepth?.(point.x,point.y);if(Number.isFinite(z))point.z=Math.min(point.z,z-.10-drape*.06); }
-    // On the back, clear the upper back/shoulder surface conservatively.
-    if(back>.5)point.z-=Math.max(0,drop-.8)*.13;
-    if(scalp.collision)for(let pass=0;pass<2;pass++){const push=scalp.collision.outward(point,.065,.26);if(push.lengthSq()<1e-7)break;point.add(push);}
-    if(drape>.01){const z=scalp.rearDepth?.(point.x,point.y);if(Number.isFinite(z))point.z=Math.min(point.z,z-.10-drape*.06);}
+    // Natural rear drop bias; body contact is solved for the entire
+    // strand below instead of pushing each vertex independently.
+    if(back>.5)point.z-=smooth(drop/.8)*Math.max(0,drop-.8)*.13;
+   }
+   // Short locks stay on the head for most of their length. They must
+   // not be stretched to the full long-hair exit and then folded back.
+   if(shortGroom>.001){
+    const f=t*scalpReach,e=f*f*(3-2*f);let ap=a+sweep*e,pp=p+travel*f;
+    if(frame>.001&&sinTheta>.001){const u=startDir.clone().multiplyScalar(Math.sin((1-f)*theta)/sinTheta).addScaledVector(endDir,Math.sin(f*theta)/sinTheta);
+      ap+=wrap(azimuth(u)-ap)*frame;pp+=(Math.acos(clamp(u.y,-1,1))-pp)*frame;}
+    const shortPoint=(j===0?root.clone():scalp.sample(ap,pp)).addScaledVector(dir(ap,pp),rootClear+frontLift*Math.sin(t*Math.PI*.5));
+    point.lerp(shortPoint,shortGroom);
    }
    points.push(point);
   }
-  guides.push({id,region:r,root,points,width:s.cardWidth/100*(.78+hash(seed+7)*.65)*(1+rear*.16),variant:Math.min(3,Math.floor(hash(seed+9)*4)),side,rear:drape});
+  const toRear=Math.cos(a+sweep)<0;
+  const path=smoothLock(points,exitFraction+(1-exitFraction)*shortGroom,scalp,toRear,.085+(toRear?.045*drape:0));
+  guides.push({id,region:r,root,points:path,width:s.cardWidth/100*(.78+hash(seed+7)*.65)*(1+rear*.16),variant:Math.min(3,Math.floor(hash(seed+9)*4)),side,rear:drape,routeRear:toRear});
  }
  return guides;
 }
@@ -206,10 +256,16 @@ export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw))
   if(j>0)face(g,a0,c,b,[[u,v],[u,v-dv],[u+du,v]],1);face(g,b,c,d0,[[u+du,v],[u,v-dv],[u+du,v-dv]],1);
  }
  for(const guide of guides){
-  const start=g.vertices.length,pts=guide.points,len=pts.length;
+  const start=g.vertices.length,pts=guide.points,len=pts.length;let previousCross=null;
   for(let j=0;j<len;j++){
    const t=j/(len-1),p=pts[j],direction=pts[Math.min(j+1,len-1)].clone().sub(pts[Math.max(0,j-1)]).normalize(),out=p.clone().sub(scalp.center);out.y*=j<5?.85:.25;out.normalize();
-   let cross=new THREE.Vector3().crossVectors(direction,out).normalize();if(cross.lengthSq()<.01)cross.set(1,0,0);
+   let cross=new THREE.Vector3().crossVectors(direction,out).normalize();
+   if(previousCross){
+    const transported=previousCross.clone().addScaledVector(direction,-previousCross.dot(direction)).normalize();
+    if(transported.lengthSq()>.01){if(cross.dot(transported)<0)cross.negate();cross=transported.lerp(cross,.34).normalize();}
+   }
+   if(cross.lengthSq()<.01){cross.set(1,0,0);cross.addScaledVector(direction,-cross.dot(direction)).normalize();if(cross.lengthSq()<.01)cross.set(0,0,1);}
+   previousCross=cross.clone();
    const normal=new THREE.Vector3().crossVectors(cross,direction).normalize();if(normal.dot(out)<0)normal.negate();
    const width=guide.width*(.65+.35*smooth(t/.15))*(.8+.2*Math.sin(t*Math.PI))*(1-Math.pow(t,2.8)*s.taper*.0085*(1-(guide.rear||0)*.28));
    for(const k of [-1,0,1])g.vertices.push(p.clone().addScaledVector(cross,k*width/2).addScaledVector(normal,k===0?width*.09:0));
