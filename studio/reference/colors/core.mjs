@@ -26,20 +26,21 @@ export const FAMILIES=Object.keys(families);
 const logGain=(actual,expected)=>actual.map((x,i)=>clamp(Math.log2((expected[i]+.002)/(x+.002)),-2.5,2.5));
 export function calibrate(samples,manual={},group='diffuse'){
  const local=samples.filter(s=>s.kind==='env'&&s.lighting===group&&s.pixels.length);
- const estimates=local.map(s=>({l:logGain(center(robust(s.pixels)),rgb(s.known||ENV[s.type][0])),w:(s.known?1.5:ENV[s.type][1])*s.weight}));
+ const estimate=(s,known=s.known,type=s.type,weight=s.weight)=>{const w=(known?1.5:ENV[type][1])*weight;let l=logGain(center(robust(s.pixels)),rgb(known||ENV[type][0]));const weak=!known&&['Sky','Ocean / water','Grass / foliage'].includes(type);if(weak){const avg=l.reduce((a,b)=>a+b,0)/3;l=l.map(x=>x-avg);}return {l,w,absolute:!weak&&w>0};};
+ const estimates=local.map(s=>estimate(s));
  // A matched patch can transfer a better-supported calibration between illumination groups.
  for(const s of local.filter(s=>s.pair)){
   for(const t of samples.filter(t=>t.kind==='env'&&t.pair===s.pair&&t.lighting!==group&&t.pixels.length)){
    const w=(t.known?1.5:ENV[t.type][1])*Math.min(s.weight,t.weight)*.65;
-   if(w)estimates.push({l:logGain(center(robust(s.pixels)),rgb(t.known||ENV[t.type][0])),w});
+   if(w)estimates.push(estimate(s,t.known||null,t.type,Math.min(s.weight,t.weight)*.65));
   }
  }
- const weight=estimates.reduce((a,e)=>a+e.w,0);
+ const weight=estimates.reduce((a,e)=>a+e.w,0),absoluteWeight=estimates.filter(e=>e.absolute).reduce((a,e)=>a+e.w,0);
  // Zero-centered regularization stops weak priors from imposing large color casts.
  const automatic=[0,1,2].map(i=>estimates.reduce((a,e)=>a+e.l[i]*e.w,0)/(weight+.22));
  const strength=(manual.strength??100)/100,ev=manual.ev||0,temp=(manual.temp||0)/100,tint=(manual.tint||0)/100;
  const gain=automatic.map((v,i)=>2**(v*strength+ev+[temp*.55,tint*.42,-temp*.55][i]));
- return {gain,weight,automatic};
+ return {gain,weight,absoluteWeight,automatic};
 }
 export const correct=(c,g)=>c.map((v,i)=>clamp(v*g[i]));
 // Oklab perceptual comparison for prototype fitting and palette clustering.
@@ -58,7 +59,7 @@ export function profiles(photos,strength=35){
  for(const photo of photos)for(const s of photo.samples.filter(s=>s.kind==='subject'&&s.pixels.length)){const key=s.family+' / '+s.region.trim().toLowerCase();if(!groups.has(key))groups.set(key,[]);const cal=calibrate(photo.samples,photo.manual,s.lighting),valid=robust(s.pixels);if(valid.length)groups.get(key).push({photo,s,cal,valid:valid.map(c=>correct(c,cal.gain))});}
  return [...groups.values()].map(entries=>{const {family,region}=entries[0].s;const counts=new Map();for(const e of entries)counts.set(e.photo.id,(counts.get(e.photo.id)||0)+1);const med=center(entries.map(e=>center(e.valid))),ml=lab(med);
  const points=entries.flatMap(e=>{const agreement=1/(1+dist(lab(center(e.valid)),ml)*12);const quality=(.45+.55*Math.min(1,e.cal.weight))*e.s.weight*agreement;return e.valid.map(c=>({c,w:quality/(e.valid.length*counts.get(e.photo.id))}))});const observed=palette(points);const fitted=observed.map(p=>({color:fitColor(p.color,family,strength),fraction:p.fraction}));const spread=Math.sqrt(entries.reduce((sum,e)=>sum+dist(lab(center(e.valid)),ml),0)/entries.length),n=counts.size;
- const confidence=n>=3&&entries.every(e=>e.cal.weight>=.5)&&spread<.07?'Higher support':n>=2&&spread<.13?'Moderate support':'Limited support';
+ const confidence=n>=3&&entries.every(e=>e.cal.absoluteWeight>=.5)&&spread<.07?'Higher support':n>=2&&spread<.13?'Moderate support':'Limited support';
  return {family,region,photos:n,samples:entries.length,confidence,spread,observed,fitted,baseColor:mean(fitted.map(p=>p.color),fitted.map(p=>p.fraction))};
  });
 }
