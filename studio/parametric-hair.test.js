@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,generateGuides,generateHairGeometry,paintCoverage,NX,NY} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,generateGuides,generateHairGeometry,paintCoverage,partGap,growthFlow,NX,NY} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
@@ -13,3 +13,18 @@ const a=guides[0];const edited=normalizeHairRecipe({...r,guides:{[a.id]:{length:
 assert.equal(normalizeParametricHair(JSON.parse(JSON.stringify({recipe:edited,visible:true}))).recipe.guides[a.id].length,65);
 const short=generateHairGeometry(scalp,hairPreset('short'));assert(short.boundingBox.min.y>g.boundingBox.min.y);
 console.log('Parametric hair: scalp fit, deterministic guide IDs, vertex/UV geometry, coverage erase, guide editing, recipe round-trip and presets passed');
+
+// A side part should terminate near the crown, not pull the nape apart.
+const rearRecipe=normalizeHairRecipe({...r,length:25,part:-45});
+const partPoint=(z)=>new THREE.Vector3(-.45,Math.sqrt(1-.45*.45-z*z),z);
+assert(partGap(partPoint(.40),rearRecipe));assert(!partGap(partPoint(-.35),rearRecipe));
+assert(!partGap(partPoint(.40),{...rearRecipe,partLength:0}));
+const rearRegion=rearRecipe.regions.Back,local={sweep:0};
+const l=growthFlow(Math.PI,-1,rearRecipe,rearRegion,local),rr=growthFlow(Math.PI,1,rearRecipe,rearRegion,local);
+assert(Math.abs(l.sweep-rr.sweep)<1e-9);
+assert(Math.abs(l.sweep)<.12);
+const rearGuides=generateGuides(scalp,rearRecipe).filter(x=>x.region==='Back'||x.region==='Nape');
+assert(rearGuides.length>60);
+const down=rearGuides.flatMap(x=>x.points.slice(10)).filter(p=>p.z<scalp.center.z-.5);
+for(const x of [-.35,-.15,0,.15,.35])assert(down.some(p=>Math.abs(p.x-x)<.11),'Missing rear guide band near '+x);
+console.log('Finite part, independent posterior growth and central rear coverage passed');

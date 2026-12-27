@@ -15,7 +15,7 @@ function draft(){try{localStorage.setItem(DRAFT,JSON.stringify({name:project?.na
 function saveLater(){clearTimeout(saveTimer);saveTimer=setTimeout(draft,500);}
 function download(){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)],{type:'application/json'}));a.href=url;a.download=(recipe.name.replace(/[^\w-]+/g,'-')||'hair')+'.hair.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
 const fields=[
- ['length','Crown strand length',4,65,1,' cm'],['part','Part position',-75,75,1,'%'],['sweep','Sweep direction',-100,100,1,'%'],['volume','Volume',0,100,1,'%'],['wave','Waviness',0,100,1,'%'],['wavelength','Wave spacing',3,24,1,' cm'],['layering','Layering',0,100,1,'%'],['taper','End taper',0,100,1,'%']
+ ['length','Crown strand length',4,65,1,' cm'],['part','Part position',-75,75,1,'%'],['partLength','Part length',0,100,1,'%'],['sweep','Sweep direction',-100,100,1,'%'],['volume','Volume',0,100,1,'%'],['wave','Waviness',0,100,1,'%'],['wavelength','Wave spacing',3,24,1,' cm'],['layering','Layering',0,100,1,'%'],['taper','End taper',0,100,1,'%']
 ];
 const regionFields=[['length','Length',20,180,1,'%'],['volume','Volume',0,200,1,'%'],['wave','Waviness',0,200,1,'%'],['density','Density',0,150,1,'%'],['sweep','Direction',-90,90,1,'°']];
 const guideFields=[['length','Length',20,180,1,'%'],['sweep','Direction',-120,120,1,'°'],['lift','Lift',-50,100,1,'%']];

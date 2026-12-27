@@ -10,7 +10,7 @@ const hash=(n)=>{let x=Math.imul(n+127,0x9e3779b1);x^=x>>>16;x=Math.imul(x,0x85e
 const hex=(v,d)=>typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v)?v:d;
 const regional=()=>({length:100,volume:100,wave:100,density:100,sweep:0});
 export function hairPreset(name='loose'){
- const common={format:'parametric-hair-1',name:'Shoulder-length waves',seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
+ const common={format:'parametric-hair-1',name:'Shoulder-length waves',seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
  if(name==='bob')return {...common,name:'Side-parted bob',length:19,wave:12,layering:18,part:-25,volume:35};
  if(name==='straight')return {...common,name:'Long straight',length:43,wave:5,layering:16,part:0,volume:25};
  if(name==='short')return {...common,name:'Short swept hair',length:9,wave:15,layering:38,part:-40,volume:18};
@@ -18,7 +18,7 @@ export function hairPreset(name='loose'){
 }
 export function normalizeHairRecipe(s={}){
  const d=hairPreset();const out={...d,name:typeof s?.name==='string'?s.name.slice(0,80):d.name,seed:Math.round(num(s?.seed,d.seed,0,1e9)),color:hex(s?.color,d.color),highlight:hex(s?.highlight,d.highlight)};
- for(const [k,a,b] of [['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
+ for(const [k,a,b] of [['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
  if(Array.isArray(s?.coverage)&&s.coverage.length===NX*NY)out.coverage=s.coverage.map(v=>Math.round(num(v,100,0,100)));
  for(const r of REGIONS){const v=s?.regions?.[r];for(const [k,a,b] of [['length',20,180],['volume',0,200],['wave',0,200],['density',0,150],['sweep',-90,90]])out.regions[r][k]=num(v?.[k],d.regions[r][k],a,b);}
  for(const [key,g] of Object.entries(s?.guides||{}).slice(0,1000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100)};
@@ -63,20 +63,40 @@ export function createScalp(g){
  return {center,rx,rz,ry,top,height,sample:surface,collision};
 }
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+// A part is a finite, tapered line from the front hairline toward the
+// crown, not an open seam extending down the back of the scalp.
+export function partGap(d,s,width=.035){
+ if(s.partLength<=0||d.y<.58)return false;
+ const end=.65-s.partLength*.0105,fade=smooth((d.z-end)/.14);
+ return fade>0&&Math.abs(d.x-s.part/100)<width*fade;
+}
+// Behind the crown, local growth follows its own rearward meridian. The
+// front part selects a side only in the anterior/temple region; blend into
+// rear flow without a hard boundary (or two diverging hanging curtains).
+export function growthFlow(a,partSide,s,region,local,jitter=0){
+ const back=clamp(-Math.cos(a),0,1),front=clamp(Math.cos(a),0,1);
+ const rear=smooth((back-.04)/.66);
+ const sideExit=partSide*(Math.PI/2-front*.36+back*1.1);
+ const base=a+wrap(sideExit-a)*(1-rear);
+ const turn=rad(s.sweep*(.30-.20*rear)+region.sweep+local.sweep)*.65;
+ const exitA=base+turn+jitter*(1-.55*rear);
+ return {exitA,sweep:wrap(exitA-a),rear,back,front};
+}
+
 export function generateGuides(scalp,raw){
  const s=normalizeHairRecipe(raw),guides=[],rows=11,cols=36,part=s.part/100;
- for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3?2:1);copy++){
+ for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65?2:1);copy++){
   const id=row+':'+col+':'+copy,seed=s.seed+row*1733+col*97+copy*7937;
   const a=(col+(row%2)*.5+(hash(seed)-.5)*.5+copy*.28)/cols*Math.PI*2;
   const v=(row+.4+(hash(seed+1)-.5)*.38)/rows,p=v*hairlineAngle(a,s),r=regionAt(a,p),region=s.regions[r],cover=arrayAt(s,normAngle(a),v);
   if(hash(seed+2)>Math.min(1,cover*s.density/100*region.density/100))continue;
   const d=dir(a,p),root=scalp.sample(a,p),side=d.x<part?-1:1;
   // Keep a narrow visible part rather than covering it with a scalp shell.
-  if(Math.abs(d.x-part)<.028&&d.y>.64&&d.z>-.6)continue;
+  if(partGap(d,s,.028))continue;
   const local=s.guides[id]||{length:100,sweep:0,lift:0};
-  const back=clamp(-Math.cos(a),0,1),front=clamp(Math.cos(a),0,1);
-  const exitA=side*(Math.PI/2-front*.36+back*1.49)+rad(s.sweep*.30+region.sweep+local.sweep)*.65+(hash(seed+12)-.5)*.24;
-  const sweep=wrap(exitA-a);const exitP=rad(90-front*5+back*23),travel=Math.max(0,exitP-p);
+  const {sweep,rear,back,front}=growthFlow(a,side,s,region,local,(hash(seed+12)-.5)*.24);
+  const exitP=rad(90-front*5+back*23),travel=Math.max(0,exitP-p);
   // Length is referenced to crown strands; lower rows start further down,
   // yielding a coherent hem rather than long tails at the nape.
   const variation=(hash(seed+3)-.5)*s.layering*.016;
@@ -93,14 +113,19 @@ export function generateGuides(scalp,raw){
     const q=(t-exitFraction)/(1-exitFraction),drop=(total-arcLength)*q,wave=s.wave/100*region.wave/100;
     const amp=wave*.29*(.4+.6*q),phase=drop/(s.wavelength/10)*Math.PI*2+hash(seed+5)*2.5,dirOut=dir(a+sweep,Math.PI/2);
     point=exit.clone();point.y-=drop;point.addScaledVector(dirOut,(lift*.75+.08)*Math.sin(q*Math.PI*.7)+amp*Math.sin(phase)*Math.sin(q*Math.PI*.8));
-    point.x+=side*(Math.max(0,drop-.65)*.11+amp*.8*Math.sin(phase+1.2)*q);point.z+=amp*.65*Math.cos(phase)*q;
+    point.x+=side*(Math.max(0,drop-.65)*.11+amp*.8*Math.sin(phase+1.2)*q)*(1-rear);
+    point.z+=amp*.65*Math.cos(phase)*q*(1-rear);
+    // A rear lock waves around its own radial flow instead of being pulled
+    // sideways by the front part. Stagger phase and preserve central cover.
+    const tangent=new THREE.Vector3(Math.cos(a+sweep),0,-Math.sin(a+sweep));
+    point.addScaledVector(tangent,rear*amp*.53*Math.sin(phase+1.2)*q);
     // On the back, clear the upper back/shoulder surface conservatively.
     if(back>.5)point.z-=Math.max(0,drop-.8)*.13;
     if(scalp.collision)for(let pass=0;pass<2;pass++){const push=scalp.collision.outward(point,.065,.26);if(push.lengthSq()<1e-7)break;point.add(push);}
    }
    points.push(point);
   }
-  guides.push({id,region:r,root,points,width:s.cardWidth/100*(.78+hash(seed+7)*.65),variant:Math.min(3,Math.floor(hash(seed+9)*4)),side});
+  guides.push({id,region:r,root,points,width:s.cardWidth/100*(.78+hash(seed+7)*.65)*(1+rear*.16),variant:Math.min(3,Math.floor(hash(seed+9)*4)),side});
  }
  return guides;
 }
@@ -110,9 +135,9 @@ export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw))
  // A very thin scalp underlayer, cut at the painted hairline and part.
  // Scalp coverage is evaluated independently from the visible guide cards.
  const n=48,m=16;
- for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push(scalp.sample(a,p).addScaledVector(dir(a,p),.012));}
+ for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push(scalp.sample(a,p).addScaledVector(dir(a,p),.024));}
  for(let j=0;j<m;j++)for(let i=0;i<n;i++){const a=(i+.5)/n*Math.PI*2,p=(j+.5)/m*hairlineAngle(a,s),d=dir(a,p),r=regionAt(a,p);
-  if(arrayAt(s,(i+.5)/n,(j+.5)/m)<.35||s.regions[r].density<10||Math.abs(d.x-s.part/100)<.035&&d.y>.64&&d.z>-.6)continue;
+  if(arrayAt(s,(i+.5)/n,(j+.5)/m)<.35||s.regions[r].density<10||partGap(d,s))continue;
   const a0=j*(n+1)+i,b=a0+1,c=a0+n+1,d0=c+1;if(j>0)face(g,a0,c,b,[[0,0],[0,1],[1,0]],1);face(g,b,c,d0,[[1,0],[0,1],[1,1]],1);
  }
  for(const guide of guides){
