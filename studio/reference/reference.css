@@ -103,3 +103,7 @@ nav button{padding-inline:3px;font-size:12px;min-width:0}
 #inspect-measure summary{font-size:13px;color:var(--accent);cursor:pointer;font-weight:650}
 #inspect-measure-body{max-width:700px;margin:auto}
 @media(max-width:600px){nav button{font-size:11px;min-height:36px}.ref-measure-row{font-size:12px;padding:7px 6px;gap:5px}.ref-profile-grid .metric strong{font-size:13px}}
+
+#inspect-ground{flex:none;border-bottom:1px solid var(--line);padding:6px 10px;max-height:36vh;max-height:36dvh;overflow:auto;overscroll-behavior:contain}
+#inspect-ground summary{font-size:13px;color:var(--accent);cursor:pointer;font-weight:650}
+#inspect-ground-body{max-width:700px;margin:auto}.ref-ground-controls{border-top:1px solid var(--line);margin-top:9px;padding-top:8px}
