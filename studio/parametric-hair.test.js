@@ -28,3 +28,25 @@ assert(rearGuides.length>60);
 const down=rearGuides.flatMap(x=>x.points.slice(10)).filter(p=>p.z<scalp.center.z-.5);
 for(const x of [-.35,-.15,0,.15,.35])assert(down.some(p=>Math.abs(p.x-x)<.11),'Missing rear guide band near '+x);
 console.log('Finite part, independent posterior growth and central rear coverage passed');
+
+// Verify actual rear-view card coverage, including depth relative to the
+// body, rather than merely checking for guides somewhere in each x band.
+function coveredAt(g,x,y,skinZ){
+ for(const f of g.faces){if(f.materialIndex!==0)continue;const [a,b,c]=[g.vertices[f.a],g.vertices[f.b],g.vertices[f.c]];
+  if(x<Math.min(a.x,b.x,c.x)||x>Math.max(a.x,b.x,c.x)||y<Math.min(a.y,b.y,c.y)||y>Math.max(a.y,b.y,c.y))continue;
+  const den=(b.y-c.y)*(a.x-c.x)+(c.x-b.x)*(a.y-c.y);if(Math.abs(den)<1e-9)continue;
+  const u=((b.y-c.y)*(x-c.x)+(c.x-b.x)*(y-c.y))/den,v=((c.y-a.y)*(x-c.x)+(a.x-c.x)*(y-c.y))/den;
+  if(u>=0&&v>=0&&u+v<=1&&u*a.z+v*b.z+(1-u-v)*c.z<skinZ-.025)return true;
+ }
+ return false;
+}
+for(const part of [-60,0,60]){
+ const recipe=normalizeHairRecipe({...r,length:25,part,density:65});
+ const mesh=generateHairGeometry(scalp,recipe);
+ let hit=0,count=0;
+ for(let x=-.25;x<=.251;x+=.05)for(let y=scalp.top-2.45;y<=scalp.top-1.4;y+=.07){
+  const z=scalp.rearDepth(x,y);if(!Number.isFinite(z))continue;count++;if(coveredAt(mesh,x,y,z))hit++;
+ }
+ console.log('Rear visible card coverage',part,hit+'/'+count);
+ assert(count>100&&hit/count>.88,'Rear drape has gaps at part '+part);
+}
