@@ -1,12 +1,13 @@
 /* Hair cards: depth-safe alpha cutouts and non-destructive rest-mesh fitting. */
 import * as THREE from 'three';
+import {normalizeStructure,structuralVertices,topology,setHiddenFaces} from './hair-selection.mjs';
 import {SurfaceIndex,solveClearance} from './layer-stack.js';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const number=(n,d,a,b)=>typeof n==='number'&&Number.isFinite(n)?clamp(n,a,b):d;
-export const hairDefaults=()=>({length:100,width:100,volume:100,clearance:3,fit:true,clothing:true,mode:'cutout',cutoff:25,protectRoots:true,localEdits:[]});
+export const hairDefaults=()=>({length:100,width:100,volume:100,clearance:3,fit:true,clothing:true,mode:'cutout',cutoff:25,protectRoots:true,localEdits:[],structure:normalizeStructure()});
 export function sanitizeHair(s={}){
  const d=hairDefaults();
- return {length:number(s?.length,d.length,65,150),width:number(s?.width,d.width,75,140),volume:number(s?.volume,d.volume,75,140),clearance:number(s?.clearance,d.clearance,0,25),fit:s?.fit!==false,clothing:s?.clothing!==false,mode:s?.mode==='soft'?'soft':'cutout',cutoff:number(s?.cutoff,d.cutoff,5,80),protectRoots:s?.protectRoots!==false,localEdits:sanitizeLocalEdits(s?.localEdits)};
+ return {length:number(s?.length,d.length,65,150),width:number(s?.width,d.width,75,140),volume:number(s?.volume,d.volume,75,140),clearance:number(s?.clearance,d.clearance,0,25),fit:s?.fit!==false,clothing:s?.clothing!==false,mode:s?.mode==='soft'?'soft':'cutout',cutoff:number(s?.cutoff,d.cutoff,5,80),protectRoots:s?.protectRoots!==false,localEdits:sanitizeLocalEdits(s?.localEdits),structure:normalizeStructure(s?.structure)};
 }
 // Vertex IDs identify areas on the original asset, so edits survive morphs
 // and are independent of the automatic collision pass. Coordinates use dm.
@@ -83,7 +84,7 @@ export class HairFitter{
    if(!p.visible||!p.mesh||!isHair(p.key))continue;
    const s=sanitizeHair(getSettings(p.key));styleHairMaterials(p.mesh,s);
    // Start from MakeHuman's native fitted mesh, never from last fit.
-   p.updatePositions();const geom=p.mesh.geometry;
+   const geom=p.mesh.geometry;setHiddenFaces(geom,[]);p.updatePositions();
    if(!geom.vertices.length)continue;
    shapeHair(geom,s);
    const reference=geom.vertices.map(v=>v.clone());
@@ -98,6 +99,10 @@ export class HairFitter{
  }
  applyLocal(p,settings){
   const entry=this.localBases.get(p.key);if(!entry||entry.geometry!==p.mesh?.geometry)return false;
-  const g=entry.geometry;g.vertices=localHairVertices(entry.base,entry.reference,settings);refreshGeometry(g);return true;
+  const g=entry.geometry, s=sanitizeHair(settings),t=topology(g);
+  const shaped=localHairVertices(entry.base,entry.reference,s);
+  g.vertices=structuralVertices(shaped,t.faces,s.structure.operations,s.protectRoots);
+  setHiddenFaces(g,s.structure.hidden);refreshGeometry(g);return true;
  }
 }
+

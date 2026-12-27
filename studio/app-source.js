@@ -13,6 +13,8 @@ import {buildModifierCatalog,groupModifiers,categoryLabel} from './modifier-cata
 import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial,heightImperial} from './measurements.js';
 import {estimateProfile,profileDisplay} from './character-profile.js';
 import {hairSwatches,validHairColor,recolorHair} from './hair-color.js';
+import {HairSelectionView} from './hair-selection-view.js';
+import {topology,normalizeStructure} from './hair-selection.mjs';
 import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,newHairEdit,hairRegionVertex} from './hair-fit.js';
 import {estimateBraSize} from './bra-sizing.js';
 import {AssetLibrary,readAssetFiles,inspectFiles,inspectMaterialFiles,libraryKey,recordId,LocalProxy,localSkinMaterial} from './asset-library.js';
@@ -94,7 +96,9 @@ let currentProjectName='character',recoveryReady=false,recoveryBlocked=false,rec
 const viewport=$('viewport');
 let hairPick=null,hairAreaFocus=null,phoneLayout=null;
 const hairAreaSelection=new Map();
+const hairSelectionView=new HairSelectionView();
 function stopHairPick(){
+ hairSelectionView.stop();
  if(hairPick?.button)hairPick.button.textContent='Pick hair area';hairPick=null;
  viewport.classList.remove('hair-picking');if(renderer){renderer.domElement.style.cursor=navigationMode==='pan'?'move':'grab';$('viewhint').textContent=navigationMode==='pan'?'Drag to pan · Pinch or scroll to zoom':'Drag to orbit · Two-finger pan / pinch';}
 }
@@ -307,9 +311,10 @@ function setupCamera(){
  const setNav=mode=>{stopHairPick();navigationMode=mode;cv.style.cursor=mode==='pan'?'move':'grab';document.querySelectorAll('[data-nav-mode]').forEach(b=>{const selected=b.dataset.navMode===mode;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));});$('viewhint').textContent=mode==='pan'?'Drag to pan · Pinch or scroll to zoom':'Drag to orbit · Two-finger pan / pinch';};
  document.querySelectorAll('[data-nav-mode]').forEach(b=>b.onclick=()=>setNav(b.dataset.navMode));setNav(navigationMode);
  cv.addEventListener('contextmenu',e=>e.preventDefault());
- cv.addEventListener('pointerdown',e=>{if(!loaded||busy)return;if(hairPick&&(e.pointerType==='touch'||e.button===0)&&pickHairArea(e)){e.preventDefault();return;}cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});});
+ cv.addEventListener('pointerdown',e=>{if(!loaded||busy)return;if(hairSelectionView.active&&hairSelectionView.down(e,cv)){e.preventDefault();return;}if(hairPick&&(e.pointerType==='touch'||e.button===0)&&pickHairArea(e)){e.preventDefault();return;}cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});});
  cv.addEventListener('click',e=>{if(hairPick&&loaded&&!busy){e.preventDefault();pickHairArea(e);}});
  cv.addEventListener('pointermove',e=>{
+ if(hairSelectionView.move(e,cv)){e.preventDefault();return;}
  if(!pointers.has(e.pointerId))return;
  const before=snap(),old=pointers.get(e.pointerId);pointers.set(e.pointerId,{...old,x:e.clientX,y:e.clientY});const after=snap();
  if(before.length===1){
@@ -323,7 +328,7 @@ function setupCamera(){
  }
  cameraUpdate();
  });
- for(const evt of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(evt,e=>pointers.delete(e.pointerId));
+ for(const evt of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(evt,e=>{hairSelectionView.up(e,cv,camera,evt!=='pointerup');pointers.delete(e.pointerId);});
  cv.addEventListener('wheel',e=>{if(!loaded)return;e.preventDefault();radius=Math.max(1,Math.min(bodyHeight*10,radius*Math.exp(e.deltaY*.0015)));cameraUpdate();},{passive:false});
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{theta={front:0,side:Math.PI/2,back:Math.PI,three:Math.PI/4}[b.dataset.view];phi=0;cameraUpdate();document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('selected',el===b));});
  document.querySelectorAll('[data-focus]').forEach(b=>b.onclick=()=>fit(b.dataset.focus));$('fit').onclick=()=>fit();
@@ -379,6 +384,50 @@ function renderHairColor(parent,hasHair){
  parent.append(area);
 }
 function activeHair(){return human.proxies.children.filter(p=>p.visible&&p.mesh&&isHair(p.key));}
+function renderHairStructure(parent,p,s){
+ const group=make('details','local-hair-editor');group.open=true;group.append(make('summary','','Select & edit hair geometry'));parent.append(group);
+ const content=make('div','local-hair-content');group.append(content);
+ let mode='tap',combine='replace',cards=true,through=false,brush=24;
+ let kind='move',axis='x',amount=10;
+ const update=()=>{if(!hairFitter.applyLocal(p,s))refreshLayers(true);scheduleRecovery();status('Hair geometry updated');};
+ const draw=()=>{
+  content.replaceChildren();const st=s.structure||(s.structure=normalizeStructure()),g=p.mesh.geometry,t=topology(g);
+  const target={key:p.key,owner:group,mesh:p.mesh,state:st,mode,combine,cards,through,brush,changed:()=>{scheduleRecovery();draw();}};
+  const picking=hairSelectionView.active?.owner===group;
+  if(picking)hairSelectionView.active=target;
+  if(picking||st.selected.length)hairSelectionView.focus(target);
+  const count=make('p','layer-stat',st.selected.length.toLocaleString()+' selected · '+st.hidden.length.toLocaleString()+' hidden faces · '+new Set(t.islands).size+' connected pieces');content.append(count);
+  select(content,'Selection tool',[['tap','Tap'],['lasso','Freehand lasso'],['paint','Paint']],mode,v=>{mode=v;draw();});
+  select(content,'Select by',[['cards','Whole connected pieces'],['faces','Individual faces']],cards?'cards':'faces',v=>{cards=v==='cards';draw();});
+  select(content,'Selection action',[['replace','Replace'],['add','Add'],['subtract','Subtract']],combine,v=>{combine=v;draw();});
+  select(content,'Depth',[['visible','Visible surface'],['through','Through all hair layers']],through?'through':'visible',v=>{through=v==='through';draw();});
+  if(mode==='paint')select(content,'Brush width',[['12','Small'],['24','Medium'],['45','Large']],String(brush),v=>{brush=Number(v);draw();});
+  const sym=make('label','layer-check'),symCheck=make('input');symCheck.type='checkbox';symCheck.checked=st.mirror;symCheck.onchange=()=>{st.mirror=symCheck.checked;scheduleRecovery();draw();};sym.append(symCheck,make('span','','Mirror selection on opposite side'));content.append(sym);
+  const row=make('div','local-hair-actions'),pick=make('button','primary',picking?'Finish selecting':'Select in preview'),clear=make('button','subtle','Clear selection');
+  target.button=pick;pick.onclick=()=>{if(hairSelectionView.active?.owner===group){stopHairPick();draw();return;}stopHairPick();hairAreaFocus=null;if(pose){setPreviewPose('');pose='';}phoneLayout?.revealPreview();frameHair(p);hairSelectionView.start(target,$('hair-selection-stroke'));viewport.classList.add('hair-picking');renderer.domElement.style.cursor='crosshair';$('viewhint').textContent='Draw or tap to select · Orbit/Pan exits selection';draw();};
+  clear.disabled=!st.selected.length;clear.onclick=()=>{st.selected=[];scheduleRecovery();draw();};row.append(pick,clear);content.append(row);
+  const reg=select(content,'Quick region',[['ends','Lower ends'],['front','Front / fringe'],['back','Back'],['left','Left'],['right','Right'],['crown','Crown']], 'ends',()=>{});
+  const region=make('button','subtle','Select region');region.onclick=()=>{
+   const ref=hairFitter.localBases.get(p.key)?.reference||g.vertices,b=new THREE.Box3().setFromPoints(ref),mid=b.getCenter(),size=b.getSize(),selected=[];
+   t.faces.forEach((f,i)=>{const q=ref[f.a].clone().add(ref[f.b]).add(ref[f.c]).multiplyScalar(1/3);const hit={ends:q.y<b.min.y+size.y*.25,front:q.z>mid.z,back:q.z<mid.z,left:q.x<mid.x,right:q.x>mid.x,crown:q.y>b.max.y-size.y*.25}[reg.value];if(hit)selected.push(i);});
+   hairSelectionView.focus(target);hairSelectionView.select({...target,cards:false},selected);
+  };content.append(region);
+  const masks=make('div','local-hair-actions'),hide=make('button','subtle','Hide selected'),restore=make('button','subtle','Restore selected'),restoreAll=make('button','subtle','Restore all hidden');
+  const hiddenSet=new Set(st.hidden);hide.disabled=!st.selected.some(i=>!hiddenSet.has(i));hide.onclick=()=>{st.hidden=[...new Set([...st.hidden,...st.selected])];update();draw();};
+  restore.disabled=!st.selected.some(i=>hiddenSet.has(i));restore.onclick=()=>{const selected=new Set(st.selected);st.hidden=st.hidden.filter(i=>!selected.has(i));update();draw();};
+  restoreAll.disabled=!st.hidden.length;restoreAll.onclick=()=>{st.hidden=[];update();draw();};const selectHidden=make('button','subtle','Select hidden faces');selectHidden.disabled=!st.hidden.length;selectHidden.onclick=()=>{st.selected=[...st.hidden];scheduleRecovery();draw();};masks.append(hide,restore,restoreAll,selectHidden);content.append(masks);
+  select(content,'Operation',[['move','Move (mm)'],['rotate','Rotate (°)'],['scale','Scale (%)'],['shorten','Shorten toward upper end (%)']],kind,v=>{kind=v;amount=10;draw();});
+  if(kind==='move'||kind==='rotate')select(content,'Axis',[['x','X · left/right'],['y','Y · up/down'],['z','Z · back/front']],axis,v=>{axis=v;draw();});
+  const field=make('label','field'),input=make('input');field.append(make('span','','Amount'),input);input.type='number';input.min=kind==='shorten'?0:-150;input.max=kind==='shorten'?95:150;input.step=1;input.value=amount;input.onchange=()=>{amount=Number(input.value);};content.append(field);
+  const ops=make('div','local-hair-actions'),apply=make('button','primary','Apply to selection'),undo=make('button','subtle','Undo last transform'),reset=make('button','subtle','Reset geometry edits');
+  apply.disabled=!st.selected.length||st.operations.length>=100;apply.onclick=()=>{const n=Number(input.value);if(!Number.isFinite(n))return;st.operations.push({kind,axis,amount:Math.max(kind==='shorten'?0:-150,Math.min(kind==='shorten'?95:150,n)),faces:[...st.selected]});update();draw();};
+  undo.disabled=!st.operations.length;undo.onclick=()=>{st.operations.pop();update();draw();};
+  reset.disabled=!st.operations.length&&!st.hidden.length;reset.onclick=()=>{st.operations=[];st.hidden=[];update();draw();};ops.append(apply,undo,reset);content.append(ops);
+  content.append(make('p','preview-note','Teal highlights selected geometry; hidden selected faces appear as a ghost. Whole pieces follow mesh connectivity, not individual textured strands; switch to faces for fine trimming. Depth selection approximates front hair surfaces. Crown protection below also applies to transforms. Hide is reversible; hidden faces are omitted from GLB export.'));
+ };
+ group.ontoggle=()=>{if(!group.open&&hairSelectionView.active?.owner===group)stopHairPick();if(group.open)draw();};draw();return draw;
+}
+
 function renderLocalHair(parent,p,s){
  const key=p.key,group=make('details','local-hair-editor');group.open=true;group.append(make('summary','','Local hair shaping'));
  const content=make('div','local-hair-content');group.append(content);parent.append(group);
@@ -446,9 +495,10 @@ function renderHairFit(parent,p){
  const check=make('label','layer-check'),box=make('input');box.type='checkbox';box.checked=s.fit;box.setAttribute('aria-label','Prevent hair clipping');box.onchange=()=>{s.fit=box.checked;controls.forEach(f=>f());apply(true);};check.append(box,make('span','','Automatic clearance'));area.append(check);
  const clothCheck=make('label','layer-check'),clothBox=make('input');clothBox.type='checkbox';clothBox.checked=s.clothing;clothBox.setAttribute('aria-label','Fit hair over clothing');clothBox.onchange=()=>{s.clothing=clothBox.checked;apply(true);};clothCheck.append(clothBox,make('span','','Fit hair over clothing'));area.append(clothCheck);controls.push(()=>{clothBox.checked=s.clothing;clothBox.disabled=!s.fit;});
  const mode=select(area,'Hair rendering',[['cutout','Alpha cutout (recommended)'],['soft','Soft transparency']],s.mode,v=>{s.mode=v;controls.forEach(f=>f());apply(true);});
+ const redrawStructure=renderHairStructure(area,p,s);
  const redrawLocal=renderLocalHair(area,p,s);
  const stat=make('small','layer-stat',hairStat(key));stat.dataset.hairStat=key;area.append(stat);
- const reset=make('button','subtle','Reset hair adjustments');reset.onclick=()=>{Object.assign(s,hairDefaults());box.checked=s.fit;mode.value=s.mode;controls.forEach(f=>f());hairAreaSelection.delete(key);apply(true);redrawLocal();};area.append(reset);
+ const reset=make('button','subtle','Reset hair adjustments');reset.onclick=()=>{Object.assign(s,hairDefaults());box.checked=s.fit;mode.value=s.mode;controls.forEach(f=>f());hairAreaSelection.delete(key);apply(true);redrawStructure();redrawLocal();};area.append(reset);
  area.append(make('p','preview-note','Cutout uses depth-correct hair cards. Clearance fits hair against the resting body and, by default, all visible fitted garments. Turn off clothing clearance for deliberately tucked hair. This is not hair physics. Soft mode restores blended edges, which can still have sorting artifacts.'));
  controls.forEach(f=>f());parent.append(area);updateHairStats();
 }
@@ -785,7 +835,7 @@ function renderExpressions(){
  }
 }
 
-function renderPanel(){stopHairPick();hairAreaFocus=null;stopThumbnailObserver();
+function renderPanel(){stopHairPick();hairSelectionView.clearTarget();hairAreaFocus=null;stopThumbnailObserver();
  if(!loaded)return;const y=$('panel').scrollTop;$('panel').replaceChildren();activeControls=[];
  const q=$('search').value.trim().toLowerCase();
  if(!q&&current==='Macro modelling')renderSummary();
@@ -878,9 +928,10 @@ async function start(){
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
  await human.loadTargets();human.modifiers.reset();modifierCatalog=buildModifierCatalog(human.modifiers.children);symmetryPairs=buildSymmetryPairs(human.modifiers.children);if(modifierCatalog.some(d=>d.category==='other')){const button=make('button','','Other');button.dataset.key='other';button.onclick=()=>showTab('other');$('tabs').insertBefore(button,$('tabs').querySelector('[data-key=appearance]'));}flush();setupLiveDock();
  const recovered=await recoverPrevious();loaded=true;$('loading').hidden=true;setBusy(false);showTab(current);fit();status(recovered?'Previous character restored':'Ready');recoveryReady=true;
- function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
+ function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){hairSelectionView.frame(pose);renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
 }
 start().catch(fail);
+
 
 
 

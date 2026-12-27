@@ -57,3 +57,24 @@ const regionVertices=[new THREE.Vector3(0,0,0),new THREE.Vector3(0,1,-1),new THR
 for(const [region,id] of [['ends',0],['back',1],['front',2],['left',3],['right',4],['crown',5]])assert.equal(hairRegionVertex(regionVertices,region),id);
 assert.equal(hairRegionVertex([], 'ends'),-1);
 console.log('Quick region selection passed');
+
+
+// Structural masks survive refit and settings round-trip without changing
+// the native vertex count or dropping UV alignment.
+const structure={selected:[0],hidden:[0],mirror:false,operations:[{faces:[1],kind:'move',axis:'z',amount:25}]};
+const edited={...s,protectRoots:false,fit:false,structure};
+fitter.apply(h,k=>k==='hair',()=>edited,layers);
+assert.equal(p.mesh.geometry.faces.length,1);
+assert.equal(p.mesh.geometry.vertices.length,4);
+const editedPositions=p.mesh.geometry.vertices.map(v=>v.toArray());
+const reopened=normalizeHairSettings(JSON.parse(JSON.stringify({hair:edited}))).get('hair');
+fitter.apply(h,k=>k==='hair',()=>reopened,layers);
+assert.equal(p.mesh.geometry.faces.length,1);
+assert.deepEqual(p.mesh.geometry.vertices.map(v=>v.toArray()),editedPositions);
+fitter.applyLocal(p,{...edited,structure:{...structure,hidden:[]}});
+assert.equal(p.mesh.geometry.faces.length,2);
+fitter.applyLocal(p,{...edited,structure:{...structure,hidden:[0,1]}});
+assert.equal(p.mesh.geometry.faces.length,0);
+fitter.applyLocal(p,{...edited,structure:{...structure,hidden:[]}});
+assert.equal(p.mesh.geometry.faces.length,2);
+console.log('Structural selection, face masks, refit and restore passed');
