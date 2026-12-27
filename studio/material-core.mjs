@@ -1,10 +1,11 @@
+import {normalizeReference} from "./reference-material.mjs";
 // Keep appearance settings independent of shape, fitting and geometry.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const num=(v,a,b,f)=>typeof v==='number'&&Number.isFinite(v)?clamp(v,a,b):f;
 const color=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)?v.toLowerCase():null;
 export function normalizeMaterial(v={}){
  v=v&&typeof v==='object'?v:{};
- return {variant:Number.isInteger(v.variant)&&v.variant>=0&&v.variant<1000?v.variant:null, materialId:typeof v.materialId==='string'&&/^[a-f0-9]{24}$/.test(v.materialId)?v.materialId:null,tint:color(v.tint),roughness:num(v.roughness,0,1,null),metallic:num(v.metallic,0,1,null),opacity:num(v.opacity,0,1,null),irisLeft:color(v.irisLeft),irisRight:color(v.irisRight),brightness:num(v.brightness,50,150,100),saturation:num(v.saturation,0,200,100),ring:num(v.ring,0,100,0),sclera:color(v.sclera)};
+ return {reference:normalizeReference(v.reference),variant:Number.isInteger(v.variant)&&v.variant>=0&&v.variant<1000?v.variant:null, materialId:typeof v.materialId==='string'&&/^[a-f0-9]{24}$/.test(v.materialId)?v.materialId:null,tint:color(v.tint),roughness:num(v.roughness,0,1,null),metallic:num(v.metallic,0,1,null),opacity:num(v.opacity,0,1,null),irisLeft:color(v.irisLeft),irisRight:color(v.irisRight),brightness:num(v.brightness,50,150,100),saturation:num(v.saturation,0,200,100),ring:num(v.ring,0,100,0),sclera:color(v.sclera)};
 }
 export const eyeEdited=s=>!!(s.irisLeft||s.irisRight||s.brightness!==100||s.saturation!==100||s.ring||s.sclera);
 export const isNativeEye=k=>/^eyes\/(Low-Poly|HighPolyEyes)\//i.test(k);
@@ -31,3 +32,4 @@ export function editEyePixels(data,w,h,raw){
  }
  return data;
 }
+

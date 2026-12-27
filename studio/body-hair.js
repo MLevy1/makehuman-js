@@ -1,3 +1,4 @@
+import {normalizeReference,transferReferencePixels} from './reference-material.mjs';
 /* Procedural body hair on the MakeHuman base UV layout. No geometry is added. */
 import * as THREE from 'three';
 import {createSkinMasks,defaultSkinTone,hasSkinTone,gradeSkinPixels} from './skin-tone.js';
@@ -93,11 +94,12 @@ export class BodyHairPainter {
   r.mat.map=r.originalMap;r.mat.color.copy(r.originalColor);r.mat.needsUpdate=true;
   if(r.texture)r.texture.dispose();this.record=null;
  }
- async apply(mat,state,exportOnly=false,skinTone=defaultSkinTone()){
+ async apply(mat,state,exportOnly=false,skinTone=defaultSkinTone(),reference=null){
   if(!mat)throw Error('Skin material not available');
   if(this.record&&this.record.mat!==mat)this.restore();
   const active=hasBodyHair(state),toneActive=hasSkinTone(skinTone);
-  if(!active&&!toneActive&&!exportOnly){this.restore();return null;}
+  const recipe=normalizeReference(reference),recipeActive=recipe?.family==='Skin'&&recipe.strength>0;
+  if(!active&&!toneActive&&!recipeActive&&!exportOnly){this.restore();return null;}
   if(!this.record){
    const originalMap=mat.map,originalColor=mat.color.clone(),image=await textureImage(originalMap);
    const base=makeCanvas();drawBase(base,image,originalColor);
@@ -105,12 +107,26 @@ export class BodyHairPainter {
   }
   const r=this.record,ctx=r.canvas.getContext('2d'),hair=r.overlay.getContext('2d');
   ctx.clearRect(0,0,SIZE,SIZE);
-  if(toneActive){
-   const key=JSON.stringify(skinTone);
+  if(toneActive||recipeActive){
+   const key=JSON.stringify([skinTone,recipeActive?recipe:null]);
    if(r.toneKey!==key){
     if(!r.basePixels)r.basePixels=r.base.getContext('2d').getImageData(0,0,SIZE,SIZE).data;
     if(!r.gradedPixels)r.gradedPixels=ctx.createImageData(SIZE,SIZE);
-    gradeSkinPixels(r.basePixels,r.gradedPixels.data,SIZE,SIZE,skinTone,this.skinMasks);
+    let src=r.basePixels;
+    if(recipeActive){
+     const recipeKey=JSON.stringify(recipe);
+     if(r.recipeKey!==recipeKey){
+      const atlas=this.skinMasks, w=atlas.size, lip=atlas.masks[atlas.masks.length-2],areola=atlas.masks[atlas.masks.length-1];
+      if(!this.referenceMask)this.referenceMask=this.mask.getContext('2d').getImageData(0,0,SIZE,SIZE).data;
+      const pigment=(x,y)=>Math.max(lip[Math.min(w-1,Math.floor(y*w/SIZE))*w+Math.min(w-1,Math.floor(x*w/SIZE))],areola[Math.min(w-1,Math.floor(y*w/SIZE))*w+Math.min(w-1,Math.floor(x*w/SIZE))])/255;
+      r.recipePixels=new Uint8ClampedArray(r.basePixels);
+      transferReferencePixels(r.recipePixels,SIZE,SIZE,recipe,{sampleMask:(x,y)=>this.referenceMask[(y*SIZE+x)*4+3]/255*(1-pigment(x,y)),applyMask:(x,y)=>1-pigment(x,y)});
+      r.recipeKey=recipeKey;
+     }
+     src=r.recipePixels;
+    }
+    if(toneActive)gradeSkinPixels(src,r.gradedPixels.data,SIZE,SIZE,skinTone,this.skinMasks);
+    else r.gradedPixels.data.set(src);
     r.toneKey=key;
    }
    ctx.putImageData(r.gradedPixels,0,0);
@@ -133,7 +149,7 @@ export class BodyHairPainter {
    }
    hair.globalAlpha=1;hair.globalCompositeOperation='destination-in';hair.drawImage(this.mask,0,0);hair.globalCompositeOperation='source-over';ctx.drawImage(r.overlay,0,0);
   }
-  if(active||toneActive){
+  if(active||toneActive||recipeActive){
    if(!r.texture){r.texture=r.originalMap?r.originalMap.clone():new THREE.Texture(r.canvas);r.texture.image=r.canvas;r.texture.format=THREE.RGBAFormat;r.texture.anisotropy=4;}
    r.texture.needsUpdate=true;mat.map=r.texture;mat.color.set(0xffffff);mat.needsUpdate=true;
   }else{
@@ -143,4 +159,5 @@ export class BodyHairPainter {
   return r.canvas;
  }
 }
+
 
