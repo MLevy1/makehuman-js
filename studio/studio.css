@@ -211,3 +211,98 @@
 .viewport.hair-picking{box-shadow:inset 0 0 0 2px var(--accent)}.viewport.hair-picking .viewhint{color:#b6ffec;background:#153d39ed;white-space:normal;text-align:center}.local-hair-content .field{margin:0}.local-hair-content .primary{white-space:normal}
 
 #glb-dialog .layer-check{margin:12px 0;align-items:flex-start}#glb-dialog .dialog-actions{flex-wrap:wrap}#glb-dialog .dialog-actions button{flex:1;white-space:normal}#glb-dialog .preview-note{margin:5px 0 12px}
+
+
+/* v0.15.1: phone workspace. A single live canvas and editor switch layouts,
+   so zoom, shape, selection and scroll position survive a mode change. */
+.phone-toolbar,.phone-label,#phone-category{display:none}
+@media(max-width:720px) and (orientation:portrait){
+ html{height:100%;overflow:hidden}
+ body{height:100%;height:100dvh;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)}
+ header{height:auto;min-height:54px;padding:5px 8px;padding-top:max(5px,env(safe-area-inset-top));gap:7px}
+ .brand{min-width:0;flex:1}.brand strong{font-size:13px;line-height:1.15;white-space:normal}
+ .brand small{display:block;font-size:10px;margin-top:2px;line-height:1.15}
+ .actions{gap:4px;flex:none}
+ .actions button{min-height:44px;font-size:12px;padding:6px 9px}
+ .desktop-label{display:none}.phone-label{display:inline}
+ .phone-toolbar{display:flex;gap:6px;padding:5px 8px;align-items:stretch;flex:none;background:#191e25;border-bottom:1px solid var(--line)}
+ .phone-layout-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;flex:1;min-width:0;padding:2px;background:#13181e;border:1px solid var(--line);border-radius:9px}
+ .phone-toolbar button{min-height:40px;padding:6px 8px;font-size:13px;border-radius:6px}
+ .phone-layout-options button{background:transparent;border-color:transparent;min-width:0;padding:4px 3px}
+ .phone-layout-options button.selected,#phone-search[aria-pressed=true]{background:#36544f;border-color:#669f92;color:#c8f1e8;font-weight:650}
+ #phone-search{flex:none;white-space:nowrap}
+ main{grid-template-rows:minmax(0,46%) minmax(0,1fr);overflow:hidden}
+ main[data-phone-layout=preview],main[data-phone-layout=edit]{grid-template-rows:minmax(0,1fr)}
+ main[data-phone-layout=preview] .editor,main[data-phone-layout=edit] .workspace{display:none}
+ main[data-phone-layout=preview] .workspace,main[data-phone-layout=edit] .editor{min-height:0}
+ .workspace .viewport{min-height:0}
+ .editor{min-width:0;overflow:hidden}
+ .editor-head{padding:5px 8px;gap:6px;flex:none}
+ .editor h1,#tabs{display:none}
+ #phone-category{display:block;flex:1;min-width:0;width:0;min-height:44px;padding:6px 5px;font-size:16px}
+ .editor-actions{flex:none;gap:4px}
+ .editor-actions .subtle{min-height:44px;font-size:12px;padding:5px 7px}
+ .search{display:none;padding:0 8px 6px;flex:none}
+ main.phone-search-open .search:not([hidden]){display:block}
+ .search input{min-height:44px;font-size:16px;padding:8px 10px}
+ .panel{min-height:0;padding:5px 8px 12px;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
+ .panel button:not(.hair-swatch){min-height:44px;white-space:normal;overflow-wrap:anywhere;min-width:0}
+ .panel input[type=text],.panel input[type=number],.panel input[type=search],.panel select{font-size:16px;min-width:0}
+ .slider{padding:9px 0 6px}
+ .slider label{font-size:14px}.slider output{font-size:13px}.slider button{font-size:12px;padding:5px 8px}
+ .slider input[type=range]{height:36px;margin:0;touch-action:pan-y}
+ .group summary,.body-hair-region summary,.layer-options summary,.local-hair-editor summary{min-height:44px;padding-top:12px;padding-bottom:12px}
+ .layer-check{min-height:44px}.layer-check input{flex:none}
+ .asset-toolbar,.asset-modes{gap:6px}
+ .asset-row-actions button{flex:1 1 70px}
+ .asset-picker{white-space:normal;overflow-wrap:anywhere}
+ .asset-filters select{font-size:16px}
+ .layer-top{flex-wrap:wrap}.layer-top .asset-info{flex-basis:110px}
+ .layer-body{gap:5px}.layer-body small{text-align:right}
+ .viewbar{top:4px;width:max-content;max-width:calc(100% - 10px);padding:2px;gap:0}
+ .viewbar button{min-height:36px;font-size:12px;padding:5px 7px}
+ .viewbar span{margin:0 2px}
+ .preview-navigation{bottom:3px;gap:0}
+ .preview-modes button{min-height:36px;padding:5px 16px;font-size:13px}
+ .preview-navigation .viewhint{display:none}
+ .viewport.hair-picking .viewhint{display:block;max-width:95vw;font-size:11px}
+ .live-dock{padding:3px 7px 5px}
+ .dock-head strong{font-size:12px}.dock-head button{min-height:32px;padding:3px 10px}
+ .dock-overview{gap:3px;margin:0}
+ .dock-metric{padding:4px 3px}.dock-metric .metric-label{font-size:9px}.dock-value{font-size:12px}
+ /* In split view, use the Measure category for the full measurement sheet.
+    Preview mode can expand the full dock without squeezing the sliders. */
+ main[data-phone-layout=split] .live-details{display:none}
+ main[data-phone-layout=preview] .live-details summary{min-height:34px;padding:8px 0;font-size:12px}
+ main[data-phone-layout=preview] #live-all{max-height:min(36dvh,300px)}
+ .status{flex:none;min-height:25px;padding:4px 8px;font-size:11px}
+ .recovery-line{padding:2px 8px;font-size:10px}
+ .recovery-line button{min-height:36px}
+ dialog{max-width:calc(100% - 20px);max-height:calc(100dvh - 24px);overflow:auto}
+ #save-dialog,#asset-name-dialog,#glb-dialog{padding:16px}
+ dialog button{min-height:44px;white-space:normal}
+ .dialog-actions{flex-wrap:wrap}.dialog-actions button{flex:1}
+}
+@media(max-width:360px) and (orientation:portrait){
+ .actions button{padding:6px 6px;font-size:11px}
+ .editor-actions .subtle{padding:5px 5px;font-size:11px}
+ .viewbar button{padding:5px 5px}
+ .dock-value{font-size:11px}
+}
+/* Landscape phones keep the original side-by-side composition but use
+   larger touch controls, a category picker, and a scrollable panel. */
+@media(max-height:520px) and (orientation:landscape) and (max-width:1000px){
+ body{height:100dvh;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)}
+ main{grid-template-columns:minmax(0,1fr) minmax(260px,43%)}
+ .editor-head{padding:4px 7px;gap:5px;flex:none}.editor h1,#tabs{display:none}
+ #phone-category{display:block;flex:1;min-width:0;width:0;font-size:16px;min-height:40px;padding:5px}
+ .editor-actions .subtle{min-height:40px;font-size:11px;padding:5px}
+ .panel{min-height:0;overflow-x:hidden}.slider input[type=range]{height:34px}
+ .panel input[type=text],.panel input[type=number],.panel input[type=search],.panel select{font-size:16px}
+ .layer-top{flex-wrap:wrap}
+ .search:not([hidden]){padding:3px 7px}.search input{font-size:16px}
+}
+.preview-modes .phone-zoom{display:none}
+@media(max-width:720px) and (orientation:portrait){
+ .preview-modes .phone-zoom{display:block;min-width:44px;font-size:20px;padding:3px 8px;border-left:1px solid var(--line)}
+}

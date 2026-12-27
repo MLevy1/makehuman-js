@@ -1,3 +1,4 @@
+import {setupPhoneLayout} from './phone-layout.js';
 import * as THREE from 'three';
 import {exportAssembledGLB} from './assembled-glb.js';
 import { Human } from '../src/js/human/human.js';
@@ -85,7 +86,7 @@ function scheduleLayerFit(){if(layerDirty||lastLayerBake===human.targets.lastmor
 
 let currentProjectName='character',recoveryReady=false,recoveryBlocked=false,recoveryTimer=0,lastRecoveredJSON='';
 const viewport=$('viewport');
-let hairPick=null,hairAreaFocus=null;
+let hairPick=null,hairAreaFocus=null,phoneLayout=null;
 const hairAreaSelection=new Map();
 function stopHairPick(){
  if(hairPick?.button)hairPick.button.textContent='Pick hair area';hairPick=null;
@@ -320,8 +321,9 @@ function setupCamera(){
  cv.addEventListener('wheel',e=>{if(!loaded)return;e.preventDefault();radius=Math.max(1,Math.min(bodyHeight*10,radius*Math.exp(e.deltaY*.0015)));cameraUpdate();},{passive:false});
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{theta={front:0,side:Math.PI/2,back:Math.PI,three:Math.PI/4}[b.dataset.view];phi=0;cameraUpdate();document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('selected',el===b));});
  document.querySelectorAll('[data-focus]').forEach(b=>b.onclick=()=>fit(b.dataset.focus));$('fit').onclick=()=>fit();
+ document.querySelectorAll('[data-phone-zoom]').forEach(b=>b.onclick=()=>{if(!loaded)return;radius=Math.max(1,Math.min(bodyHeight*10,radius*(b.dataset.phoneZoom==='in'?.8:1.25)));cameraUpdate();});
 }
-function setBusy(v){busy=v;for(const id of ['reset','load','save','export','symmetry'])$(id).disabled=!loaded||v; $('search').disabled=!loaded||v;document.querySelectorAll('#panel input,#panel select,#panel button,#tabs button').forEach(e=>e.disabled=v);}
+function setBusy(v){busy=v;phoneLayout?.setEnabled(loaded&&!v);for(const id of ['reset','load','save','export','symmetry'])$(id).disabled=!loaded||v; $('search').disabled=!loaded||v;document.querySelectorAll('#panel input,#panel select,#panel button,#tabs button').forEach(e=>e.disabled=v);}
 function syncSymmetryUI(){const b=$('symmetry');b.textContent='Symmetry: '+(symmetryEnabled?'On':'Off');b.setAttribute('aria-pressed',String(symmetryEnabled));document.querySelector('.editor').classList.toggle('symmetry-enabled',symmetryEnabled);}
 function sync(){for(const {m,input,out} of activeControls){const val=m.getValue();if(Number.isFinite(val)){if(Math.abs(Number(input.value)-val)>0.00001)input.value=val;const display=val.toFixed(3);if(out.textContent!==display)out.textContent=display;}}}
 function details(label,open=true){const d=make('details','group');d.open=open;d.append(make('summary','',title(label)));const r=make('div','rows');d.append(r);$('panel').append(d);return r;}
@@ -389,7 +391,7 @@ function renderLocalHair(parent,p,s){
   const actions=make('div','local-hair-actions'),add=make('button','primary','Pick hair area'),remove=make('button','subtle','Remove area');
   add.disabled=s.localEdits.length>=20;remove.disabled=index<0;
   add.onclick=()=>{if(hairPick?.owner===group){stopHairPick();add.textContent='Pick hair area';return;}
-   stopHairPick();if(pose){human.setPose();pose='';status('Rest pose for hair selection');}frameHair(p);hairPick={key,owner:group,button:add,onPick:createArea};viewport.classList.add('hair-picking');
+   stopHairPick();if(pose){human.setPose();pose='';status('Rest pose for hair selection');}phoneLayout?.revealPreview();frameHair(p);hairPick={key,owner:group,button:add,onPick:createArea};viewport.classList.add('hair-picking');
    renderer.domElement.style.cursor='crosshair';$('viewhint').textContent='Tap hair to select an area · Orbit or Pan to cancel';
    add.textContent='Cancel pick';
   };
@@ -647,7 +649,7 @@ function renderPanel(){stopHairPick();hairAreaFocus=null;stopThumbnailObserver()
  if(!loaded)return;const y=$('panel').scrollTop;$('panel').replaceChildren();activeControls=[];
  const q=$('search').value.trim().toLowerCase();
  if(!q&&current==='Macro modelling')renderSummary();
- if(!q&&current==='Back'){const head=make('section','build-heading');head.append(make('p','preview-note','Set muscle volume and shoulder shape first, then refine definition. These are symmetric surface morphs independent of overall muscle mass.'));const inspect=make('button','subtle','Inspect back');inspect.onclick=()=>{document.querySelector('[data-view=back]').click();fit('back');};const reset=make('button','subtle','Reset back');reset.onclick=()=>{for(const d of modifierCatalog.filter(d=>d.category==='Back'))human.modifiers.children[d.mod].resetValue();flush();sync();status('Back adjustments reset');};const tools=make('div','body-hair-actions');tools.append(inspect,reset);head.append(tools);$('panel').append(head);}
+ if(!q&&current==='Back'){const head=make('section','build-heading');head.append(make('p','preview-note','Set muscle volume and shoulder shape first, then refine definition. These are symmetric surface morphs independent of overall muscle mass.'));const inspect=make('button','subtle','Inspect back');inspect.onclick=()=>{phoneLayout?.revealPreview();document.querySelector('[data-view=back]').click();fit('back');};const reset=make('button','subtle','Reset back');reset.onclick=()=>{for(const d of modifierCatalog.filter(d=>d.category==='Back'))human.modifiers.children[d.mod].resetValue();flush();sync();status('Back adjustments reset');};const tools=make('div','body-hair-actions');tools.append(inspect,reset);head.append(tools);$('panel').append(head);}
  const modelTab=!['build','layers','appearance','library','pose','measurements'].includes(current);
  if(modelTab||q){
   const words=q.split(/\s+/).filter(Boolean);
@@ -674,7 +676,7 @@ function renderPanel(){stopHairPick();hairAreaFocus=null;stopThumbnailObserver()
  else{const r=details('Pose');select(r,'Preview pose',[['','Rest pose'],...Object.keys(human.poses).map(k=>[k,title(k)])],pose,v=>{human.setPose(v||undefined);pose=v;status('Pose updated');});r.append(make('p','preview-note','Pose is for preview only. GLB and base OBJ export the neutral rest pose.'));}
  updateMeasurementLabels();$('panel').scrollTop=y;
 }
-function showTab(key){current=key;$('search').parentElement.hidden=['build','layers','appearance','library','pose','measurements'].includes(key);$('search').value='';$('search').placeholder='Search all sliders…';document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.key===key));$('panel').scrollTop=0;renderPanel();}
+function showTab(key){current=key;$('search').parentElement.hidden=['build','layers','appearance','library','pose','measurements'].includes(key);$('search').value='';$('search').placeholder='Search all sliders…';document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.key===key));phoneLayout?.syncCategory(key);$('panel').scrollTop=0;renderPanel();}
 function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type}));const a=make('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),15000);}
 function flush(){human.targets.lastBake=0;human.onBeforeRender();refreshMeasurements(true);refreshLayers(true);}
 function exportBaseOBJ(){try{flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}}
@@ -703,6 +705,7 @@ async function recoverPrevious(){
 }
 function setupUI(){
  for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
+ phoneLayout=setupPhoneLayout({showCategory:showTab,searchAll:()=>showTab('all'),onResize:resize});
  syncSymmetryUI();$('symmetry').onclick=()=>{symmetryEnabled=!symmetryEnabled;syncSymmetryUI();status(symmetryEnabled?'Symmetric adjustments enabled':'Independent adjustments enabled');};
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
  $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
@@ -730,7 +733,8 @@ async function start(){
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
  await human.loadTargets();human.modifiers.reset();modifierCatalog=buildModifierCatalog(human.modifiers.children);symmetryPairs=buildSymmetryPairs(human.modifiers.children);if(modifierCatalog.some(d=>d.category==='other')){const button=make('button','','Other');button.dataset.key='other';button.onclick=()=>showTab('other');$('tabs').insertBefore(button,$('tabs').querySelector('[data-key=appearance]'));}flush();setupLiveDock();
  const recovered=await recoverPrevious();loaded=true;$('loading').hidden=true;setBusy(false);showTab(current);fit();status(recovered?'Previous character restored':'Ready');recoveryReady=true;
- function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();renderer.render(scene,camera);updateHairAreaMarker();human.onAfterRender();}frame();
+ function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
 }
 start().catch(fail);
+
 

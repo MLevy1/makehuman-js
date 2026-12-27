@@ -5,21 +5,25 @@
 <title>Character Studio</title><link rel="stylesheet" href="./studio.css">
 </head>
 <body>
-<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.15.0</small></div></div><div class="actions">
-<button id="load" disabled>Open</button><button id="save" disabled>Save project</button><button id="export" class="primary" disabled>Export GLB</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
-<main>
+<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.15.1</small></div></div><div class="actions">
+<button id="load" disabled>Open</button><button id="save" disabled aria-label="Save project"><span class="desktop-label">Save project</span><span class="phone-label">Save</span></button><button id="export" class="primary" disabled aria-label="Export GLB"><span class="desktop-label">Export GLB</span><span class="phone-label">Export</span></button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
+<div class="phone-toolbar" aria-label="Phone workspace layout">
+<div class="phone-layout-options" role="group" aria-label="Workspace layout"><button type="button" data-phone-layout="split" aria-pressed="true" class="selected">Split</button><button type="button" data-phone-layout="preview" aria-pressed="false">Preview</button><button type="button" data-phone-layout="edit" aria-pressed="false">Edit</button></div>
+<button type="button" id="phone-search" aria-pressed="false" aria-label="Find sliders" disabled>Find sliders</button>
+</div>
+<main data-phone-layout="split">
 <div class="workspace"><section class="viewport" id="viewport" aria-label="3D character viewport">
 <div class="viewbar" id="viewbar"><button data-view="front" class="selected">Front</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="three">¾</button><span></span><button data-focus="body" class="selected">Body</button><button data-focus="head">Face</button><button id="fit" title="Recenter camera">Fit</button></div>
 <div class="loading" id="loading"><div class="spinner"></div><h2 id="loading-title">Preparing character studio</h2><p id="loading-message">Loading the model and morph library.</p><button id="retry" hidden>Reload</button></div>
 <div id="hair-area-marker" class="hair-area-marker" hidden aria-hidden="true"></div>
-<div class="preview-navigation"><div class="preview-modes" aria-label="Preview navigation"><button data-nav-mode="orbit" class="selected" aria-pressed="true">Orbit</button><button data-nav-mode="pan" aria-pressed="false">Pan</button></div><div class="viewhint" id="viewhint">Drag to orbit · Two-finger pan / pinch</div></div>
+<div class="preview-navigation"><div class="preview-modes" aria-label="Preview navigation"><button data-nav-mode="orbit" class="selected" aria-pressed="true">Orbit</button><button data-nav-mode="pan" aria-pressed="false">Pan</button><button type="button" class="phone-zoom" data-phone-zoom="out" aria-label="Zoom out">−</button><button type="button" class="phone-zoom" data-phone-zoom="in" aria-label="Zoom in">+</button></div><div class="viewhint" id="viewhint">Drag to orbit · Two-finger pan / pinch</div></div>
 </section>
 <section id="live-dock" class="live-dock" aria-label="Live measurements" hidden>
  <div class="dock-head"><strong>Live measurements</strong><button id="live-toggle" class="subtle" type="button" aria-expanded="true">Hide</button></div>
  <div id="live-overview" class="dock-overview"></div>
  <details id="live-details" class="live-details"><summary>All measurements and body estimates</summary><div id="live-all"></div></details>
 </section></div>
-<aside class="editor"><div class="editor-head"><h1>Customize</h1><div class="editor-actions"><button id="symmetry" disabled aria-pressed="true" class="subtle" title="Link matching left and right sliders; does not alter the existing shape">Symmetry: On</button><button id="reset" disabled class="subtle">Reset shape</button></div></div>
+<aside class="editor"><div class="editor-head"><h1>Customize</h1><select id="phone-category" aria-label="Customize category" disabled></select><div class="editor-actions"><button id="symmetry" disabled aria-pressed="true" class="subtle" title="Link matching left and right sliders; does not alter the existing shape">Symmetry: On</button><button id="reset" disabled class="subtle" aria-label="Reset shape"><span class="desktop-label">Reset shape</span><span class="phone-label">Reset</span></button></div></div>
 <nav id="tabs" aria-label="Character categories"></nav>
 <div class="search"><input type="search" id="search" placeholder="Search all sliders…" aria-label="Search all sliders" disabled></div>
 <div id="panel" class="panel" aria-live="off"><p class="empty">Controls will appear after the morph library loads.</p></div>
@@ -36,5 +40,6 @@
 <dialog id="asset-name-dialog" aria-labelledby="asset-name-title"><form id="asset-name-form"><h2 id="asset-name-title">Rename asset</h2><label for="asset-name-input">Display name</label><input id="asset-name-input" type="text" maxlength="100" required autocomplete="off"><p id="asset-name-original" class="preview-note"></p><div class="asset-name-dialog-actions"><button type="button" id="asset-name-reset" class="subtle">Original name</button><button type="button" id="asset-name-cancel">Cancel</button><button type="submit" class="primary">Save name</button></div></form></dialog>
 <script type="module" src="./app.js"></script>
 </body></html>
+
 
 
