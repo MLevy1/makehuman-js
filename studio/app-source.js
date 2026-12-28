@@ -11,7 +11,9 @@ import { Human } from '../src/js/human/human.js';
 import resources from 'makehuman-data/public/data/resources.json';
 import {buildModifierCatalog,groupModifiers,categoryLabel} from './modifier-catalog.js';
 import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial,heightImperial} from './measurements.js';
-import {estimateProfile,profileDisplay} from './character-profile.js';
+import {estimateProfile,profileDisplay,profileNote} from './character-profile.js';
+import {estimateClothing} from './clothing-sizes.mjs';
+import {renderClothingReadout,updateClothingReadouts} from './clothing-readout.js';
 import {hairSwatches,validHairColor,recolorHair} from './hair-color.js';
 import {HairSelectionView} from './hair-selection-view.js';
 import {topology,normalizeStructure} from './hair-selection.mjs';
@@ -187,7 +189,7 @@ const presets={
  neutral:{gender:.5,skin:'default.json',assets:[]},
  male:{gender:1,skin:'young_caucasian_male/young_caucasian_male.json',assets:[]}
 };
-let bodyIndices=[], measurements={}, profile={}, lastMeasurementBake;
+let bodyIndices=[], measurements={}, profile={},clothing={}, lastMeasurementBake;
 let hairColor=null;
 let bodyHair=defaultBodyHair(),bodyHairPainter,bodyHairTimer=0,bodyHairQueue=Promise.resolve(),bodyHairRevision=0;
 const bodyHairExpanded=new Set();
@@ -226,6 +228,7 @@ function refreshMeasurements(force=false){
  lastMeasurementBake=bake;
  measurements=measureMesh(human.mesh.geometry.vertices,bodyIndices,human.mesh.geometry);
  profile=estimateProfile(human.factors,measurements);
+ clothing=estimateClothing(measurements,profile.age,human.factors.getGender());
  const height=$('height-readout');height.hidden=false;height.textContent=metric(measurements.height)+' · '+heightImperial(measurements.height);
  updateMeasurementLabels();
 }
@@ -238,7 +241,8 @@ function updateMeasurementLabels(){
  const bra=femaleAdult?estimateBraSize(measurements['bust-circ'],measurements['underbust-circ']):null;
  document.querySelectorAll('[data-bra-size]').forEach(e=>{e.textContent=bra||'—';e.closest('.bra-sizing').hidden=!femaleAdult;});
  document.querySelectorAll('[data-profile]').forEach(e=>{e.textContent=profileDisplay(e.dataset.profile,profile,e.dataset.alt==='true');});
- for(const notice of document.querySelectorAll('[data-profile-note]'))notice.textContent=profile.adult===false?'Age comes from the age morph. Weight and body-fat estimates are unavailable below age 20.':'Age follows the age morph; weight projects MakeHuman’s weight factor at the measured height. Body fat is a rough adult height/waist estimate, not measured tissue composition.';
+ for(const notice of document.querySelectorAll('[data-profile-note]'))notice.textContent=profileNote(profile);
+ updateClothingReadouts(clothing,profile);
 }
 function braReadout(parent){
  const row=make('div','bra-sizing');
@@ -277,11 +281,12 @@ function measurementTable(parent,label,rows){
  parent.append(list);
 }
 function allReadouts(parent){
+ renderClothingReadout(parent,make);
+ parent.append(make('h3','measure-heading','Projected character profile'));
+ profileCards(parent,true);
  measurementTable(parent,'Stature',[['height','Height']]);
  for(const [label,rows] of measureGroups)measurementTable(parent,label,rows);
  braReadout(parent);
- parent.append(make('h3','measure-heading','Projected character profile'));
- profileCards(parent,true);
 }
 function renderMeasurements(){
  const section=make('section','measurement-sheet');
@@ -297,6 +302,7 @@ function setupLiveDock(){
   const cell=make('div','dock-metric');cell.append(make('span','metric-label',label));
   const value=make('strong','dock-value');value.dataset.measure=key;value.dataset.units='decimal-in';cell.append(value);overview.append(cell);
  }
+ const sizing=make('div','dock-clothing-summary');sizing.dataset.clothingSummary='true';overview.append(sizing);
  allReadouts($('live-all'));
  $('live-details').addEventListener('toggle',()=>{dock.classList.toggle('expanded',$('live-details').open);});
  const hide=$('live-toggle');hide.onclick=()=>{const hidden=overview.hidden;overview.hidden=!hidden;$('live-details').hidden=!hidden;hide.textContent=hidden?'Hide':'Show';hide.setAttribute('aria-expanded',String(hidden));};
@@ -800,7 +806,7 @@ function renderBuild(){
  if(buildStep===0)renderSummary();
  if(step.watch.length){
   const watch=make('div','build-watch');for(const k of step.watch){const cell=make('div','build-measure');const val=make('strong','');val.dataset.measure=k;val.dataset.units='imperial';cell.append(make('small','',measureNames[k]||k),val);watch.append(cell);}heading.append(watch);
-  if(buildStep===3)braReadout(heading);if(buildStep===2)profileCards(heading);
+  if(buildStep===3){braReadout(heading);renderClothingReadout(heading,make);}if(buildStep===2)profileCards(heading);
  }
  if(buildStep<5){
   const defs=stepEntries(modifierCatalog,buildStep),groups=groupModifiers(defs);for(const [i,g] of groups.entries()){const rows=details(g.label,i<2);if(buildStep===1&&g.label==='Rib cage & torso')rows.append(make('p','preview-note','Adjust torso width and depth first, then fine-check underbust and front chest width. These morphs can affect other dimensions.'));if(buildStep===3&&g.label==='Breast fullness & shape')rows.append(make('p','preview-note','Set fullness before shape and position; if the underbust is off, return to Body frame.'));g.entries.forEach(d=>slider(rows,d));}sync();

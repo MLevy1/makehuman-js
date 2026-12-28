@@ -1,3 +1,4 @@
+import {bodyVolumeLiters} from './body-volume.mjs';
 import {chestSection,chestKeys,tapeLength} from './chest-section.js';
 // Measurement landmarks adapted from MakeHuman's Ruler class (Marc Flerackers,
 // Copyright MakeHuman Team 2001-2020, AGPL-3.0-or-later).
@@ -24,6 +25,7 @@ export function measureMesh(vertices, bodyIndices, geometry) {
  let min=Infinity,max=-Infinity;
  for(const i of bodyIndices) {const y=vertices[i].y;min=Math.min(min,y);max=Math.max(max,y);}
  result.height = (max-min)*10;
+ result.volumeLiters=bodyVolumeLiters(vertices,geometry);
  for(const [key, indices] of Object.entries(paths)){
   if(geometry&&chestKeys.has(key)){const coord=(i,a)=>a===0?vertices[i].x:a===1?vertices[i].y:vertices[i].z;const tape=tapeLength(chestSection(geometry),key,coord);if(Number.isFinite(tape)){result[key]=tape*10;continue;}}
   if(indices.some(i=>!vertices[i])) {result[key]=NaN;continue;}

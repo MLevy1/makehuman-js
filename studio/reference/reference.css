@@ -107,3 +107,9 @@ nav button{padding-inline:3px;font-size:12px;min-width:0}
 #inspect-ground{flex:none;border-bottom:1px solid var(--line);padding:6px 10px;max-height:36vh;max-height:36dvh;overflow:auto;overscroll-behavior:contain}
 #inspect-ground summary{font-size:13px;color:var(--accent);cursor:pointer;font-weight:650}
 #inspect-ground-body{max-width:700px;margin:auto}.ref-ground-controls{border-top:1px solid var(--line);margin-top:9px;padding-top:8px}
+.clothing-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:6px 0}
+.clothing-cell{min-width:0;background:#191e25;border:1px solid #3b444e;border-radius:8px;padding:7px 8px;display:flex;flex-direction:column;gap:4px}
+.clothing-cell[hidden]{display:none}
+.clothing-cell[data-clothing-dress]{grid-column:1/-1}
+.clothing-label,.clothing-family,.clothing-detail{color:var(--muted,#aeb8c4);font-size:11px;line-height:1.35;overflow-wrap:anywhere}
+.clothing-value{color:#c7ece3;font-size:17px;font-weight:650;overflow-wrap:anywhere}

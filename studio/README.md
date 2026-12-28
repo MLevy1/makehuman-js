@@ -640,3 +640,19 @@ The existing `hair/` address now opens Surface Studio. Character Studio → Appe
 Add up to sixteen hair, tattoo/image, or pigment layers above the locked base skin. Rename, duplicate, hide, delete and reorder layers. Hair retains its physical growth settings and deterministic roots. Pigment uses the existing millimeter-radius paint/erase/soften brush with opacity and blend mode. Decals accept PNG/JPEG/WebP (transparent PNG recommended), resampled to at most 1024 pixels on the longest side. Tap or drag in Place mode to set a UV-anchored position on the 3D body, then adjust width (mm), rotation, wrap depth, opacity and blend mode. Projection uses a tangent plane and local surface normals to bridge UV islands, not a flat UV rectangle; strongly curved or nearby overlapping surfaces may require smaller decals or adjusted wrap depth. Decals are reprojected on a new compatible character shape.
 
 The visible layer stack bakes bottom-to-top into a 2048px color PNG, with pigment and decal sampling from the 1024px surface atlas. Export a MakeHuman skin ZIP or install the baked skin locally and select it in Character Studio Appearance. Reset complexion and old body-hair overlays to avoid double application. Hair is still previewed as 3D strands above the surface; the flattened bake follows layer order. Pore, wrinkle, scar relief, normal and roughness channels are not implemented yet. The editor currently requires the shared MakeHuman body UV topology.
+
+### Live size and weight estimates
+Character and Reference Studio use the same neutral body measurement routine.
+Shirt, pants and adult women's US dress sizes use rounded reference chart
+boundaries; the largest relevant circumference determines the suggested
+size, and individual area labels show possible fit differences. Youth
+sizes include height; baby/toddler sizes are height-based. Garment labels
+are illustrative, not a universal sizing standard or anatomical test.
+
+Weight uses the closed base-body triangle surface (original material 0)
+and its signed tetrahedron volume in liters, at a nominal bulk density
+of 1 kg/L, for all supported age morphs. Attachments and body-face visibility
+are excluded. This may differ from earlier BMI/weight-slider estimates;
+it does not measure actual tissue density, and unusually distorted or
+self-intersecting meshes can yield inaccurate volume. Adult body-fat
+estimates retain the existing formula.

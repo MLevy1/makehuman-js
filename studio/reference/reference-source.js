@@ -4,7 +4,9 @@ import resources from 'makehuman-data/public/data/resources.json';
 import {buildModifierCatalog,groupModifiers,categoryLabel} from '../modifier-catalog.js';
 import {buildSymmetryPairs,applySymmetricModifier} from '../symmetry.js';
 import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial} from '../measurements.js';
-import {estimateProfile,profileDisplay} from '../character-profile.js';
+import {estimateProfile,profileDisplay,profileNote} from '../character-profile.js';
+import {estimateClothing} from '../clothing-sizes.mjs';
+import {renderClothingReadout,updateClothingReadouts} from '../clothing-readout.js';
 import {estimateBraSize} from '../bra-sizing.js';
 import {ALIGNED_SKIN} from '../skin-alignment.mjs';
 import {defaultBodyHair} from '../body-hair.js';
@@ -45,7 +47,7 @@ const usual=[
  ['macrodetails/Gender','Base gender'],['macrodetails/Age','Adult age'],['macrodetails-universal/Weight','Weight'],['macrodetails-universal/Muscle','Muscle'],['macrodetails-height/Height','Height morph'],['macrodetails-proportions/BodyProportions','Proportions'],
  ['torso/torso-scale-horiz-decr|incr','Torso width'],['torso/torso-scale-depth-decr|incr','Torso depth'],['torso/torso-scale-vert-decr|incr','Torso length'],['hip/hip-scale-horiz-decr|incr','Hip width'],['hip/hip-scale-depth-decr|incr','Hip depth'],['hip/hip-scale-vert-decr|incr','Hip height'],['measure/measure-shoulder-decrease|increase','Shoulder length'],['measure/measure-waist-decrease|increase','Waist'],['measure/measure-underbust-decrease|increase','Underbust'],['breast/BreastSize','Breast fullness'],['breast/BreastFirmness','Breast firmness'],['buttocks/buttocks-volume-decr|incr','Buttocks volume'],['measure/measure-hips-decrease|increase','Hip circumference'],['legs/legs-upperlegheight-decr|incr','Upper leg length'],['legs/legs-lowerlegheight-decr|incr','Lower leg length'],['armslegs/r-upperarm-scale-vert-decr|incr','Upper arm length'],['armslegs/r-lowerarm-scale-vert-decr|incr','Forearm length'],['armslegs/r-upperleg-skinny|fat','Thigh fullness'],['armslegs/r-lowerleg-skinny|fat','Calf fullness']
 ];
-let human,scene,renderer,camera,perspectiveCamera,body=[],bounds,measurements={},profile={},catalog=[],pairs=new Map(),active='front',layout='all',display='overlay',tab='calibrate',targetHeight=170,skin=ALIGNED_SKIN,linked=true,loaded=false,busy=false,pending=false,dirtyMesh=false,controlCache=[],fitMode='quick',filter='';
+let human,scene,renderer,camera,perspectiveCamera,body=[],bounds,measurements={},profile={},clothing={},catalog=[],pairs=new Map(),active='front',layout='all',display='overlay',tab='calibrate',targetHeight=170,skin=ALIGNED_SKIN,linked=true,loaded=false,busy=false,pending=false,dirtyMesh=false,controlCache=[],fitMode='quick',filter='';
 let recoveryDB=null,recoveryEnabled=true,restoring=true,recoveryTimer=null,recoveryWriting=false,recoveryDirty=false,recoveryFirst=0,contextLost=false,meshRevision=0,lastFrame=0,lastResidual=0;
 let expanded=false,previousLayout='all',markerDiameter=30,poseRig=null;
 const refs=Object.fromEntries(Object.keys(titles).map(key=>[key,{key,img:null,photo:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},sceneMarks:{},ground:defaultGround(),stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,showMarkers:true,fitResult:null,previousCamera:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''}]));
@@ -238,6 +240,7 @@ function calcBounds(){
  bounds={minY,maxY,minX,maxX,minZ,maxZ};
  measurements=measureMesh(v,body,human.mesh.geometry);
  profile=estimateProfile(human.factors,measurements);
+ clothing=estimateClothing(measurements,profile.age,human.factors.getGender());
  $('mesh-height').textContent=metric(measurements.height)+' / '+imperial(measurements.height);
  const delta=measurements.height-targetHeight;$('height-delta').textContent=(delta>=0?'+':'')+delta.toFixed(1)+' cm vs reference';
  updateMeasurementLabels();
@@ -254,7 +257,8 @@ function updateMeasurementLabels(){
  const bra=femaleAdult?estimateBraSize(measurements['bust-circ'],measurements['underbust-circ']):null;
  for(const e of document.querySelectorAll('[data-bra-size]')){e.textContent=bra||'—';e.closest('.ref-bra').hidden=!femaleAdult;}
  for(const e of document.querySelectorAll('[data-profile]'))e.textContent=profileDisplay(e.dataset.profile,profile,e.dataset.alt==='true');
- for(const notice of document.querySelectorAll('[data-profile-note]'))notice.textContent=profile.adult===false?'Age comes from the age morph. Weight and body-fat estimates are unavailable below age 20.':'Age follows the age morph; weight projects MakeHuman’s weight factor at measured height. Body fat is a rough adult height/waist estimate, not measured tissue composition.';
+ for(const notice of document.querySelectorAll('[data-profile-note]'))notice.textContent=profileNote(profile);
+ updateClothingReadouts(clothing,profile);
 }
 function measurementTable(parent,label,rows){
  parent.append(make('h3','ref-measure-heading',label));
@@ -269,6 +273,7 @@ function measurementTable(parent,label,rows){
 function renderMeasurementSheet(parent){
  const section=make('section','ref-measure-sheet');
  section.append(make('p','note','Live neutral-body measurements, identical to Character Studio. Camera orientation and skeletal posing do not change these dimensions.'));
+ renderClothingReadout(section,make,'ref-measure-heading','note');
  measurementTable(section,'Stature',[['height','Height']]);
  for(const [label,rows] of measureGroups)measurementTable(section,label,rows);
  const bra=make('div','ref-bra card'),braValue=make('strong','');braValue.dataset.braSize='true';
