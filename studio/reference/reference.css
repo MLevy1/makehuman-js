@@ -113,3 +113,22 @@ nav button{padding-inline:3px;font-size:12px;min-width:0}
 .clothing-cell[data-clothing-dress]{grid-column:1/-1}
 .clothing-label,.clothing-family,.clothing-detail{color:var(--muted,#aeb8c4);font-size:11px;line-height:1.35;overflow-wrap:anywhere}
 .clothing-value{color:#c7ece3;font-size:17px;font-weight:650;overflow-wrap:anywhere}
+
+/* v0.19: compact task-oriented workspace. Keep navigation above scrolling controls. */
+nav[aria-label="Studio workflow"]{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:6px 0 7px}
+nav[aria-label="Studio workflow"] button{min-height:34px;white-space:nowrap;font-size:12px}
+aside[data-section="camera"] .scale-box,aside[data-section="camera"] .scale-readout,aside[data-section="pose"] .scale-box,aside[data-section="pose"] .scale-readout,aside[data-section="export"] .scale-box,aside[data-section="export"] .scale-readout{display:none}
+.workflow-switch{margin:5px 0 12px;display:grid;grid-template-columns:1fr 1fr}
+.workflow-switch button{min-height:36px;padding:5px;font-size:12px;white-space:normal}
+.workflow-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:8px 0}
+.workflow-actions button,.workflow-choice button{white-space:normal;line-height:1.25;min-width:0}
+.workflow-card .workflow-choice{margin-top:9px}.workflow-card .note:last-child{margin-bottom:0}
+.workflow-instruction{color:var(--accent);font-weight:650}
+@media(max-width:790px) and (orientation:portrait){
+ main{grid-template-rows:minmax(0,57%) minmax(0,1fr)}
+ aside{display:flex;overflow:hidden}.aside-head{padding:5px 8px 0}.panel{min-height:0;overflow:auto;flex:1;padding:8px}
+ nav[aria-label="Studio workflow"]{grid-template-columns:repeat(6,minmax(0,1fr));margin:4px 0 5px;gap:3px}
+ nav[aria-label="Studio workflow"] button{font-size:10px;min-height:36px;padding:4px 1px}
+ .scale-heading h1{font-size:12px}.scale-heading #status{font-size:10px}.scale-box{margin-top:3px}
+ .workflow-switch{margin-bottom:8px}.workflow-actions button,.workflow-choice button{min-height:38px}
+}
