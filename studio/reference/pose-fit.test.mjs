@@ -162,3 +162,36 @@ console.log('World-space XYZ movement and optional photo lock passed.');
  assert(footResult.distance<.04);
  assert.deepEqual(posedPoints(footRig,footResult.pose)['r-ankle'],posedPoints(footRig,footStart)['r-ankle']);
  console.log('Independent forefoot articulation passed.');
+
+
+// Whole-character placement is rigid, separate from local pose and cameras.
+const {defaultPlacement,normalizePlacement,objectPlacement,placePoints}=await import('./character-placement.mjs');
+const {landmarkAxes}=await import('./pose-fit.js');
+const placement={yaw:52,pitch:13,roll:-9,x:22,y:11,z:-18},floor=-8;
+const posedWorld=posedPoints(rig,pose,placement,floor);
+const worldNeutral=posedPoints(rig,zeroPose(rig),placement,floor);
+const local=posedPoints(rig,pose);
+assert.deepEqual(posedPoints(rig,pose,defaultPlacement(),floor),local);
+assert.deepEqual(normalizePlacement(undefined),defaultPlacement());
+assert.equal(normalizePlacement({yaw:999,y:NaN}).yaw,180);
+assert.equal(normalizePlacement({yaw:999,y:NaN}).y,0);
+const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
+assert(Math.abs(distance(local['l-elbow'],local['l-wrist'])-distance(posedWorld['l-elbow'],posedWorld['l-wrist']))<1e-9);
+const parent=new THREE.Object3D(),mid=3,basePos=new THREE.Vector3(2,9,-4);
+const object=objectPlacement(placement,floor,mid,basePos);
+parent.position.copy(object.position);parent.quaternion.copy(object.q);parent.updateMatrixWorld(true);
+for(const [k,p] of Object.entries(local)){
+ const rendered=new THREE.Vector3(p[0],p[1]+mid,p[2]).applyMatrix4(parent.matrixWorld).sub(basePos).sub(new THREE.Vector3(0,mid,0));
+ assert(distance(rendered.toArray(),posedWorld[k])<1e-5,k);
+}
+// Move a joint after rotating/tilting/translating the entire character.
+const indexPlaced=rig.params.findIndex(p=>p.joint==='lowerarm01.L'&&p.label==='Flex'),placedTargetPose=zeroPose(rig);placedTargetPose[indexPlaced]=40;
+const goalPlaced=posedPoints(rig,placedTargetPose,placement,floor)['l-wrist'];
+const placedSession=beginLandmarkPosition(rig,'l-wrist',frame,zeroPose(rig),{placement,neutralFloor:floor});
+const placedResult=moveLandmarkPosition(placedSession,goalPlaced);
+assert(placedResult.distance<.12);assert.deepEqual(placedSession.placement,placement);
+assert.deepEqual(posedPoints(rig,placedResult.pose,placement,floor)['r-shoulder'],worldNeutral['r-shoulder']);
+const axesPlaced=landmarkAxes(rig,placedResult.pose,'l-wrist',placement);
+for(const a of axesPlaced)assert(Math.abs(Math.hypot(...a)-1)<1e-8);
+assert(Math.abs(axesPlaced[0].reduce((sum,a,i)=>sum+a*axesPlaced[1][i],0))<1e-8);
+console.log('Rigid scene placement, renderer coordinate equivalence, rotated-world IK and local basis passed.');

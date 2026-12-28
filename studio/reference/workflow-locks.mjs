@@ -1,7 +1,7 @@
-// Independent locks: photo/camera/pose belong to each reference; scale/shape are shared.
-export const viewLockKeys=['photo','camera','pose'];
+// Independent locks: photo/camera/placement/pose belong to each reference; scale/shape are shared.
+export const viewLockKeys=['photo','camera','placement','pose'];
 export const sharedLockKeys=['scale','shape'];
-export const lockOrder=['photo','scale','camera','pose','shape'];
+export const lockOrder=['photo','scale','camera','placement','pose','shape'];
 export function normalizeLocks(value,keys){
  return Object.fromEntries(keys.map(k=>[k,value?.[k]===true]));
 }
@@ -31,3 +31,4 @@ export function solveHeightLock({target,min,max,value,height,apply,tolerance=.12
  if(best.x!==x){y=apply(best.x);x=best.x;}
  return {ok:Math.abs(y-target)<=tolerance,value:x,height:y};
 }
+

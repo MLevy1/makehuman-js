@@ -127,14 +127,14 @@ aside[data-section="camera"] .scale-box,aside[data-section="camera"] .scale-read
 @media(max-width:790px) and (orientation:portrait){
  main{grid-template-rows:minmax(0,57%) minmax(0,1fr)}
  aside{display:flex;overflow:hidden}.aside-head{padding:5px 8px 0}.panel{min-height:0;overflow:auto;flex:1;padding:8px}
- nav[aria-label="Studio workflow"]{grid-template-columns:repeat(6,minmax(0,1fr));margin:4px 0 5px;gap:3px}
+ nav[aria-label="Studio workflow"]{grid-template-columns:repeat(4,minmax(0,1fr));margin:4px 0 5px;gap:3px}
  nav[aria-label="Studio workflow"] button{font-size:10px;min-height:36px;padding:4px 1px}
  .scale-heading h1{font-size:12px}.scale-heading #status{font-size:10px}.scale-box{margin-top:3px}
  .workflow-switch{margin-bottom:8px}.workflow-actions button,.workflow-choice button{min-height:38px}
 }
 
 /* Calibration locks stay accessible without adding another navigation level. */
-.workflow-locks{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:0 0 6px}
+.workflow-locks{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:0 0 6px}
 .workflow-locks button{display:flex;flex-direction:column;min-width:0;padding:4px 2px;gap:1px;min-height:36px;font-size:11px;line-height:1.1;border-radius:6px}
 .workflow-locks .lock-state{font-size:9px;color:var(--muted);font-weight:400}
 .workflow-locks button.locked{background:#29463e;border-color:#80b5a5;color:#c8f4e8}
@@ -142,3 +142,6 @@ aside[data-section="camera"] .scale-box,aside[data-section="camera"] .scale-read
 .workflow-guide{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;padding:7px 9px;border:1px solid #405b55;border-radius:8px;background:#202d2b;margin:0 0 10px;font-size:11px;line-height:1.4}
 .workflow-guide strong{color:var(--accent);font-size:12px}.workflow-guide span{flex:1 1 170px;color:#c2d0d0}.workflow-guide button{min-height:30px;padding:4px 7px;font-size:11px;white-space:normal}
 @media(max-width:790px) and (orientation:portrait){.workflow-locks{gap:3px;margin-bottom:4px}.workflow-locks button{min-height:32px;font-size:10px}.workflow-locks .lock-state{font-size:8px}.workflow-guide{padding:6px;margin-bottom:6px}}
+
+
+aside[data-section="placement"] .scale-box,aside[data-section="placement"] .scale-readout{display:none}

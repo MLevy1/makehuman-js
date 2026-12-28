@@ -2,6 +2,7 @@
 // All coordinates used by the fit are in the neutral mesh's local space.
 import * as THREE from 'three';
 import {basis,fitCamera,fitCameraOffset,projectPoint,rmsError,cameraLimits,defaultCamera,perspectiveDistance} from './camera-fit.js';
+import {placePoints,placementQuaternion} from './character-placement.mjs';
 import {contactKeys,contactState,sceneCost} from './scene-fit.js';
 const D=Math.PI/180,clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 const vec=a=>new THREE.Vector3(...a);
@@ -94,20 +95,30 @@ function localQ(rig,j,pose){
 function rootOffset(rig,j,pose){
  const v=new THREE.Vector3();for(const i of j.params){const p=rig.params[i];if(p.kind==='translation')v.addScaledVector(p.axis,(pose[i]||0)/10);}return v;
 }
-export function posedPoints(rig,pose){
+function poseTransforms(rig,pose){
  const rotations=[],positions=[];
  for(const j of rig.joints){
   const parent=j.parent,local=localQ(rig,j,pose);
   if(parent<0){positions.push(j.p.clone().add(rootOffset(rig,j,pose)));rotations.push(local);}
   else{positions.push(j.p.clone().sub(rig.joints[parent].p).applyQuaternion(rotations[parent]).add(positions[parent]));rotations.push(rotations[parent].clone().multiply(local));}
  }
+ return {rotations,positions};
+}
+export function posedPoints(rig,pose,placement=null,floor=0){
+ const {rotations,positions}=poseTransforms(rig,pose);
  const out={};
  const transform=(point,joint)=>joint<0?point:point.clone().sub(rig.joints[joint].p).applyQuaternion(rotations[joint]).add(positions[joint]);
  for(const [key,{point,joint,samples}] of Object.entries(rig.points)){
   const p=samples.length?samples.reduce((v,s)=>v.addScaledVector(transform(s.point,s.joint),s.weight),new THREE.Vector3()):transform(point,joint);
   out[key]=p.toArray();
  }
- return out;
+ return placePoints(out,placement,floor);
+}
+// Local anatomical basis: neutral model axes follow the selected joint and character placement.
+export function landmarkAxes(rig,pose,key,placement){
+ const j=rig.points[key]?.joint??-1,q=placementQuaternion(placement);
+ if(j>=0)q.multiply(poseTransforms(rig,pose).rotations[j]);
+ return xyz.map(a=>a.clone().applyQuaternion(q).toArray());
 }
 export function applyPose(rig,pose){
  if(!rig)return;
@@ -123,14 +134,14 @@ const torso=new Set(['l-hip','r-hip','l-shoulder','r-shoulder']);
 export function fitCameraAndPose(rig,observations,which,frame,initialCamera,initialPose=[],fitScale=true,options={}){
  if(observations.length<4)throw Error('Mark at least four distinct landmarks.');
  const zero=zeroPose(rig),start=zero.map((_,i)=>clamp(initialPose[i]||0,rig.params[i].min,rig.params[i].max));
- const pairsFor=pose=>{const points=posedPoints(rig,pose);return observations.map(p=>({...p,point:points[p.key]}));};
+ const pairsFor=pose=>{const points=posedPoints(rig,pose,options.placement,options.neutralFloor);return observations.map(p=>({...p,point:points[p.key]}));};
  const before=rmsError(pairsFor(start),which,initialCamera,frame),ground=options.ground,neutralFloor=options.neutralFloor||0,groundOn=contactKeys(ground).length>0;
  // Fit the torso first (when possible): a bent wrist should not dictate the global camera.
  const anchors=observations.filter(p=>torso.has(p.key));
  const seeds=[{camera:{...initialCamera},pose:start.slice()}];if(!options.lockCamera)seeds.push({camera:{...initialCamera,yaw:0,pitch:0,roll:0},pose:start.slice()});
  for(const subset of options.lockCamera?[]:[anchors,observations]){
   if(subset.length<4)continue;
-  try{const pts=posedPoints(rig,start),result=fitCamera(subset.map(p=>({...p,point:pts[p.key]})),which,frame,initialCamera,fitScale,{sceneCost:state=>sceneCost(options.evidence,which,state,frame)});seeds.push({camera:result.state,pose:start.slice()});}catch{}
+  try{const pts=posedPoints(rig,start,options.placement,options.neutralFloor),result=fitCamera(subset.map(p=>({...p,point:pts[p.key]})),which,frame,initialCamera,fitScale,{sceneCost:state=>sceneCost(options.evidence,which,state,frame)});seeds.push({camera:result.state,pose:start.slice()});}catch{}
  }
  // Only optimize rotations that influence observed landmarks.
  const relevant=new Set();
@@ -140,7 +151,7 @@ export function fitCameraAndPose(rig,observations,which,frame,initialCamera,init
  // Regularization favors modest rotations and keeps depth-ambiguous solutions near neutral.
  // Camera offsets are solved analytically each trial rather than as independent parameters.
  function evaluate(pose,camera){
-  const pts=posedPoints(rig,pose);
+  const pts=posedPoints(rig,pose,options.placement,options.neutralFloor);
   const pairs=observations.map(p=>({...p,point:pts[p.key]}));
   const state=options.lockCamera?camera:fitCameraOffset(pairs,which,camera,frame);
   let error=0,sq=0;
@@ -210,7 +221,7 @@ export function beginLandmarkDrag(rig,key,which,frame,camera,pose=[],markedKeys=
  const hip=key.endsWith('-hip');
  const indices=rig.params.map((p,i)=>chain.includes(p.joint)&&(p.joint!=='root'||p.kind==='translation')?i:-1).filter(i=>i>=0);
  if(!indices.length)return null;
- const start=zeroPose(rig).map((_,i)=>pose[i]||0),points=posedPoints(rig,start);
+ const start=zeroPose(rig).map((_,i)=>pose[i]||0),points=posedPoints(rig,start,options.placement,options.neutralFloor);
  const project=k=>projectPoint(points[k],which,camera,frame);
  const reference=options.reference;
  // Preserve the current projection (not assumed or unmarked photo targets).
@@ -220,7 +231,7 @@ export function beginLandmarkDrag(rig,key,which,frame,camera,pose=[],markedKeys=
   weight:k===key?1.8:1.15
  })): [];
  return {rig,key,which,frame:{...frame},camera:{...camera},start,indices,origin:project(key),depth:depthOf(points[key],which,camera),
-  ground:options.ground,neutralFloor:options.neutralFloor||0,reference:reference?{which:reference.which,camera:{...reference.camera},frame:{...reference.frame},locks}:null,
+  placement:options.placement?{...options.placement}:null,ground:options.ground,neutralFloor:options.neutralFloor||0,reference:reference?{which:reference.which,camera:{...reference.camera},frame:{...reference.frame},locks}:null,
   anchors:[...new Set(hip?[]:markedKeys)].filter(k=>k!==key&&points[k]).map(k=>({key:k,point:project(k),weight:.035}))};
 }
 function linearSolve(a,b){
@@ -234,12 +245,12 @@ function linearSolve(a,b){
  const x=Array(n).fill(0);for(let i=n-1;i>=0;i--){let v=b[i];for(let j=i+1;j<n;j++)v-=a[i][j]*x[j];x[i]=v/a[i][i];}return x;
 }
 export function dragLandmark(session,target,previous=session.start,depthTarget=null){
- const {rig,key,which,camera,frame,start,indices,anchors,reference,ground,neutralFloor}=session;
+ const {rig,key,which,camera,frame,start,indices,anchors,reference,ground,neutralFloor,placement}=session;
  const scale=Math.max(1,frame.ppm*camera.zoom),pose=start.slice();
  for(const i of indices)pose[i]=clamp(previous[i]??start[i],rig.params[i].min,rig.params[i].max);
  const goals=[{key,point:target,weight:1},...anchors],prior=.0012;
  function evaluate(v){
-  const pts=posedPoints(rig,v),res=[];
+  const pts=posedPoints(rig,v,placement,neutralFloor),res=[];
   for(const g of goals){const p=projectPoint(pts[g.key],which,camera,frame),w=Math.sqrt(g.weight)/scale;res.push((p.x-g.point.x)*w,(p.y-g.point.y)*w);}
   if(reference){
    const refScale=Math.max(1,reference.frame.ppm*reference.camera.zoom);
@@ -274,7 +285,7 @@ export function dragLandmark(session,target,previous=session.start,depthTarget=n
    if(!choice)break;indices.forEach(i=>pose[i]=choice.candidate[i]);best=choice.trial;
   }
  }
- const finalPoints=posedPoints(rig,pose),projected=projectPoint(finalPoints[key],which,camera,frame);
+ const finalPoints=posedPoints(rig,pose,placement,neutralFloor),projected=projectPoint(finalPoints[key],which,camera,frame);
  const referenceError=reference?.locks.length?Math.sqrt(reference.locks.reduce((sum,g)=>{const p=projectPoint(finalPoints[g.key],reference.which,reference.camera,reference.frame);return sum+(p.x-g.point.x)**2+(p.y-g.point.y)**2;},0)/reference.locks.length):null;
  return {pose,projected,depth:depthOf(finalPoints[key],which,camera),error:Math.hypot(projected.x-target.x,projected.y-target.y),referenceError,nearLimit:indices.filter(i=>Math.min(pose[i]-rig.params[i].min,rig.params[i].max-pose[i])<.5).map(i=>rig.params[i].joint+' · '+rig.params[i].label)};
 }
@@ -286,19 +297,19 @@ export function beginLandmarkPosition(rig,key,frame,pose=[],options={}){
 }
 export function moveLandmarkPosition(session,target,previous=session.start){
  const out=dragLandmark(session,projectPoint(target,'front',session.camera,session.frame),previous,target[2]);
- const position=posedPoints(session.rig,out.pose)[session.key];
+ const position=posedPoints(session.rig,out.pose,session.placement,session.neutralFloor)[session.key];
  return {...out,position,distance:Math.hypot(...position.map((v,i)=>v-target[i]))};
 }
 
 // Apply ground contacts independently of photo fitting. Keep the rest of the
 // pose fixed and optionally penalize movement of marked photo joints.
-export function fitGroundPose(rig,initial,ground,neutralFloor,reference=null){
+export function fitGroundPose(rig,initial,ground,neutralFloor,reference=null,placement=null){
  const pose=zeroPose(rig).map((_,i)=>clamp(initial[i]||0,rig.params[i].min,rig.params[i].max)),start=pose.slice(),keys=contactKeys(ground);
  if(!keys.length)throw Error('Select at least one planted foot.');
  const sides=new Set(keys.map(k=>k.startsWith('l')?'L':'R'));
  const indices=rig.params.map((p,i)=>sides.has(p.joint.slice(-1))&&/^(upperleg01|lowerleg01|foot)\./.test(p.joint)?i:-1).filter(i=>i>=0);
- const original=posedPoints(rig,pose);
- function evaluate(p){const points=posedPoints(rig,p),contact=contactState(points,ground,neutralFloor);
+ const original=posedPoints(rig,pose,placement,neutralFloor);
+ function evaluate(p){const points=posedPoints(rig,p,placement,neutralFloor),contact=contactState(points,ground,neutralFloor);
   let cost=70*contact.errors.reduce((s,x)=>s+x*x,0)+indices.reduce((s,i)=>s+.00013*(p[i]-start[i])**2,0);
   if(reference)for(const k of reference.keys||[]){if(!points[k]||!original[k])continue;const a=projectPoint(points[k],reference.which,reference.camera,reference.frame),b=projectPoint(original[k],reference.which,reference.camera,reference.frame);cost+=.6*((a.x-b.x)**2+(a.y-b.y)**2)/Math.max(1,reference.frame.ppm*reference.camera.zoom)**2;}
   return {cost,contact};
@@ -307,3 +318,4 @@ export function fitGroundPose(rig,initial,ground,neutralFloor,reference=null){
  for(const step of [25,12,6,3,1,.3])for(let sweep=0;sweep<12;sweep++){let changed=false;for(const i of indices){let old=pose[i],chosen=old;const p=rig.params[i];for(const sign of [-1,1]){pose[i]=clamp(old+sign*step,p.min,p.max);let v=evaluate(pose);if(v.cost<best.cost-1e-8){best=v;chosen=pose[i];changed=true;}}pose[i]=chosen;}if(!changed)break;}
  return {pose,contact:best.contact};
 }
+
