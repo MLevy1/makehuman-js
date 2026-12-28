@@ -108,3 +108,23 @@ for(const name of ['straight','loose','bob','short']){
  }start+=guide.points.length*3;}
  console.log(name+' max turn '+maxTurn.toFixed(1)+' degrees; '+penetrations+'/'+contacts+' sampled torso intersections');
 }
+
+// Gathered hairstyles have scalp-root cards and closed-looking bundle
+// meshes in their own opaque strand material. The original recipe
+// format, painted coverage, and morphology-based fitting remain intact.
+for(const [preset,tubes] of [['highbun',4],['lowbun',4],['braid',3],['doublebraid',6]]){
+ const recipe=hairPreset(preset),normalized=normalizeHairRecipe(JSON.parse(JSON.stringify(recipe))),paths=generateGuides(scalp,normalized),bundles=paths.filter(g=>g.tube),geo=generateHairGeometry(scalp,recipe,paths);
+ assert.equal(normalized.preset,preset);assert.equal(normalized.style,recipe.style);
+ assert.equal(bundles.length,tubes);assert(paths.filter(g=>g.gather).length>200);
+ assert(geo.faces.some(f=>f.materialIndex===2));assert(geo.faces.length<65000);
+ assert(geo.vertices.every(v=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z)));
+ assert.equal(geo.faces.length,geo.faceVertexUvs[0].length);
+ assert.deepEqual(paths.map(g=>g.id),generateGuides(scalp,recipe).map(g=>g.id));
+ const erased={...recipe,coverage:Array(NX*NY).fill(0)};assert.equal(generateGuides(scalp,erased).length,0);assert.equal(generateHairGeometry(scalp,erased,[]).faces.length,0);
+ if(recipe.style==='doubleBraid'){const a=bundles[0].points.at(-1),b=bundles[3].points.at(-1);assert(Math.abs(a.x-b.x)>.4);}
+ if(recipe.style==='braid'){const shorter=generateGuides(scalp,{...recipe,braidLength:15}).find(g=>g.tube);assert(shorter.points.at(-1).y>bundles[0].points.at(-1).y+1);}
+ if(recipe.style==='bun'){const larger=generateGuides(scalp,{...recipe,bunSize:14}).find(g=>g.kind==='bunCore');assert(Math.max(...larger.radii)>Math.max(...bundles[0].radii));}
+ console.log(preset,paths.length+' guides',geo.faces.length+' faces',bundles.length+' bundles');
+}
+assert.equal(normalizeHairRecipe({name:'Long straight'}).style,'loose');
+assert.equal(normalizeHairRecipe({name:'Long straight'}).preset,'straight');
