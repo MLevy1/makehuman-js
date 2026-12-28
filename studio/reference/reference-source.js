@@ -31,6 +31,7 @@ const marks=[
  ['l-hip','Left hip','upperleg01.L____head'],['r-hip','Right hip','upperleg01.R____head'],
  ['l-knee','Left knee','lowerleg01.L____head'],['r-knee','Right knee','lowerleg01.R____head'],
  ['l-ankle','Left ankle','foot.L____head'],['r-ankle','Right ankle','foot.R____head'],
+ ['l-heel','Left heel',null,'foot.L'],['r-heel','Right heel',null,'foot.R'],['l-toe','Left forefoot',null,'foot.L'],['r-toe','Right forefoot',null,'foot.R'],
  ['l-ear','Left ear center',[12018,12040,12022,12044,12039],'head'],
  ['r-ear','Right ear center',[5419,5441,5423,5445,5440],'head'],
  ['l-eye','Left eye center','eye.L____tail','head'],['r-eye','Right eye center','eye.R____tail','head'],
@@ -361,12 +362,12 @@ function fitReferenceCamera(r){
  r.previousCamera={...r.camera};r.previousPose=r.pose.slice();r.camera=result.state;r.fitResult=result;status('Camera fitted');updateView(r);renderPanel();queue();
  }catch(e){status(e.message);}
 }
-function fitReferencePose(r){
+function fitReferencePose(r,lockCamera=false){
  try{
   flush();if(!poseRig)throw Error('Skeleton is not ready');
-  const result=fitCameraAndPose(poseRig,cameraPairs(r),r.key,cameraFrame(),r.camera,r.pose,r.fitScale,{...groundOptions(r),evidence:evidenceFor(r)});
+  const result=fitCameraAndPose(poseRig,cameraPairs(r),r.key,cameraFrame(),r.camera,r.pose,r.fitScale,{...groundOptions(r),evidence:evidenceFor(r),lockCamera});
   r.previousCamera={...r.camera};r.previousPose=r.pose.slice();r.pose=result.pose;r.camera=result.state;r.fitResult=result;
-  status(result.noImprovement?'No better pose found':'Camera and pose fitted'+(r.ground.left||r.ground.right?' · '+groundStatus(r):''));updateView(r);renderPanel();queue();
+  status(result.noImprovement?'No better pose found':(lockCamera?'Pose fitted · camera unchanged':'Camera and pose fitted')+(r.ground.left||r.ground.right?' · '+groundStatus(r):''));updateView(r);renderPanel();queue();
  }catch(e){status(e.message);console.error(e);}
 }
 function meshRender(which,ppm=pixelsPerDM(targetHeight),floor=FLOOR,state=null,viewport=null,pose=[]){
@@ -383,7 +384,8 @@ function meshRender(which,ppm=pixelsPerDM(targetHeight),floor=FLOOR,state=null,v
    const d=perspectiveDistance(state),f=s*d,near=.1,far=300;
    renderCamera=perspectiveCamera;
    renderCamera.projectionMatrix.set(2*f/W,0,(W-2*px)/W,0,0,2*f/H,(2*py-H)/H,0,0,0,-(far+near)/(far-near),-2*far*near/(far-near),0,0,-1,0);
-   renderCamera.up.set(...b.up);renderCamera.position.copy(pivot).addScaledVector(new THREE.Vector3(...b.direction),d);renderCamera.lookAt(pivot);
+   renderCamera.up.set(...b.up);const aim=pivot.clone();if(state.physical){aim.addScaledVector(new THREE.Vector3(...b.right),-(state.shiftX||0));aim.addScaledVector(new THREE.Vector3(...b.up),-(state.shiftY||0));}
+   renderCamera.position.copy(aim).addScaledVector(new THREE.Vector3(...b.direction),d);renderCamera.lookAt(aim);
   }else{camera.up.set(...b.up);camera.position.copy(pivot).addScaledVector(new THREE.Vector3(...b.direction),70);camera.lookAt(pivot);}
  }else if(which==='top'||which==='bottom'){
   const mid=(minY+maxY)/2+human.position.y,z=(minZ+maxZ)/2+cz;
@@ -462,7 +464,7 @@ function inspectorLock(r,state,world=false){
  // pointer if looking nearly along the original line of sight.
  if(!world&&Math.abs(a.reduce((s,x,i)=>s+x*b[i],0))>.94)return null;
  const key=r.jointKey,side=key.slice(0,2);
- const limb=key.endsWith('-shoulder')||key.endsWith('-elbow')||key.endsWith('-wrist')?['shoulder','elbow','wrist']:key.endsWith('-hip')||key.endsWith('-knee')||key.endsWith('-ankle')?['hip','knee','ankle']:[];
+ const limb=key.endsWith('-shoulder')||key.endsWith('-elbow')||key.endsWith('-wrist')?['shoulder','elbow','wrist']:key.endsWith('-hip')||key.endsWith('-knee')||(key.endsWith('-ankle')||key.endsWith('-toe')||key.endsWith('-heel'))?['hip','knee','ankle','heel','toe']:[];
  const keys=limb.length?limb.map(k=>side+k):['crown','nose'];
  // Include observed surface/joint landmarks too: only the affected bones
  // can influence these constraints, so unrelated points stay unchanged.
@@ -530,7 +532,7 @@ function renderInspectorAngles(r){
  const box=$('inspect-angles');box.replaceChildren();
  if(!r.jointKey)return;
  const key=r.jointKey,side=key[0]==='l'?'L':'R';
- let names=key.endsWith('-shoulder')?['clavicle.'+side,'shoulder01.'+side,'upperarm01.'+side]:key.endsWith('-elbow')?['upperarm01.'+side,'lowerarm01.'+side]:key.endsWith('-wrist')?['lowerarm01.'+side,'lowerarm02.'+side,'wrist.'+side]:key.endsWith('-hip')?['root','spine04','spine02','upperleg01.'+side]:key.endsWith('-knee')?['upperleg01.'+side,'lowerleg01.'+side]:key.endsWith('-ankle')?['lowerleg01.'+side,'lowerleg02.'+side,'foot.'+side]:['neck01','head'];
+ let names=key.endsWith('-shoulder')?['clavicle.'+side,'shoulder01.'+side,'upperarm01.'+side]:key.endsWith('-elbow')?['upperarm01.'+side,'lowerarm01.'+side]:key.endsWith('-wrist')?['lowerarm01.'+side,'lowerarm02.'+side,'wrist.'+side]:key.endsWith('-hip')?['root','spine04','spine02','upperleg01.'+side]:key.endsWith('-knee')?['upperleg01.'+side,'lowerleg01.'+side]:(key.endsWith('-ankle')||key.endsWith('-toe')||key.endsWith('-heel'))?['upperleg01.'+side,'lowerleg01.'+side,'lowerleg02.'+side,'foot.'+side]:['neck01','head'];
  for(const joint of poseRig.joints.filter(j=>names.includes(j.name))){
   for(const i of joint.params){const p=poseRig.params[i];if(p.kind==='translation')continue;let started=false;
    const row=labeledRange(box,joint.label+' · '+p.label,p.min,p.max,.5,r.pose[i]||0,v=>{if(!started){rememberInspector(r);started=true;}r.pose[i]=v;r.fitResult=null;inspectorChanged=true;setInspectorNote('Rotation adjusted · photo camera unchanged');queue();},v=>v.toFixed(1)+'°');
@@ -681,12 +683,24 @@ function renderGroundControls(box,r,inInspector=false){
  const fit=button(box,'Refit planted feet',()=>refitGround(r,inInspector),'primary');fit.disabled=!r.ground.left&&!r.ground.right||!contactState(referencePoints(r),r.ground,neutralFloor()).keys.length;
  box.append(make('p','note','Contacts favor a level heel and forefoot. Auto floor height follows the feet; turn it off for a fixed plane. Refit after manual angles; the photo fit may change.'));
 }
+function photoCenteredCamera(r){
+ const old=r.camera,frame=cameraFrame(),t=r.img?transform(r):null,center=t?toCanvas({x:r.img.width/2,y:r.img.height/2},t):{x:frame.cx,y:frame.cy};
+ const dx=center.x-frame.cx,dy=center.y-frame.cy,s=frame.ppm*old.zoom;
+ return {...old,projection:'perspective',physical:true,distance:perspectiveDistance(old),dx,dy,shiftX:Math.max(-30,Math.min(30,(old.shiftX||0)+(old.dx-dx)/s)),shiftY:Math.max(-30,Math.min(30,(old.shiftY||0)-(old.dy-dy)/s))};
+}
 function renderSceneControls(panel,r){
  const box=make('details','group');box.append(make('summary','','Scene calibration & ground'));
  const row=make('div','row');
- for(const [key,label] of [['orthographic','Orthographic'],['perspective','Perspective']])button(row,label,()=>{r.camera={...r.camera,projection:key,distance:perspectiveDistance(r.camera)};r.fitResult=null;renderPanel();queue();},(r.camera.projection||'orthographic')===key?'selected':'');
+ for(const [key,label] of [['orthographic','Orthographic'],['perspective','Perspective']])button(row,label,()=>{r.camera=key==='perspective'?photoCenteredCamera(r):{...r.camera,projection:key,physical:false,shiftX:0,shiftY:0,distance:perspectiveDistance(r.camera)};r.fitResult=null;renderPanel();queue();},(r.camera.projection||'orthographic')===key?'selected':'');
  box.append(row);if(r.camera.projection==='perspective')labeledRange(box,'Camera distance (m)',cameraLimits.distance[0]/10,cameraLimits.distance[1]/10,.1,perspectiveDistance(r.camera)/10,v=>{r.camera.distance=v*10;r.fitResult=null;queue();},v=>v.toFixed(1)+' m');
- box.append(make('p','note','Mark two real-world parallel floor edges and/or vertical wall edges. Scene lines constrain tilt and roll, not a unique focal length. Perspective distance changes depth exaggeration.'));
+ if(r.camera.projection==='perspective'){
+  button(box,r.camera.physical?'Recenter lens on photo':'Use photo-centered perspective',()=>{saveJointUndo(r);r.camera=photoCenteredCamera(r);renderPanel();queue();}); 
+  if(r.camera.physical){
+   for(const [key,label] of [['shiftX','Lateral framing shift (cm)'],['shiftY','Vertical framing shift (cm)']])labeledRange(box,label,-300,300,1,(r.camera[key]||0)*10,v=>{r.camera[key]=v/10;r.fitResult=null;queue();},v=>v.toFixed(0)+' cm');
+   box.append(make('p','note','Framing shifts move the camera in 3D with its orientation fixed. Lens center remains at the photo center; use Recenter after changing photo calibration or framing.'));
+  }else box.append(make('p','note','Legacy perspective shifts the image center. Switch to photo-centered perspective for close or off-center photographs.'));
+ }
+ box.append(make('p','note','Mark two real-world parallel floor edges and/or vertical wall edges. Scene lines constrain tilt and roll, not a unique focal length. Perspective distance and camera zoom together determine the lens field of view.'));
  if(r.img){
   for(const [key,label] of [['ground-a1','Floor line A'],['ground-b1','Floor line B'],['vertical-a1','Vertical line A'],['vertical-b1','Vertical line B']]){
    const end=key.slice(0,-1)+'2',has=r.sceneMarks?.[key]&&r.sceneMarks?.[end];button(box,(has?'✓ ':'')+label,()=>{r.stage='scene:'+key;setLayout(r.key);updateView(r);renderPanel();queue();});
@@ -709,7 +723,7 @@ function renderCamera(panel){
   check(card,'Show projected mesh landmarks',r.showMarkers,v=>{r.showMarkers=v;queue();});
   labeledRange(card,'Landmark ring diameter',18,48,2,markerDiameter,v=>{markerDiameter=v;queue();},v=>Math.round(v)+' px');
   const fit=button(card,'Fit camera from landmarks',()=>fitReferenceCamera(r),'primary');fit.id='fit-camera';fit.disabled=cameraPairs(r).length<4;
-  const fitPose=button(card,'Fit camera & pose',()=>fitReferencePose(r),'primary');fitPose.id='fit-pose';fitPose.disabled=!poseRig||cameraPairs(r).length<4;card.append(make('p','note','Pose fitting rotates joints toward visible landmarks without changing bone lengths. Hidden depth remains uncertain.'));
+  const fitPose=button(card,'Fit camera & pose',()=>fitReferencePose(r),'primary');fitPose.id='fit-pose';fitPose.disabled=!poseRig||cameraPairs(r).length<4;const lockedFit=button(card,'Fit pose only · lock camera',()=>fitReferencePose(r,true));lockedFit.disabled=fitPose.disabled;card.append(make('p','note','Pose fitting rotates joints toward visible landmarks without changing bone lengths. Hidden depth remains uncertain.'));
   const delta=make('div','camera-residual');delta.id='mark-deltas';card.append(delta);
  }else card.append(make('p','note','Load a reference image to fit its camera. Manual camera controls work without a photo.'));
  panel.append(card);
@@ -722,8 +736,8 @@ function renderCamera(panel){
  panel.append(make('h3','','Manual orientation'));
  const set=(key,value)=>{r.camera[key]=value;r.fitResult=null;queue();};
  for(const [key,label] of [['yaw','Yaw · turn'],['pitch','Pitch · elevation'],['roll','Roll · tilt']])labeledRange(panel,label,...cameraLimits[key],.1,r.camera[key],v=>set(key,v),v=>v.toFixed(1)+'°');
- labeledRange(panel,'Camera horizontal offset',Math.min(-W*2,r.camera.dx),Math.max(W*2,r.camera.dx),.5,r.camera.dx,v=>set('dx',v),v=>Math.round(v)+' px');
- labeledRange(panel,'Camera vertical offset',Math.min(-H*2,r.camera.dy),Math.max(H*2,r.camera.dy),.5,r.camera.dy,v=>set('dy',v),v=>Math.round(v)+' px');
+ labeledRange(panel,r.camera.physical?'Lens center X (px)':'Camera horizontal offset',Math.min(-W*2,r.camera.dx),Math.max(W*2,r.camera.dx),.5,r.camera.dx,v=>set('dx',v),v=>Math.round(v)+' px');
+ labeledRange(panel,r.camera.physical?'Lens center Y (px)':'Camera vertical offset',Math.min(-H*2,r.camera.dy),Math.max(H*2,r.camera.dy),.5,r.camera.dy,v=>set('dy',v),v=>Math.round(v)+' px');
  labeledRange(panel,'Camera zoom',...cameraLimits.zoom,.005,r.camera.zoom,v=>set('zoom',v),v=>Math.round(v*100)+'%');
  const row=make('div','row');button(row,'Reset camera',()=>{r.camera=defaultCamera();r.fitResult=null;renderPanel();queue();});const undo=button(row,'Undo last fit / drag',()=>undoReference(r));undo.disabled=!r.previousCamera;panel.append(row);
  if(poseRig){
@@ -815,7 +829,7 @@ async function saveWorkspace(){
  download('reference-workspace.json',JSON.stringify(data),'application/json');status('Workspace saved · photos, poses and alignment included');recoveryStatus('Workspace downloaded');
  }catch(e){status('Workspace export failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
 }
-function cameraState(v){const d=defaultCamera();return {yaw:finite(v?.yaw,d.yaw,...cameraLimits.yaw),pitch:finite(v?.pitch,d.pitch,...cameraLimits.pitch),roll:finite(v?.roll,d.roll,...cameraLimits.roll),zoom:finite(v?.zoom,1,...cameraLimits.zoom),dx:finite(v?.dx,0),dy:finite(v?.dy,0),projection:v?.projection==='perspective'?'perspective':'orthographic',distance:finite(v?.distance,35,...cameraLimits.distance)};}
+function cameraState(v){const d=defaultCamera();return {yaw:finite(v?.yaw,d.yaw,...cameraLimits.yaw),pitch:finite(v?.pitch,d.pitch,...cameraLimits.pitch),roll:finite(v?.roll,d.roll,...cameraLimits.roll),zoom:finite(v?.zoom,1,...cameraLimits.zoom),dx:finite(v?.dx,0),dy:finite(v?.dy,0),projection:v?.projection==='perspective'?'perspective':'orthographic',distance:finite(v?.distance,35,...cameraLimits.distance),physical:v?.physical===true,shiftX:finite(v?.shiftX,0,...cameraLimits.shiftX),shiftY:finite(v?.shiftY,0,...cameraLimits.shiftY)};}
 async function prepareViews(data){
  // Decode everything before mutating the currently open project.
  const result={};for(const key of viewKeys){

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import THREE from 'three';
 import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition} from './pose-fit.js';
-import {projectPoint,fitCamera,defaultCamera} from './camera-fit.js';
+import {projectPoint,fitCamera,defaultCamera,basis,fitCameraOffset} from './camera-fit.js';
 
 // Test the actual MakeHuman joint hierarchy rather than a simplified stick figure.
 const data=JSON.parse(fs.readFileSync(new URL('../node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url),'utf8'));
@@ -134,3 +134,31 @@ console.log('World-space XYZ movement and optional photo lock passed.');
  resetPose(rig);mesh.updateMatrixWorld(true);
  assert.deepEqual(bones.map(b=>b.position.length()),neutralLengths);
  console.log('Pelvis translation preserves orientation and matches rendered skeleton.');
+
+ // Reproduce an oblique, off-center, close perspective with crossed legs.
+ const cross=zeroPose(rig);
+ for(const [joint,label,value] of [['upperleg01.L','Z',-25],['upperleg01.R','Z',-20],['upperleg01.L','X',18],['lowerleg01.R','Flex',26],['spine04','Z',-12],['spine02','Y',22]]){const i=rig.params.findIndex(p=>p.joint===joint&&p.label.startsWith(label));cross[i]=value;}
+ const crossPts=posedPoints(rig,cross),lens={...defaultCamera(),projection:'perspective',physical:true,yaw:24,pitch:28,roll:-9,distance:21,zoom:.91,dx:35,dy:-27,shiftX:3.2,shiftY:-4.1};
+ const pairs=Object.entries(crossPts).map(([key,point])=>({key,point,photo:projectPoint(point,'back',lens,frame)}));
+ const physical=fitCamera(pairs,'back',frame,{...lens,yaw:20,pitch:20,roll:0,shiftX:0,shiftY:0,distance:25},true);
+ console.log('Off-center physical perspective:',physical.rms.toFixed(2),'px');
+ assert(physical.rms<1.5);
+ const solvedShift=fitCameraOffset(pairs,'back',{...lens,shiftX:0,shiftY:0},frame);
+ assert(Math.abs(solvedShift.shiftX-lens.shiftX)<1e-8);assert(Math.abs(solvedShift.shiftY-lens.shiftY)<1e-8);
+ const {right,up,direction}=basis('back',lens),aim=new THREE.Vector3().addScaledVector(new THREE.Vector3(...right),-lens.shiftX).addScaledVector(new THREE.Vector3(...up),-lens.shiftY);
+ const actual=new THREE.PerspectiveCamera(),W=540,H=680,f=frame.ppm*lens.zoom*lens.distance,px=frame.cx+lens.dx,py=frame.cy+lens.dy,near=.1,far=300;
+ actual.projectionMatrix.set(2*f/W,0,(W-2*px)/W,0,0,2*f/H,(2*py-H)/H,0,0,0,-(far+near)/(far-near),-2*far*near/(far-near),0,0,-1,0);
+ actual.up.set(...up);actual.position.copy(aim).addScaledVector(new THREE.Vector3(...direction),lens.distance);actual.lookAt(aim);actual.updateMatrixWorld(true);
+ for(const p of pairs){const v=new THREE.Vector3(...p.point).project(actual);assert(Math.hypot((v.x+1)*W/2-p.photo.x,(1-v.y)*H/2-p.photo.y)<.001);}
+ const lockedFit=fitCameraAndPose(rig,pairs,'back',frame,lens,cross,true,{lockCamera:true});
+ assert.deepEqual(lockedFit.state,lens);assert(lockedFit.rms<.1);
+ console.log('Physical camera, renderer agreement, and locked pose fit passed.');
+
+ const footLandmarks={...landmarks,'l-toe':{bone:'foot.L',point:point('foot.L').add(new THREE.Vector3(0,-.2,1.1)).toArray()}};
+ const footRig=createPoseRig(mesh,0,footLandmarks),footStart=zeroPose(footRig),footGoal=footStart.slice();
+ footGoal[footRig.params.findIndex(p=>p.joint==='foot.L')]=20;
+ const footTarget=posedPoints(footRig,footGoal)['l-toe'],footSession=beginLandmarkPosition(footRig,'l-toe',frame,footStart);
+ const footResult=moveLandmarkPosition(footSession,footTarget);
+ assert(footResult.distance<.04);
+ assert.deepEqual(posedPoints(footRig,footResult.pose)['r-ankle'],posedPoints(footRig,footStart)['r-ankle']);
+ console.log('Independent forefoot articulation passed.');

@@ -1,7 +1,7 @@
 // Pose controls are rotations of the existing MakeHuman head-pivot bones.
 // All coordinates used by the fit are in the neutral mesh's local space.
 import * as THREE from 'three';
-import {basis,fitCamera,projectPoint,rmsError,cameraLimits,defaultCamera,perspectiveDistance} from './camera-fit.js';
+import {basis,fitCamera,fitCameraOffset,projectPoint,rmsError,cameraLimits,defaultCamera,perspectiveDistance} from './camera-fit.js';
 import {contactKeys,contactState,sceneCost} from './scene-fit.js';
 const D=Math.PI/180,clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 const vec=a=>new THREE.Vector3(...a);
@@ -127,8 +127,8 @@ export function fitCameraAndPose(rig,observations,which,frame,initialCamera,init
  const before=rmsError(pairsFor(start),which,initialCamera,frame),ground=options.ground,neutralFloor=options.neutralFloor||0,groundOn=contactKeys(ground).length>0;
  // Fit the torso first (when possible): a bent wrist should not dictate the global camera.
  const anchors=observations.filter(p=>torso.has(p.key));
- const seeds=[{camera:{...initialCamera},pose:start.slice()},{camera:{...initialCamera,yaw:0,pitch:0,roll:0},pose:start.slice()}];
- for(const subset of [anchors,observations]){
+ const seeds=[{camera:{...initialCamera},pose:start.slice()}];if(!options.lockCamera)seeds.push({camera:{...initialCamera,yaw:0,pitch:0,roll:0},pose:start.slice()});
+ for(const subset of options.lockCamera?[]:[anchors,observations]){
   if(subset.length<4)continue;
   try{const pts=posedPoints(rig,start),result=fitCamera(subset.map(p=>({...p,point:pts[p.key]})),which,frame,initialCamera,fitScale,{sceneCost:state=>sceneCost(options.evidence,which,state,frame)});seeds.push({camera:result.state,pose:start.slice()});}catch{}
  }
@@ -141,19 +141,15 @@ export function fitCameraAndPose(rig,observations,which,frame,initialCamera,init
  // Camera offsets are solved analytically each trial rather than as independent parameters.
  function evaluate(pose,camera){
   const pts=posedPoints(rig,pose);
-  let sw=0,dx=0,dy=0;
-  const projections=observations.map(p=>{
-   const q=projectPoint(pts[p.key],which,{...camera,dx:0,dy:0},frame),w=p.weight??1,x=q.x-frame.cx,y=q.y-frame.cy;
-   sw+=w;dx+=w*(p.photo.x-frame.cx-x);dy+=w*(p.photo.y-frame.cy-y);return {p,x,y,w};
-  });
-  dx/=sw;dy/=sw;
+  const pairs=observations.map(p=>({...p,point:pts[p.key]}));
+  const state=options.lockCamera?camera:fitCameraOffset(pairs,which,camera,frame);
   let error=0,sq=0;
-  for(const {p,x,y,w} of projections){const e=Math.hypot(frame.cx+dx+x-p.photo.x,frame.cy+dy+y-p.photo.y);sq+=e*e;const n=e/Math.max(1,frame.ppm);error+=w*(n<1.2?n*n:2.4*n-1.44);}
+  for(const p of pairs){const q=projectPoint(p.point,which,state,frame),e=Math.hypot(q.x-p.photo.x,q.y-p.photo.y),w=p.weight??1;sq+=e*e;const n=e/Math.max(1,frame.ppm);error+=w*(n<1.2?n*n:2.4*n-1.44);}
   // Small penalties disambiguate unconstrained angles, not bone lengths.
   const penalty=pose.reduce((s,a,i)=>s+(rig.params[i].kind==='translation'?0:.000025*a*a*(rig.params[i].joint==='root'?3:1)),0);
   const anglePenalty=.000012*(camera.pitch**2+camera.roll**2)+.000004*camera.yaw**2;
-  const contact=contactState(pts,ground,neutralFloor),scene=sceneCost(options.evidence,which,{...camera,dx,dy},frame);
-  return {cost:error+penalty+anglePenalty+35*contact.errors.reduce((s,x)=>s+x*x,0)+scene*40,contact,rms:Math.sqrt(sq/observations.length),state:{...camera,dx,dy},pose:pose.slice()};
+  const contact=contactState(pts,ground,neutralFloor),scene=sceneCost(options.evidence,which,state,frame);
+  return {cost:error+penalty+anglePenalty+35*contact.errors.reduce((s,x)=>s+x*x,0)+scene*40,contact,rms:Math.sqrt(sq/observations.length),state:{...state},pose:pose.slice()};
  }
  let best=null;
  for(const seed of seeds){
@@ -166,7 +162,7 @@ export function fitCameraAndPose(rig,observations,which,frame,initialCamera,init
      for(const sign of [-1,1]){pose[i]=clamp(value+sign*step,p.min,p.max);if(pose[i]===value)continue;const c=evaluate(pose,cam);if(c.cost<local.cost){local=c;chosen=pose[i];}}
      pose[i]=chosen;current=local;
     }
-    for(const key of ['yaw','pitch','roll',...(fitScale?['zoom']:[]),...(cam.projection==='perspective'?['distance']:[])]){
+    for(const key of options.lockCamera?[]:['yaw','pitch','roll',...(fitScale?['zoom']:[]),...(cam.projection==='perspective'?['distance']:[])]){
      const v=key==='distance'?perspectiveDistance(cam):cam[key],delta=key==='zoom'||key==='distance'?v*step/160:step/2;let local=current,chosen=v;
      for(const sign of [-1,1]){cam[key]=clamp(v+sign*delta,...cameraLimits[key]);if(cam[key]===v)continue;const c=evaluate(pose,cam);if(c.cost<local.cost){local=c;chosen=cam[key];}}
      cam[key]=chosen;current=local;
@@ -192,12 +188,13 @@ const dragChain=key=>{
  if(key.endsWith('-hip'))return ['root'];
  if(key.endsWith('-knee'))return ['upperleg01.'+side];
  if(key.endsWith('-ankle'))return ['upperleg01.'+side,'lowerleg01.'+side];
+ if(key.endsWith('-toe')||key.endsWith('-heel'))return ['foot.'+side,'lowerleg02.'+side];
  return [];
 };
 export const isDraggable=key=>dragChain(key).length>0;
 export function twistParameter(rig,key){
  const side=key[0]==='l'?'L':'R';
- const joint=key.endsWith('-shoulder')?'upperarm01.'+side:key.endsWith('-elbow')||key.endsWith('-wrist')?'lowerarm02.'+side:key.endsWith('-hip')?'upperleg01.'+side:key.endsWith('-knee')?'lowerleg02.'+side:key.endsWith('-ankle')?'foot.'+side:key==='crown'||key==='nose'?'head':'';
+ const joint=key.endsWith('-shoulder')?'upperarm01.'+side:key.endsWith('-elbow')||key.endsWith('-wrist')?'lowerarm02.'+side:key.endsWith('-hip')?'upperleg01.'+side:key.endsWith('-knee')?'lowerleg02.'+side:(key.endsWith('-ankle')||key.endsWith('-toe')||key.endsWith('-heel'))?'foot.'+side:key==='crown'||key==='nose'?'head':'';
  return rig.params.findIndex(p=>p.joint===joint&&(p.label==='Twist'||joint==='head'&&p.label.startsWith('Y')));
 }
 const depthOf=(point,which,camera)=>basis(which,camera).direction.reduce((s,x,i)=>s+x*point[i],0);

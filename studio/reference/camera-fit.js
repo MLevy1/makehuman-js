@@ -5,7 +5,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 export const baseYaw={front:0,side:90,back:180,right:-90};
 export const defaultCamera=()=>({yaw:0,pitch:0,roll:0,dx:0,dy:0,zoom:1});
-export const cameraLimits={yaw:[-180,180],pitch:[-85,85],roll:[-180,180],zoom:[.1,12],distance:[8,300]};
+export const cameraLimits={yaw:[-180,180],pitch:[-85,85],roll:[-180,180],zoom:[.1,12],distance:[8,300],shiftX:[-30,30],shiftY:[-30,30]};
 export function basis(which,{yaw=0,pitch=0,roll=0}={}){
  const t=((baseYaw[which]||0)+yaw)*D,p=pitch*D,r=roll*D;
  const st=Math.sin(t),ct=Math.cos(t),sp=Math.sin(p),cp=Math.cos(p),sr=Math.sin(r),cr=Math.cos(r);
@@ -20,7 +20,8 @@ export function projectionScale(point,which,state,frame){
 }
 export function projectPoint(point,which,state,frame){
  const b=basis(which,state),s=projectionScale(point,which,state,frame);
- return {x:frame.cx+state.dx+s*dot(point,b.right),y:frame.cy+state.dy-s*dot(point,b.up)};
+ const physical=state.projection==='perspective'&&state.physical;
+ return {x:frame.cx+state.dx+s*(dot(point,b.right)+(physical?state.shiftX||0:0)),y:frame.cy+state.dy-s*(dot(point,b.up)+(physical?state.shiftY||0:0))};
 }
 export function residuals(pairs,which,state,frame){
  return pairs.map(p=>{const q=projectPoint(p.point,which,state,frame);return {...p,projected:q,error:Math.hypot(q.x-p.photo.x,q.y-p.photo.y)};});
@@ -29,27 +30,37 @@ export function rmsError(pairs,which,state,frame){
  if(!pairs.length)return null;
  const r=residuals(pairs,which,state,frame);return Math.sqrt(r.reduce((s,p)=>s+p.error*p.error,0)/r.length);
 }
+// Solve lateral camera translation instead of shifting the image's optical center.
+export function fitCameraOffset(pairs,which,state,frame){
+ const physical=state.projection==='perspective'&&state.physical;
+ const base=physical?{...state,shiftX:0,shiftY:0}:{...state,dx:0,dy:0};
+ let xx=0,yy=0,den=0;
+ for(const p of pairs){const q=projectPoint(p.point,which,base,frame),s=physical?projectionScale(p.point,which,base,frame):1,w=p.weight??1;xx+=w*s*(p.photo.x-q.x);yy+=w*s*(p.photo.y-q.y);den+=w*s*s;}
+ if(!den)return state;
+ return physical?{...state,shiftX:clamp(xx/den,...cameraLimits.shiftX),shiftY:clamp(-yy/den,...cameraLimits.shiftY)}:{...state,dx:xx/den,dy:yy/den};
+}
 function similarity(pairs,which,yaw,pitch,frame,initial,fitScale,distance=perspectiveDistance(initial)){
  const b=basis(which,{yaw,pitch,roll:0}),perspective=initial.projection==='perspective';
  if(perspective&&pairs.some(p=>distance-dot(p.point,b.direction)<=.1))return null;
  const xy=pairs.map(p=>{const f=perspective?distance/Math.max(.1,distance-dot(p.point,b.direction)):1;return [dot(p.point,b.right)*frame.ppm*f,-dot(p.point,b.up)*frame.ppm*f];});
+ const physical=perspective&&initial.physical,units=pairs.map(p=>physical?distance/(distance-dot(p.point,b.direction)):1),cx=frame.cx+(physical?initial.dx:0),cy=frame.cy+(physical?initial.dy:0);
  let weights=pairs.map(p=>p.weight??1),result=null;
  // Iteratively reweight large residuals to reduce influence of a misplaced or
  // pose-dependent point; the reported RMS still includes every landmark.
  const robustRadius=Math.max(6,frame.ppm*.35);
  for(let iter=0;iter<4;iter++){
   let sw=0,ax=0,ay=0,bx=0,by=0;
-  for(let i=0;i<pairs.length;i++){const w=weights[i],p=pairs[i].photo;sw+=w;ax+=w*xy[i][0];ay+=w*xy[i][1];bx+=w*(p.x-frame.cx);by+=w*(p.y-frame.cy);}
+  for(let i=0;i<pairs.length;i++){const w=weights[i],p=pairs[i].photo,u=units[i];sw+=w*u*u;ax+=w*u*xy[i][0];ay+=w*u*xy[i][1];bx+=w*u*(p.x-cx);by+=w*u*(p.y-cy);}
   if(sw<=0)return null;ax/=sw;ay/=sw;bx/=sw;by/=sw;
   let c=0,s=0,d=0;
-  for(let i=0;i<pairs.length;i++){const w=weights[i],x=xy[i][0]-ax,y=xy[i][1]-ay,X=pairs[i].photo.x-frame.cx-bx,Y=pairs[i].photo.y-frame.cy-by;c+=w*(x*X+y*Y);s+=w*(x*Y-y*X);d+=w*(x*x+y*y);}
+  for(let i=0;i<pairs.length;i++){const w=weights[i],u=units[i],x=xy[i][0]-ax*u,y=xy[i][1]-ay*u,X=pairs[i].photo.x-cx-bx*u,Y=pairs[i].photo.y-cy-by*u;c+=w*(x*X+y*Y);s+=w*(x*Y-y*X);d+=w*(x*x+y*y);}
   if(d<1e-6)return null;
   const roll=clamp(Math.atan2(s,c)/D,...cameraLimits.roll),cr=Math.cos(roll*D),sr=Math.sin(roll*D);
   const zoom=fitScale?clamp((c*cr+s*sr)/d,...cameraLimits.zoom):initial.zoom;
   const dx=bx-zoom*(cr*ax-sr*ay),dy=by-zoom*(sr*ax+cr*ay);
-  const state={yaw,pitch,roll,zoom,dx,dy,...(perspective?{projection:"perspective",distance}:initial.projection?{projection:initial.projection}:{})};
+  const state={yaw,pitch,roll,zoom,dx:physical?initial.dx:dx,dy:physical?initial.dy:dy,...(perspective?{projection:"perspective",distance}:initial.projection?{projection:initial.projection}:{}),...(physical?{physical:true,shiftX:clamp(dx/(frame.ppm*zoom),...cameraLimits.shiftX),shiftY:clamp(-dy/(frame.ppm*zoom),...cameraLimits.shiftY)}:{})};
   let cost=0,total=0,sq=0;
-  for(let i=0;i<pairs.length;i++){const [x,y]=xy[i],p=pairs[i].photo,ex=frame.cx+dx+zoom*(cr*x-sr*y)-p.x,ey=frame.cy+dy+zoom*(sr*x+cr*y)-p.y,e=Math.hypot(ex,ey),w=pairs[i].weight??1;cost+=w*(e<=robustRadius?e*e:2*robustRadius*e-robustRadius*robustRadius);total+=w;sq+=e*e;weights[i]=w*Math.min(1,robustRadius/Math.max(e,1e-9));}
+  for(let i=0;i<pairs.length;i++){const p=pairs[i].photo,q=projectPoint(pairs[i].point,which,state,frame),e=Math.hypot(q.x-p.x,q.y-p.y),w=pairs[i].weight??1;cost+=w*(e<=robustRadius?e*e:2*robustRadius*e-robustRadius*robustRadius);total+=w;sq+=e*e;weights[i]=w*Math.min(1,robustRadius/Math.max(e,1e-9));}
   // Small tie breaker toward the nominal view / initial orientation for
   // near-ambiguous fits (e.g. almost coplanar landmarks).
   result={state,cost:cost/total+0.00005*((yaw-initial.yaw)**2+(pitch-initial.pitch)**2),rms:Math.sqrt(sq/pairs.length)};
