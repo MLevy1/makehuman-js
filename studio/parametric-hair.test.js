@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,NX,NY} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,NX,NY} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
@@ -169,3 +169,20 @@ for(const preset of ['ponytail','lowbun','highbun','braid','doublebraid']){
 }
 const loose=hairPreset('loose');assert.equal(hairlineAngle(.9,loose),hairlineAngle(.9,{...loose,sides:{Left:{temple:100},Right:{sideburn:100}}}));
 console.log('Gathered sides: independent temple/ear/sideburn controls, optional locks, old recipe compatibility and coverage passed');
+
+// No automatically generated stray edge locks, regardless of softness.
+// Ordinary gathered ribbons must not extend past the front/side edge.
+for(const preset of ['ponytail','lowbun','highbun','braid','doublebraid']){
+ const r={...hairPreset(preset),edgeSoftness:100,cardWidth:30},paths=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,paths);
+ assert(paths.every(p=>!p.edgeWisp&&!p.sideLock),'Unrequested loose edge strands');
+ let offset=97*25;
+ for(const guide of paths){
+  if(!guide.gather)break;
+  for(let j=0;j<guide.points.length*3;j++){
+   const q=scalpCoords(scalp,g.vertices[offset+j],r),degrees=Math.abs(q.a)*180/Math.PI;
+   if(degrees<125)assert(q.v<=1.003,'Gathered card escaped hairline: '+q.v);
+  }
+  offset+=guide.points.length*3;
+ }
+}
+console.log('Gathered edge: no random strands and no temple/ear ribbon overhang passed');
