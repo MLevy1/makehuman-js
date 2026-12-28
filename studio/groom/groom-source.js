@@ -6,7 +6,7 @@ import resources from 'makehuman-data/public/data/resources.json';
 import {ALIGNED_SKIN} from '../skin-alignment.mjs';
 import {AssetLibrary,recordId,localSkinMaterial} from '../asset-library.js';
 import {readRecovery} from '../project-recovery.js';
-import {hairPreset,normalizeHairRecipe,createScalp,generateGuides,generateHairGeometry,createHairMesh,disposeHair,scalpCoords,paintCoverage,growthPaintLimit,hasExtendedGrowth,groomOperation,editSculpt,guideEditDefaults,sideDefaults,REGIONS,HAIR_HANDOFF,HAIR_SOURCE} from '../parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,createScalp,generateGuides,generateHairGeometry,createHairMesh,disposeHair,scalpCoords,paintCoverage,growthPaintLimit,hasExtendedGrowth,groomOperation,editSculpt,editSculptVolume,guideEditDefaults,sideDefaults,REGIONS,HAIR_HANDOFF,HAIR_SOURCE} from '../parametric-hair.js';
 const $=id=>document.getElementById(id),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),status=t=>$('status').textContent=t;
 let gestures,human,body,eye,scalp,mesh,guideLines,selectedLine,mask,scene,camera,renderer,project,recipe=hairPreset(),guides=[],ready=false,mode='orbit',region='Crown',editSide='Both',selected=null,paint=0,brushRadius=.095,undo=[],timer,saveTimer,theta=.4,phi=0,distance=8,target=new THREE.Vector3();
 let groomSelected=new Set(),groomUndo=[],groomShape='brush',selectionAction='replace',groomRadius=28,groomStrength=100,selectionStroke=null;
@@ -35,7 +35,7 @@ function sync(){ $('preset').value=recipe.preset||'loose';$('name').value=recipe
  ...fields.filter(f=>['part','partLength','partExposure','sweep','volume'].includes(f[0]))]:fields;
  controls('shape-controls',shape,recipe,changed);
  $('lock-panel').hidden=tied;
- if(!tied)controls('lock-controls',[['lockCoherence','Lock cohesion',0,100,1,'%'],['lockSize','Lock group size',2,8,1,' guides'],['rootVolume','Lift near roots',0,100,1,'%'],['midVolume','Body through midlength',0,100,1,'%'],['endVolume','Fullness at ends',0,100,1,'%']],recipe,changed);controls('coverage-controls',[['hairline','Hairline height',-20,20,1,'°'],...(tied?[['edgeSoftness','Hairline softness',0,100,1,'%']]:[['hairlineFeather','Hairline feathering',0,100,1,'%']])],recipe,changed);$('side-panel').hidden=!tied;if(tied)syncSides();controls('strand-controls',[['density','Density',10,100,1,'%'],['cardWidth','Card width',5,30,1,' mm'],['highlights','Highlights',0,100,1,'%']],recipe,changed);controls('region-controls',tied?regionFields.filter(f=>['density','volume','sweep'].includes(f[0])):regionFields,recipe.regions[region],changed);guideControls();}
+ if(!tied)controls('lock-controls',[['lockRoundness','Rounded lock profile',0,100,1,'%'],['lockDefinition','Lock separation & relief',0,100,1,'%'],['lockContrast','Lock color variation',0,100,1,'%'],['lockCoherence','Lock cohesion',0,100,1,'%'],['lockSize','Lock group size',2,8,1,' guides'],['rootVolume','Lift near roots',0,100,1,'%'],['midVolume','Body through midlength',0,100,1,'%'],['endVolume','Fullness at ends',0,100,1,'%']],recipe,changed);controls('coverage-controls',[['hairline','Hairline height',-20,20,1,'°'],...(tied?[['edgeSoftness','Hairline softness',0,100,1,'%']]:[['hairlineFeather','Hairline feathering',0,100,1,'%'],['edgeBlend','Root edge blending',0,100,1,'%']])],recipe,changed);$('side-panel').hidden=!tied;if(tied)syncSides();controls('strand-controls',[['density','Density',10,100,1,'%'],['cardWidth','Card width',5,30,1,' mm'],['highlights','Highlights',0,100,1,'%']],recipe,changed);controls('region-controls',tied?regionFields.filter(f=>['density','volume','sweep'].includes(f[0])):regionFields,recipe.regions[region],changed);guideControls();}
 function cameraUpdate(){const c=Math.cos(phi);camera.position.copy(target).add(new THREE.Vector3(Math.sin(theta)*c,Math.sin(phi),Math.cos(theta)*c).multiplyScalar(distance));camera.lookAt(target);camera.updateMatrixWorld(true);}
 function resize(){const v=$('viewport');if(!renderer||!v.clientWidth||!v.clientHeight)return;camera.aspect=v.clientWidth/v.clientHeight;camera.updateProjectionMatrix();renderer.setSize(v.clientWidth,v.clientHeight);cameraUpdate();}
 function fit(){gestures?.reset();if(!scalp)return;let extent=Math.min(4.8,Math.max(2.9,recipe.length/10+1.25));target.copy(scalp.center);
@@ -71,7 +71,7 @@ function visibility(){if(mesh)mesh.visible=mode!=='paint'&&$('show-hair').checke
 function sculptControls(){
  const valid=guides.filter(g=>!g.tube&&!g.gather&&!g.hidden&&sculptSelected.has(g.id)),count=valid.reduce((n,g)=>n+sculptSelected.get(g.id).filter(w=>w>.025).length,0);
  $('sculpt-count').textContent=count?count+' selected curve points · '+valid.length+' guides':'No segments selected';
- for(const id of ['sculpt-clear','sculpt-smooth','sculpt-forward','sculpt-back','sculpt-reset'])$(id).disabled=!count;
+ for(const id of ['sculpt-clear','sculpt-smooth','sculpt-forward','sculpt-back','sculpt-reset','sculpt-lift','sculpt-settle','sculpt-expand','sculpt-compress'])$(id).disabled=!count;
  $('sculpt-undo').disabled=!groomUndo.length;
 }
 function setSculptSelection(next){sculptSelected=next;sculptControls();lines();}
@@ -108,11 +108,16 @@ function applySculpt(delta,operation='move'){
   changes.set(g.id,points.map((p,i)=>{
    const strength=w[i]||0;if(!i||!strength)return [0,0,0];
    if(operation==='reset')return [strength,0,0];
+   if(operation==='lift'||operation==='settle'){const radial=p.clone().sub(scalp.center);radial.y*=1-.9*Math.min(1,i/10);return radial.normalize().multiplyScalar(strength*(operation==='lift'?.075:-.075)).toArray();}
    if(operation==='smooth'){if(i===points.length-1)return [0,0,0];return points[i-1].clone().add(points[i+1]).multiplyScalar(.5).sub(p).multiplyScalar(strength*.65).toArray();}
    return delta.clone().multiplyScalar(strength).toArray();
   }));
  }
- if(!ids.length)return;snapshotGroom();editSculpt(recipe,ids,changes,$('sculpt-length').checked,operation==='reset');rebuild();saveLater();status('Sculpted '+ids.length+' guides · roots anchored');
+ if(!ids.length)return;snapshotGroom();editSculpt(recipe,ids,changes,$('sculpt-length').checked,operation==='reset');if(operation==='reset')editSculptVolume(recipe,new Map(ids.map(id=>[id,sculptSelected.get(id)])),0,true);rebuild();saveLater();status('Sculpted '+ids.length+' guides · roots anchored');
+}
+function adjustSectionVolume(amount){
+ const selection=new Map(guides.filter(g=>!g.tube&&!g.gather&&!g.hidden&&sculptSelected.has(g.id)).map(g=>[g.id,sculptSelected.get(g.id)]));
+ if(!selection.size)return;snapshotGroom();editSculptVolume(recipe,selection,amount);rebuild();saveLater();status(amount>0?'Expanded selected lock sections':'Compressed selected lock sections');
 }
 function sculptEnd(){
  if(!sculptStroke)return;const st=sculptStroke;sculptStroke=null;
@@ -178,7 +183,7 @@ function selectionEnd(){
 }
 function selectionCancel(){if(selectionStroke){const before=selectionStroke.before;selectionStroke=null;setSelection(before);}$('groom-lasso').hidden=true;$('brush').hidden=true;}
 function rebuild(){if(!scalp)return;clearTimeout(timer);timer=null;const r=createHairMesh(scalp,recipe);disposeHair(mesh);mesh=r.mesh;guides=r.guides;scene.add(mesh);
- if(mask){scene.remove(mask);mask.geometry.dispose();mask.material.dispose();}const g=generateHairGeometry(scalp,recipe,[]);for(const f of g.faces)f.materialIndex=0;mask=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x63d5bf,transparent:true,opacity:.46,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));scene.add(mask);lines();groomControls();sculptControls();$('stats').textContent=guides.filter(g=>!g.hidden).length+' guides · '+mesh.geometry.faces.length.toLocaleString()+' faces · '+Math.round(recipe.coverage.reduce((a,b)=>a+b,0)/recipe.coverage.length)+'% preset coverage'+(hasExtendedGrowth(recipe)?' + custom growth':'')+' · v0.24.0';status('Hair regenerated');}
+ if(mask){scene.remove(mask);mask.geometry.dispose();mask.material.dispose();}const g=generateHairGeometry(scalp,recipe,[]);for(const f of g.faces)f.materialIndex=0;mask=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x63d5bf,transparent:true,opacity:.46,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));scene.add(mask);lines();groomControls();sculptControls();$('stats').textContent=guides.filter(g=>!g.hidden).length+' guides · '+mesh.geometry.faces.length.toLocaleString()+' faces · '+Math.round(recipe.coverage.reduce((a,b)=>a+b,0)/recipe.coverage.length)+'% preset coverage'+(hasExtendedGrowth(recipe)?' + custom growth':'')+' · v0.25.0';status('Hair regenerated');}
 function changed(){if(!ready)return;clearTimeout(timer);timer=setTimeout(rebuild,100);saveLater();}
 function setMode(v){gestures?.reset();mode=v;document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===v);b.setAttribute('aria-pressed',String(b.dataset.mode===v));});$('brush').hidden=true;if(v==='paint'){$('coverage-panel').open=true;document.querySelectorAll('[data-paint]').forEach(b=>b.classList.toggle('active',Number(b.dataset.paint)===paint));}if(v==='guide')$('guide-panel').open=true;if(v==='sculpt'){$('sculpt-panel').hidden=false;$('sculpt-panel').open=true;$('sculpt-panel').scrollIntoView({block:'nearest'});sculptControls();}if(v==='groom'){$('groom-panel').hidden=false;$('groom-panel').open=true;$('groom-panel').scrollIntoView({block:'nearest'});groomControls();}lines();visibility();status(v==='paint'?'Drag on scalp to '+(paint?'add':'erase')+' coverage':v==='guide'?'Tap a guide to adjust a lock':v==='groom'?'Select locks · two fingers to navigate':v==='sculpt'?'Sculpt curve sections · two fingers to navigate':v==='pan'?'Drag to pan · pinch to zoom':'Drag to orbit · two-finger pan / pinch');}
 function hit(e){const rect=renderer.domElement.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*2-1,y=1-(e.clientY-rect.top)/rect.height*2,ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(x,y),camera);return ray.intersectObject(body,false)[0]?.point;}
@@ -217,6 +222,8 @@ function setup(){
  $('sculpt-clear').onclick=()=>setSculptSelection(new Map());
  $('sculpt-forward').onclick=()=>applySculpt(new THREE.Vector3(0,0,.1));
  $('sculpt-back').onclick=()=>applySculpt(new THREE.Vector3(0,0,-.1));
+ $('sculpt-lift').onclick=()=>applySculpt(null,'lift');$('sculpt-settle').onclick=()=>applySculpt(null,'settle');
+ $('sculpt-expand').onclick=()=>adjustSectionVolume(.15);$('sculpt-compress').onclick=()=>adjustSectionVolume(-.15);
  $('sculpt-smooth').onclick=()=>applySculpt(null,'smooth');$('sculpt-reset').onclick=()=>applySculpt(null,'reset');
  $('sculpt-undo').onclick=()=>{if(groomUndo.length){recipe.guides=groomUndo.pop();rebuild();saveLater();}};
  
@@ -226,8 +233,9 @@ function setup(){
  controls('groom-brush-control',[['radius','Selection brush radius',8,85,1,' px']],{radius:groomRadius},(_,v)=>groomRadius=v);
  controls('groom-amount-control',[['strength','Comb / cut / smooth strength',10,100,5,'%']],{strength:groomStrength},(_,v)=>groomStrength=v);
  $('groom-hidden').onchange=lines;
- $('natural-locks').onclick=()=>{Object.assign(recipe,{lockCoherence:62,lockSize:4,rootVolume:28,midVolume:22,endVolume:5,hairlineFeather:22});sync();changed();};
- $('flat-locks').onclick=()=>{Object.assign(recipe,{lockCoherence:0,rootVolume:0,midVolume:0,endVolume:0,hairlineFeather:0});sync();changed();};$('groom-clear').onclick=()=>setSelection(new Set());
+ $('lock-detail').onclick=()=>{Object.assign(recipe,{lockRoundness:65,lockDefinition:48,lockContrast:40,edgeBlend:55});sync();changed();};
+ $('natural-locks').onclick=()=>{Object.assign(recipe,{lockCoherence:62,lockSize:4,rootVolume:28,midVolume:22,endVolume:5,hairlineFeather:22,lockRoundness:65,lockDefinition:48,lockContrast:40,edgeBlend:55});sync();changed();};
+ $('flat-locks').onclick=()=>{Object.assign(recipe,{lockCoherence:0,rootVolume:0,midVolume:0,endVolume:0,hairlineFeather:0,lockRoundness:0,lockDefinition:0,lockContrast:0,edgeBlend:0});sync();changed();};$('groom-clear').onclick=()=>setSelection(new Set());
  $('groom-select-region').onclick=()=>{const region=$('groom-region').value;setMode('groom');setSelection(combineSelection(groomSelected,new Set(guides.filter(g=>!g.tube&&(region==='all'||g.region===region)&&(!g.hidden||$('groom-hidden').checked)).map(g=>g.id)),selectionAction));};
  document.querySelectorAll('[data-groom]').forEach(b=>b.onclick=()=>applyGroom(b.dataset.groom));
  $('groom-restore-all').onclick=()=>{snapshotGroom();groomOperation(recipe,Object.keys(recipe.guides).filter(id=>recipe.guides[id].hidden),'restore');rebuild();saveLater();};

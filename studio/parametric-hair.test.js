@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,groomOperation,guideEditDefaults,growthBoundary,growthPaintLimit,hasExtendedGrowth,GROWTH_NX,GROWTH_NY,NX,NY,editSculpt,normalizeSculpt} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,groomOperation,guideEditDefaults,growthBoundary,growthPaintLimit,hasExtendedGrowth,GROWTH_NX,GROWTH_NY,NX,NY,editSculpt,normalizeSculpt,editSculptVolume,normalizeSculptVolume,hairlineEdgeAlpha} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
-assert(guides.length>200&&guides.length<600);assert(g.faces.length<50000);assert(g.faces.length===g.faceVertexUvs[0].length);assert(g.vertices.every(v=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z)));
+assert(guides.length>200&&guides.length<600);assert(g.faces.length<65000);assert(g.faces.length===g.faceVertexUvs[0].length);assert(g.vertices.every(v=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z)));
 assert(guides.every(a=>a.points.length===19));assert.deepEqual(guides.map(x=>x.id),generateGuides(scalp,r).map(x=>x.id));
 const empty={...r,coverage:Array(NX*NY).fill(0)};assert.equal(generateGuides(scalp,empty).length,0);assert.equal(generateHairGeometry(scalp,empty,[]).faces.length,0);
 const masked=normalizeHairRecipe(r);paintCoverage(masked,.04,.5,.15,0);assert(masked.coverage.some(x=>x<100));assert(generateGuides(scalp,masked).length<guides.length);
@@ -101,11 +101,11 @@ for(const name of ['straight','loose','bob','short']){
  }
  assert(maxTurn<60,name+' guide has an abrupt bend: '+maxTurn);
  if(name==='straight'||name==='loose')assert(contacts>1000&&penetrations===0,name+' had centerline body intersections');
- const mesh=generateHairGeometry(scalp,recipe,paths);let start=97*25;
- for(const guide of paths){let last=null;for(let i=0;i<guide.points.length;i++){
-  const cross=mesh.vertices[start+i*3+2].clone().sub(mesh.vertices[start+i*3]).normalize();
+ const mesh=generateHairGeometry(scalp,recipe,paths);
+ for(const guide of paths){const {start,across}=mesh.hairCardRanges.find(r=>r.id===guide.id);let last=null;for(let i=0;i<guide.points.length;i++){
+  const cross=mesh.vertices[start+i*across+across-1].clone().sub(mesh.vertices[start+i*across]).normalize();
   if(last)assert(cross.dot(last)>-.001,'Ribbon frame flips sign');last=cross;
- }start+=guide.points.length*3;}
+ }}
  console.log(name+' max turn '+maxTurn.toFixed(1)+' degrees; '+penetrations+'/'+contacts+' sampled torso intersections');
 }
 
@@ -234,7 +234,7 @@ assert.equal(savedGroom.guides[ids[0]].tuck,100);
 groomOperation(groomRecipe,ids,'hide');
 const hidden=generateGuides(scalp,groomRecipe),beforeMesh=generateHairGeometry(scalp,savedGroom,groomed),hiddenMesh=generateHairGeometry(scalp,groomRecipe,hidden);
 assert.equal(hidden.filter(g=>g.hidden).length,ids.length);
-assert.equal(beforeMesh.faces.length-hiddenMesh.faces.length,ids.length*72);
+assert.equal(beforeMesh.faces.length-hiddenMesh.faces.length,beforeMesh.hairCardRanges.filter(r=>ids.includes(r.id)).reduce((sum,r)=>sum+r.faceCount,0));
 assert.equal(baseCap.faces.length,hiddenMesh.faces.filter(f=>f.materialIndex===1).length);
 groomOperation(groomRecipe,ids,'restore');assert(generateGuides(scalp,groomRecipe).every(g=>!g.hidden));
 groomOperation(groomRecipe,ids,'cut',60);groomOperation(groomRecipe,ids,'smooth',100);
@@ -319,3 +319,31 @@ for(const preserve of [true,false]){
 }
 assert.deepEqual(normalizeSculpt([[1,2,3]]),[]);
 console.log('Segment sculpt: root isolation, lower-lock motion, curvature, length tolerance, recipe round-trip, reset and constant face count passed');
+
+// Rounded relief uses more cross-section samples only for selected accent
+// cards. Existing recipes without the controls keep original geometry.
+const oldRecipe={...natural};for(const k of ['lockRoundness','lockDefinition','lockContrast','edgeBlend'])delete oldRecipe[k];
+const oldNormalized=normalizeHairRecipe(oldRecipe);
+for(const k of ['lockRoundness','lockDefinition','lockContrast','edgeBlend'])assert.equal(oldNormalized[k],0);
+const oldMesh=generateHairGeometry(scalp,oldNormalized),roundedMesh=generateHairGeometry(scalp,natural,naturalPaths);
+assert(oldMesh.hairCardRanges.every(r=>r.across===3));
+assert(roundedMesh.hairCardRanges.some(r=>r.across===5)&&roundedMesh.hairCardRanges.some(r=>r.across===3));
+assert(roundedMesh.faces.length<65000&&roundedMesh.faces.length<oldMesh.faces.length*1.35);
+const range=roundedMesh.hairCardRanges.find(r=>r.across===5),flatMesh=generateHairGeometry(scalp,{...natural,lockRoundness:0},naturalPaths),flatRange=flatMesh.hairCardRanges.find(r=>r.id===range.id);
+const arch=(geo,r,j)=>geo.vertices[r.start+j*r.across+(r.across-1)/2].distanceTo(geo.vertices[r.start+j*r.across].clone().lerp(geo.vertices[r.start+j*r.across+r.across-1],.5));
+assert(arch(roundedMesh,range,8)>arch(flatMesh,flatRange,8)*2);
+const volumeRecipe=hairPreset('loose'),weights=Array.from({length:19},(_,i)=>i>=7&&i<=11?1:0),selection=new Map([[range.id,weights]]);
+editSculptVolume(volumeRecipe,selection,.3);
+const volPaths=generateGuides(scalp,volumeRecipe),volMesh=generateHairGeometry(scalp,volumeRecipe,volPaths);
+const vr=volMesh.hairCardRanges.find(r=>r.id===range.id);
+const span=(geo,r,j)=>geo.vertices[r.start+j*r.across].distanceTo(geo.vertices[r.start+j*r.across+r.across-1]);
+assert(Math.abs(span(volMesh,vr,9)/span(roundedMesh,range,9)-1.3)<1e-6);
+assert(Math.abs(span(volMesh,vr,3)-span(roundedMesh,range,3))<1e-9);
+assert(volPaths.every((p,i)=>p.points.every((v,j)=>v.distanceTo(naturalPaths[i].points[j])<1e-9)));
+assert.equal(normalizeHairRecipe(JSON.parse(JSON.stringify(volumeRecipe))).guides[range.id].sculptVolume[9],.3);
+editSculptVolume(volumeRecipe,selection,0,true);assert(volumeRecipe.guides[range.id].sculptVolume.every(v=>v===0));
+assert.deepEqual(normalizeSculptVolume([1]),[]);
+assert.equal(hairlineEdgeAlpha(0,0,natural),0);
+assert.equal(hairlineEdgeAlpha(1,.15,natural),1);
+assert(Array.from({length:360},(_,i)=>hairlineEdgeAlpha(i*Math.PI/180,.012,natural)).some(v=>v>0&&v<1));
+console.log('Rounded lock profiles: '+oldMesh.faces.length+' → '+roundedMesh.faces.length+' faces; local volume, legacy compatibility and tapered alpha passed');
