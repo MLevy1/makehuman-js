@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,NX,NY} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,NX,NY} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
@@ -147,3 +147,25 @@ for(const tieHeight of [10,60,95])for(const ponyWidth of [2,5,9]){
  assert(edges.size>0&&[...edges.values()].every(n=>n===2),'Elastic is not a watertight ring');
 }
 console.log('Ponytail elastic: length-independent placement, compressed neck, contact fit and closed mesh passed');
+
+// Side editing stays local and recipe-compatible; the ear arch remains
+// above the pinna even when sideburns and general coverage are maximized.
+for(const preset of ['ponytail','lowbun','highbun','braid','doublebraid']){
+ const r=hairPreset(preset),a=73*Math.PI/180,ear=98*Math.PI/180,temple=43*Math.PI/180;
+ const left={...r,sides:{...r.sides,Left:{...r.sides.Left,sideburn:100,temple:100,ear:100,fullness:90,loose:100,length:14}}};
+ const right={...r,sides:{...r.sides,Left:{...r.sides.Left,sideburn:0,temple:0,ear:0,fullness:0}}};
+ assert(hairlineAngle(a,left)>hairlineAngle(a,right)+.25,'Sideburn has insufficient range');
+ assert(hairlineAngle(temple,left)<hairlineAngle(temple,right)-.15,'Temple shape is not adjustable');
+ assert(hairlineAngle(ear,left)<hairlineAngle(ear,right),'Ear clearance has no effect');
+ for(const q of [a,ear,temple])assert.equal(hairlineAngle(-q,left),hairlineAngle(-q,r),'Opposite side changed');
+ assert(hairlineAngle(ear,{...right,hairline:20})<106*Math.PI/180,'Hairline covers ear');
+ const normalized=normalizeHairRecipe(JSON.parse(JSON.stringify(left))),paths=generateGuides(scalp,normalized),locks=paths.filter(g=>g.sideLock);
+ assert(locks.length>10&&locks.every(g=>g.region==='Left'));
+ const shorter=generateGuides(scalp,{...left,sides:{...left.sides,Left:{...left.sides.Left,length:4}}}).find(g=>g.id===locks[0].id);
+ assert(shorter.points.at(-1).y>locks[0].points.at(-1).y+.3,'Loose strand length has no effect');
+ const erased={...left,coverage:Array(NX*NY).fill(0)};assert.equal(generateGuides(scalp,erased).length,0);
+ const geo=generateHairGeometry(scalp,normalized,paths);assert(geo.vertices.every(v=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z)));
+ assert(geo.faces.length<65000);
+}
+const loose=hairPreset('loose');assert.equal(hairlineAngle(.9,loose),hairlineAngle(.9,{...loose,sides:{Left:{temple:100},Right:{sideburn:100}}}));
+console.log('Gathered sides: independent temple/ear/sideburn controls, optional locks, old recipe compatibility and coverage passed');

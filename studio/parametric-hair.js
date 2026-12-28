@@ -8,9 +8,10 @@ export const NX=40,NY=20;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),num=(v,d,a,b)=>Number.isFinite(v)?clamp(v,a,b):d,rad=x=>x*Math.PI/180;
 const hash=(n)=>{let x=Math.imul(n+127,0x9e3779b1);x^=x>>>16;x=Math.imul(x,0x85ebca6b);x^=x>>>13;return (x>>>0)/4294967296;};
 const hex=(v,d)=>typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v)?v:d;
+export const sideDefaults=()=>({temple:35,sideburn:40,ear:50,fullness:18,loose:0,length:8,wave:20});
 const regional=()=>({length:100,volume:100,wave:100,density:100,sweep:0});
 export function hairPreset(name='loose'){
- const common={format:'parametric-hair-1',name:'Shoulder-length waves',preset:'loose',style:'loose',tieHeight:45,tieOffset:0,tieSpacing:65,bunSize:9,bunTwist:65,bunFullness:65,sleekness:75,ponyLength:36,ponyWidth:5,ponyWave:12,braidLength:34,braidWidth:5,braidPitch:5,seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,partExposure:0,faceFrame:65,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
+ const common={format:'parametric-hair-1',name:'Shoulder-length waves',preset:'loose',style:'loose',tieHeight:45,tieOffset:0,tieSpacing:65,bunSize:9,bunTwist:65,bunFullness:65,sleekness:75,ponyLength:36,ponyWidth:5,ponyWave:12,braidLength:34,braidWidth:5,braidPitch:5,sides:{Left:sideDefaults(),Right:sideDefaults()},edgeSoftness:65,seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,partExposure:0,faceFrame:65,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
  if(name==='bob')return {...common,name:'Side-parted bob',preset:'bob',length:19,wave:12,layering:18,part:-25,volume:35};
  if(name==='straight')return {...common,name:'Long straight',preset:'straight',length:43,wave:5,layering:16,part:0,volume:25};
  if(name==='short')return {...common,name:'Short swept hair',preset:'short',length:9,wave:15,layering:38,part:-40,volume:18};
@@ -26,14 +27,40 @@ export function normalizeHairRecipe(s={}){
  const keys=['loose','bob','straight','short','highbun','lowbun','braid','doublebraid','ponytail'];
  out.preset=keys.includes(s?.preset)?s.preset:keys.find(k=>hairPreset(k).name===s?.name)||'loose';
  out.style=['loose','bun','braid','doubleBraid','ponytail'].includes(s?.style)?s.style:hairPreset(out.preset).style;
- for(const [k,a,b] of [['tieHeight',0,100],['tieOffset',-75,75],['tieSpacing',25,100],['bunSize',5,14],['bunTwist',0,100],['bunFullness',0,100],['sleekness',0,100],['ponyLength',12,65],['ponyWidth',2,9],['ponyWave',0,100],['braidLength',12,58],['braidWidth',2,8],['braidPitch',3,10],['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['partExposure',0,100],['faceFrame',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
+ for(const [k,a,b] of [['tieHeight',0,100],['tieOffset',-75,75],['tieSpacing',25,100],['bunSize',5,14],['bunTwist',0,100],['bunFullness',0,100],['sleekness',0,100],['edgeSoftness',0,100],['ponyLength',12,65],['ponyWidth',2,9],['ponyWave',0,100],['braidLength',12,58],['braidWidth',2,8],['braidPitch',3,10],['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['partExposure',0,100],['faceFrame',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
+ for(const side of ['Left','Right'])for(const [k,a,b] of [['temple',0,100],['sideburn',0,100],['ear',0,100],['fullness',0,100],['loose',0,100],['length',2,28],['wave',0,100]])out.sides[side][k]=num(s?.sides?.[side]?.[k],d.sides[side][k],a,b);
  if(Array.isArray(s?.coverage)&&s.coverage.length===NX*NY)out.coverage=s.coverage.map(v=>Math.round(num(v,100,0,100)));
  for(const r of REGIONS){const v=s?.regions?.[r];for(const [k,a,b] of [['length',20,180],['volume',0,200],['wave',0,200],['density',0,150],['sweep',-90,90]])out.regions[r][k]=num(v?.[k],d.regions[r][k],a,b);}
  for(const [key,g] of Object.entries(s?.guides||{}).slice(0,1000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100)};
  return out;
 }
 export function normalizeParametricHair(s){return s?.recipe?{visible:s.visible!==false,recipe:normalizeHairRecipe(s.recipe)}:null;}
-export function hairlineAngle(a,s){const front=Math.cos(a),base=front>=0?88-30*front+3*Math.sin(a)**2*front:88-28*front;return rad(base+s.hairline+1.4*Math.sin(a*5)+.7*Math.cos(a*11));}
+const gaussian=(x,c,w)=>Math.exp(-Math.pow((x-c)/w,2));
+const sideName=a=>Math.sin(a)>=0?'Left':'Right';
+const angleDegrees=a=>Math.abs(Math.atan2(Math.sin(a),Math.cos(a)))*180/Math.PI;
+const sideRecipe=(a,s)=>s.sides?.[sideName(a)]||sideDefaults();
+export function hairlineAngle(a,s){
+ const front=Math.cos(a),base=front>=0?88-30*front+3*Math.sin(a)**2*front:88-28*front;
+ if(!s.style||s.style==='loose')return rad(base+s.hairline+1.4*Math.sin(a*5)+.7*Math.cos(a*11));
+ const degrees=angleDegrees(a),side=sideRecipe(a,s),sideWeight=smooth(degrees/20)*smooth((180-degrees)/20);
+ // Localized temporal recession, a preauricular point, an arch over
+ // the ear and a separate transition behind it. Left/right curves
+ // meet continuously at forehead and nape.
+ const temple=(1+side.temple*.13)*gaussian(degrees,43,17);
+ const sideburn=(2+side.sideburn*.32)*gaussian(degrees,74,13.5);
+ const ear=(side.ear-50)*.22*gaussian(degrees,96,12);
+ const posterior=6*gaussian(degrees,122,17);
+ let limit=base+s.hairline+3+sideWeight*(-temple+sideburn-ear)+posterior;
+ // Do not let a high general hairline/long sideburn swallow the pinna.
+ // The guide and underlayer both obey the same smooth ear envelope.
+ const keepEar=gaussian(degrees,98,13),ceiling=103+(1-keepEar)*42;
+ limit=Math.min(limit,ceiling);
+ return rad(clamp(limit+.8*Math.sin(a*7)+.6*Math.cos(a*13),44,133));
+}
+function sideLift(a,s){
+ if(!s.style||s.style==='loose')return 0;
+ const degrees=angleDegrees(a);return sideRecipe(a,s).fullness*.00165*gaussian(degrees,69,34)*smooth(degrees/20)*smooth((180-degrees)/20);
+}
 export function regionAt(a,p){if(p<rad(34))return 'Crown';if(Math.cos(a)>.58)return 'Fringe';if(Math.cos(a)<-.62)return p>rad(89)?'Nape':'Back';return Math.sin(a)>0?'Left':'Right';}
 function arrayAt(s,u,v){const x=((Math.floor(u*NX)%NX)+NX)%NX,y=clamp(Math.floor(v*NY),0,NY-1);return s.coverage[y*NX+x]/100;}
 const dir=(a,p)=>new THREE.Vector3(Math.sin(a)*Math.sin(p),Math.cos(p),Math.cos(a)*Math.sin(p));
@@ -307,6 +334,49 @@ function braidBundles(scalp,anchor,s,index){
  }
  return shape;
 }
+function gatheredEdgeWisps(scalp,s){
+ const guides=[],soft=s.edgeSoftness/100;if(soft<=0)return guides;
+ for(const [side,sign] of [['Left',1],['Right',-1]]){
+  for(let k=0;k<34;k++){
+   const seed=s.seed+sign*337+k*1097,a=sign*rad(28+k*2.65+(hash(seed)-.5)*1.7),v=.985-.035*hash(seed+1),p=v*hairlineAngle(a,s);
+   if(hash(seed+2)>soft*Math.min(1,arrayAt(s,normAngle(a),v)*s.density/100*s.regions[side].density/100))continue;
+   const root=(scalp.exact||scalp.sample)(a,p),pts=[],reach=rad(1.5+hash(seed+3)*3.4),sweep=sign*rad(1+hash(seed+5)*5);
+   // A small amount of baby hair across the actual edge: root in the
+   // dense scalp, fine curved tapered tip just outside the boundary.
+   for(let j=0;j<=9;j++){const t=j/9,aa=a+sweep*t,pp=hairlineAngle(aa,s)*(1-(1-v)*(1-t))+reach*Math.sin(t*Math.PI*.75)*t;pts.push(scalp.sample(aa,pp).addScaledVector(dir(aa,pp),.019+.019*Math.sin(Math.PI*t)));}
+   guides.push({id:'94:'+(sign>0?0:1)+':'+k,region:side,root,points:pts,width:.006+hash(seed+7)*.010,variant:Math.floor(hash(seed+9)*4),sideLock:false,edgeWisp:true});
+  }
+ }
+ return guides;
+}
+function gatheredSideLocks(scalp,s){
+ const guides=[];
+ for(const [side,sign] of [['Left',1],['Right',-1]]){
+  const settings=s.sides[side],region=s.regions[side];
+  const count=Math.round(settings.loose*.26);
+  for(let k=0;k<count;k++){
+   const id='93:'+(sign>0?0:1)+':'+k,seed=s.seed+sign*2879+k*401,a=sign*rad(55+(k%3)*7+(hash(seed)-.5)*4),v=.91+.08*hash(seed+1),p=v*hairlineAngle(a,s);
+   if(hash(seed+2)>Math.min(1,arrayAt(s,normAngle(a),v)*s.density/100*region.density/100))continue;
+   const root=(scalp.exact||scalp.sample)(a,p),local=s.guides[id]||{length:100,sweep:0,lift:0},L=settings.length/10*(.85+.19*hash(seed+3))*local.length/100*region.length/100;
+   const lift=.043+sideLift(a,s)*.6+local.lift*.0015,angle=a-sign*rad(3+hash(seed+4)*5)+rad(local.sweep*.18+region.sweep*.12),exitP=p+Math.min(rad(18),L*.39),exit=(scalp.sample(angle,exitP)).addScaledVector(dir(angle,exitP),Math.max(.05,lift+.025));
+   const points=[],exitFrac=clamp(.25/Math.max(.2,L),.12,.45),wave=settings.wave/100,phase=hash(seed+5)*Math.PI*2;
+   for(let j=0;j<=36;j++){
+    const t=j/36;
+    if(t<=exitFrac){const f=t/exitFrac,aa=lerp(a,angle,smooth(f)),pp=lerp(p,exitP,f);points.push((scalp.sample(aa,pp)).addScaledVector(dir(aa,pp),Math.max(.035,lift)+.025*smooth(f)));continue;}
+    const q=(t-exitFrac)/(1-exitFrac),drop=L*(1-exitFrac)*q,out=exit.clone();
+    out.y-=drop;out.x+=sign*(.065*Math.sin(q*Math.PI*.8)+wave*.10*Math.sin(q*6.5+phase)*smooth(q/.24));out.z+=.035*q+wave*.105*Math.sin(q*7.2+phase+1.1)*smooth(q/.25);
+    // Keep the lock outside the cheek, ahead of the ear, and free of
+    // the shoulder when the user chooses a longer tendril.
+    const d=out.clone().sub(scalp.center),angleOut=azimuth(d),polar=Math.acos(clamp(d.y/d.length(),-1,1));
+    if(polar<rad(139)){const surface=scalp.sample(angleOut,polar).distanceTo(scalp.center)+.045;if(d.length()<surface)out.copy(scalp.center).addScaledVector(d.normalize(),surface);}
+    points.push(out);
+   }
+   const path=smoothLock(points,exitFrac,scalp,false,.035,19);
+   guides.push({id,region:side,root,points:path,width:.018+hash(seed+7)*.022,variant:Math.floor(hash(seed+9)*4),sideLock:true});
+  }
+ }
+ return guides;
+}
 export function generateTiedGuides(scalp,s){
  const twin=s.style==='doubleBraid',anchors=twin?[tiedAnchor(scalp,s,-1),tiedAnchor(scalp,s,1)]:[tiedAnchor(scalp,s,0)];
  const guides=[],counts=anchors.map(()=>0),rows=11,cols=44;
@@ -319,7 +389,7 @@ export function generateTiedGuides(scalp,s){
   const points=[],target=anchor.normal,steps=24;
   for(let j=0;j<=steps;j++){
    const t=j/steps,u=sphericalMix(d,target,t),aa=azimuth(u)+rad(s.sweep*.08+settings.sweep*.14+local.sweep*.18)*Math.sin(Math.PI*t),pp=Math.min(Math.acos(clamp(u.y,-1,1)),hairlineAngle(aa,s));
-   const gap=.050-.038*sleek(s)+Math.sin(Math.PI*t)*(.018*(1-sleek(s))+s.volume*.0013*settings.volume/100*(1-.75*sleek(s))+local.lift*.0015);
+   const gap=.050-.038*sleek(s)+sideLift(aa,s)*smooth((1-pp/hairlineAngle(aa,s))/.24)*.85+Math.sin(Math.PI*t)*(.018*(1-sleek(s))+s.volume*.0013*settings.volume/100*(1-.75*sleek(s))+local.lift*.0015);
    const pos=(j===0?root.clone():scalp.sample(aa,pp)).addScaledVector(dir(aa,pp),Math.max(.043-.036*sleek(s),gap));
    // Slightly spread the ends along the anchor so the gathered roots
    // enter the bundle instead of collapsing to a single visible point.
@@ -339,6 +409,7 @@ export function generateTiedGuides(scalp,s){
   const factor=clamp(Math.sqrt(counts[i]/(rows*cols*(twin?.5:1)*.66)),.35,1),adjusted={...s,bunSize:s.bunSize*factor,braidWidth:s.braidWidth*factor,ponyWidth:s.ponyWidth*factor};
   guides.push(...(s.style==='bun'?bunBundles(anchors[i],adjusted,i):s.style==='ponytail'?ponytailBundles(scalp,anchors[i],adjusted,i):braidBundles(scalp,anchors[i],adjusted,i)));
  }
+ guides.push(...gatheredSideLocks(scalp,s),...gatheredEdgeWisps(scalp,s));
  return guides;
 }
 export function generateGuides(scalp,raw){
@@ -462,7 +533,7 @@ export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw))
  // geometry intentionally; optional part exposure is defined by texture alpha,
  // not by deleting the entire mesh cell coincident with the part.
  const n=96,m=24;
- for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,p=j/m*hairlineAngle(a,s);g.vertices.push((scalp.exact||scalp.sample)(a,p).addScaledVector(dir(a,p),.033+.035*sleek(s)));}
+ for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*Math.PI*2,v=j/m,p=v*hairlineAngle(a,s),edge=s.style==='loose'?1:lerp(.25,1,smooth((1-v)/.14)),lift=(.033+.035*sleek(s)+sideLift(a,s)*smooth((1-v)/.24))*edge;g.vertices.push((scalp.exact||scalp.sample)(a,p).addScaledVector(dir(a,p),lift));}
  for(let j=0;j<m;j++)for(let i=0;i<n;i++){const a=(i+.5)/n*Math.PI*2,p=(j+.5)/m*hairlineAngle(a,s),r=regionAt(a,p);
   if(arrayAt(s,(i+.5)/n,(j+.5)/m)<.35||s.regions[r].density<10)continue;
   const a0=j*(n+1)+i,b=a0+1,c=a0+n+1,d0=c+1;
@@ -482,7 +553,7 @@ export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw))
    if(cross.lengthSq()<.01){cross.set(1,0,0);cross.addScaledVector(direction,-cross.dot(direction)).normalize();if(cross.lengthSq()<.01)cross.set(0,0,1);}
    previousCross=cross.clone();
    const normal=new THREE.Vector3().crossVectors(cross,direction).normalize();if(normal.dot(out)<0)normal.negate();
-   const width=guide.width*(guide.gather?1-.65*smooth((t-.67)/.33):1)*(.65+.35*smooth(t/.15))*(.8+.2*Math.sin(t*Math.PI))*(1-Math.pow(t,2.8)*s.taper*.0085*(1-(guide.rear||0)*.28));
+   const width=guide.width*((guide.sideLock||guide.edgeWisp)?1-.92*smooth((t-.55)/.45):1)*(guide.gather?1-.65*smooth((t-.67)/.33):1)*(.65+.35*smooth(t/.15))*(.8+.2*Math.sin(t*Math.PI))*(1-Math.pow(t,2.8)*s.taper*.0085*(1-(guide.rear||0)*.28));
    for(const k of [-1,0,1])g.vertices.push(p.clone().addScaledVector(cross,k*width/2).addScaledVector(normal,k===0?width*.09:0));
   }
   const u0=guide.variant/4,u=(k)=>u0+.015+k*.22/2;
@@ -548,10 +619,10 @@ function scalpTexture(s,scalp,guides){
  ctx.globalAlpha=1;
  // Full coverage is the default. A user can choose actual exposed scalp
  // as a separate styling parameter rather than as a side effect of parting.
- if(s.partLength>0&&s.partExposure>0){
+ if((s.partLength>0&&s.partExposure>0)||(s.style!=='loose'&&s.edgeSoftness>0)){
   const data=ctx.getImageData(0,0,c.width,c.height);
   for(let i=0;i<c.width;i++){const a=(i+.5)/c.width*Math.PI*2,limit=hairlineAngle(a,s);
-   for(let j=0;j<c.height;j++){const alpha=scalpPartAlpha(a,(j+.5)/c.height*limit,s);if(alpha<1)data.data[(j*c.width+i)*4+3]=Math.round(alpha*255);}
+   for(let j=0;j<c.height;j++){let alpha=scalpPartAlpha(a,(j+.5)/c.height*limit,s);if(s.style!=='loose'&&s.edgeSoftness>0){const distance=1-(j+.5)/c.height,feather=s.edgeSoftness*.00042,grain=.28+.72*hash(i*743+s.seed);alpha*=smooth(distance/Math.max(.0001,feather*grain));}if(alpha<1)data.data[(j*c.width+i)*4+3]=Math.round(alpha*255);}
   }
   ctx.putImageData(data,0,0);
  }
