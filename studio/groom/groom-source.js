@@ -32,7 +32,9 @@ function sync(){ $('preset').value=recipe.preset||'loose';$('name').value=recipe
  ...(recipe.style==='bun'?[['bunSize','Bun diameter',5,14,.5,' cm'],['bunTwist','Fold angle',0,100,1,'%'],['bunFullness','Bun fullness',0,100,1,'%']]:recipe.style==='ponytail'?[['ponyLength','Ponytail length',12,65,1,' cm'],['ponyWidth','Ponytail thickness',2,9,.5,' cm'],['ponyWave','Ponytail waves',0,100,1,'%']]:[['braidLength','Braid length',12,58,1,' cm'],['braidWidth','Braid width',2,8,.5,' cm'],['braidPitch','Weave spacing',3,10,.5,' cm']]),
  ...(['bun','ponytail'].includes(recipe.style)?[['sleekness','Sleekness',0,100,1,'%']]:[]),
  ...fields.filter(f=>['part','partLength','partExposure','sweep','volume'].includes(f[0]))]:fields;
- controls('shape-controls',shape,recipe,changed);controls('coverage-controls',[['hairline','Hairline height',-20,20,1,'°'],...(tied?[['edgeSoftness','Hairline softness',0,100,1,'%']]:[])],recipe,changed);$('side-panel').hidden=!tied;if(tied)syncSides();controls('strand-controls',[['density','Density',10,100,1,'%'],['cardWidth','Card width',5,30,1,' mm'],['highlights','Highlights',0,100,1,'%']],recipe,changed);controls('region-controls',tied?regionFields.filter(f=>['density','volume','sweep'].includes(f[0])):regionFields,recipe.regions[region],changed);guideControls();}
+ controls('shape-controls',shape,recipe,changed);
+ $('lock-panel').hidden=tied;
+ if(!tied)controls('lock-controls',[['lockCoherence','Lock cohesion',0,100,1,'%'],['lockSize','Lock group size',2,8,1,' guides'],['rootVolume','Lift near roots',0,100,1,'%'],['midVolume','Body through midlength',0,100,1,'%'],['endVolume','Fullness at ends',0,100,1,'%']],recipe,changed);controls('coverage-controls',[['hairline','Hairline height',-20,20,1,'°'],...(tied?[['edgeSoftness','Hairline softness',0,100,1,'%']]:[['hairlineFeather','Hairline feathering',0,100,1,'%']])],recipe,changed);$('side-panel').hidden=!tied;if(tied)syncSides();controls('strand-controls',[['density','Density',10,100,1,'%'],['cardWidth','Card width',5,30,1,' mm'],['highlights','Highlights',0,100,1,'%']],recipe,changed);controls('region-controls',tied?regionFields.filter(f=>['density','volume','sweep'].includes(f[0])):regionFields,recipe.regions[region],changed);guideControls();}
 function cameraUpdate(){const c=Math.cos(phi);camera.position.copy(target).add(new THREE.Vector3(Math.sin(theta)*c,Math.sin(phi),Math.cos(theta)*c).multiplyScalar(distance));camera.lookAt(target);camera.updateMatrixWorld(true);}
 function resize(){const v=$('viewport');if(!renderer||!v.clientWidth||!v.clientHeight)return;camera.aspect=v.clientWidth/v.clientHeight;camera.updateProjectionMatrix();renderer.setSize(v.clientWidth,v.clientHeight);cameraUpdate();}
 function fit(){gestures?.reset();if(!scalp)return;let extent=Math.min(4.8,Math.max(2.9,recipe.length/10+1.25));target.copy(scalp.center);
@@ -56,20 +58,26 @@ function lines(){
 function visibility(){if(mesh)mesh.visible=mode!=='paint'&&$('show-hair').checked;if(mask)mask.visible=mode==='paint';if(guideLines)guideLines.visible=mode!=='paint'&&($('show-guides').checked||mode==='guide'||mode==='groom');if(selectedLine)selectedLine.visible=mode!=='paint'&&(mode==='groom'||mode==='guide');}
 function groomControls(){
  const chosen=guides.filter(g=>!g.tube&&groomSelected.has(g.id)),free=chosen.filter(g=>!g.gather);
- $('groom-count').textContent=chosen.length+' selected · '+chosen.filter(g=>g.hidden).length+' hidden'+(chosen.length&&!free.length?' · tied roots':'');
- document.querySelectorAll('[data-groom]').forEach(b=>{b.disabled=!chosen.length||(['tuck','untuck','cut'].includes(b.dataset.groom)&&!free.length);});
+ $('groom-count').textContent=chosen.length+' guides · '+new Set(chosen.filter(g=>g.lockId).map(g=>g.lockId)).size+' groups · '+chosen.filter(g=>g.hidden).length+' hidden'+(chosen.length&&!free.length?' · tied roots':'');
+ document.querySelectorAll('[data-groom]').forEach(b=>{b.disabled=!chosen.length||(['tuck','untuck','overEar','frontShoulder','backShoulder','clearRoute','cut'].includes(b.dataset.groom)&&!free.length);});
  $('groom-clear').disabled=!groomSelected.size;$('groom-undo').disabled=!groomUndo.length;
  $('groom-restore-all').disabled=!Object.values(recipe.guides).some(g=>g.hidden);
 }
 function resetGroom(){groomSelected.clear();groomUndo=[];selectionStroke=null;}
 function snapshotGroom(){groomUndo.push(JSON.parse(JSON.stringify(recipe.guides)));if(groomUndo.length>30)groomUndo.shift();}
+function expandGroups(ids){
+ if(!$('groom-groups').checked)return ids;
+ const groupIds=new Set(guides.filter(g=>ids.has(g.id)&&g.lockId).map(g=>g.lockId));
+ return new Set([...ids,...guides.filter(g=>g.lockId&&groupIds.has(g.lockId)&&(!g.hidden||$('groom-hidden').checked)).map(g=>g.id)]);
+}
 function setSelection(ids){if(ids.size===groomSelected.size&&[...ids].every(id=>groomSelected.has(id)))return;groomSelected=ids;groomControls();lines();}
 function applyGroom(operation){
- const chosen=guides.filter(g=>!g.tube&&groomSelected.has(g.id)&&(!['tuck','untuck','cut'].includes(operation)||!g.gather));
+ const chosen=guides.filter(g=>!g.tube&&groomSelected.has(g.id)&&(!['tuck','untuck','overEar','frontShoulder','backShoulder','clearRoute','cut'].includes(operation)||!g.gather));
  if(!chosen.length)return;
  snapshotGroom();
- const value=operation==='untuck'?0:operation==='tuck'?100:operation==='comb-left'?-groomStrength*.30:operation==='comb-right'?groomStrength*.30:operation==='cut'?100-groomStrength*.4:groomStrength;
- groomOperation(recipe,chosen.map(g=>g.id),operation==='untuck'?'tuck':operation.startsWith('comb-')?'comb':operation,value);
+ const routes=['overEar','frontShoulder','backShoulder','clearRoute'];
+ const value=routes.includes(operation)?(operation==='clearRoute'?'':operation):operation==='untuck'?0:operation==='tuck'?100:operation==='comb-left'?-groomStrength*.30:operation==='comb-right'?groomStrength*.30:operation==='cut'?100-groomStrength*.4:groomStrength;
+ groomOperation(recipe,chosen.map(g=>g.id),routes.includes(operation)?'route':operation==='untuck'?'tuck':operation.startsWith('comb-')?'comb':operation,value);
  rebuild();saveLater();groomControls();status('Styled '+chosen.length+' locks · roots preserved');
 }
 function screenPoint(e){const r=renderer.domElement.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};}
@@ -92,20 +100,20 @@ function selectionMove(e){
   // Sweep between samples to avoid gaps on rapid finger motion.
   if(last)for(const id of selectProjected(selectionStroke.samples,[last,p],{radius:groomRadius,through:$('groom-through').checked}))found.add(id);
   for(const id of found)selectionStroke.found.add(id);
-  setSelection(combineSelection(selectionStroke.before,selectionStroke.found,selectionAction));
+  setSelection(combineSelection(selectionStroke.before,expandGroups(selectionStroke.found),selectionAction));
  }
 }
 function selectionEnd(){
  if(!selectionStroke)return;
  if(groomShape==='lasso'){
   const found=selectProjected(selectionStroke.samples,selectionStroke.path,{shape:'lasso',radius:groomRadius,through:$('groom-through').checked});
-  setSelection(combineSelection(selectionStroke.before,found,selectionAction));
+  setSelection(combineSelection(selectionStroke.before,expandGroups(found),selectionAction));
  }
  selectionStroke=null;$('groom-lasso').hidden=true;$('brush').hidden=true;
 }
 function selectionCancel(){if(selectionStroke){const before=selectionStroke.before;selectionStroke=null;setSelection(before);}$('groom-lasso').hidden=true;$('brush').hidden=true;}
 function rebuild(){if(!scalp)return;clearTimeout(timer);timer=null;const r=createHairMesh(scalp,recipe);disposeHair(mesh);mesh=r.mesh;guides=r.guides;scene.add(mesh);
- if(mask){scene.remove(mask);mask.geometry.dispose();mask.material.dispose();}const g=generateHairGeometry(scalp,recipe,[]);for(const f of g.faces)f.materialIndex=0;mask=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x63d5bf,transparent:true,opacity:.46,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));scene.add(mask);lines();groomControls();$('stats').textContent=guides.filter(g=>!g.hidden).length+' guides · '+mesh.geometry.faces.length.toLocaleString()+' faces · '+Math.round(recipe.coverage.reduce((a,b)=>a+b,0)/recipe.coverage.length)+'% preset coverage'+(hasExtendedGrowth(recipe)?' + custom growth':'')+' · v0.22.0';status('Hair regenerated');}
+ if(mask){scene.remove(mask);mask.geometry.dispose();mask.material.dispose();}const g=generateHairGeometry(scalp,recipe,[]);for(const f of g.faces)f.materialIndex=0;mask=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x63d5bf,transparent:true,opacity:.46,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));scene.add(mask);lines();groomControls();$('stats').textContent=guides.filter(g=>!g.hidden).length+' guides · '+mesh.geometry.faces.length.toLocaleString()+' faces · '+Math.round(recipe.coverage.reduce((a,b)=>a+b,0)/recipe.coverage.length)+'% preset coverage'+(hasExtendedGrowth(recipe)?' + custom growth':'')+' · v0.23.0';status('Hair regenerated');}
 function changed(){if(!ready)return;clearTimeout(timer);timer=setTimeout(rebuild,100);saveLater();}
 function setMode(v){gestures?.reset();mode=v;document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===v);b.setAttribute('aria-pressed',String(b.dataset.mode===v));});$('brush').hidden=true;if(v==='paint'){$('coverage-panel').open=true;document.querySelectorAll('[data-paint]').forEach(b=>b.classList.toggle('active',Number(b.dataset.paint)===paint));}if(v==='guide')$('guide-panel').open=true;if(v==='groom'){$('groom-panel').hidden=false;$('groom-panel').open=true;$('groom-panel').scrollIntoView({block:'nearest'});groomControls();}lines();visibility();status(v==='paint'?'Drag on scalp to '+(paint?'add':'erase')+' coverage':v==='guide'?'Tap a guide to adjust a lock':v==='groom'?'Select locks · two fingers to navigate':v==='pan'?'Drag to pan · pinch to zoom':'Drag to orbit · two-finger pan / pinch');}
 function hit(e){const rect=renderer.domElement.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*2-1,y=1-(e.clientY-rect.top)/rect.height*2,ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(x,y),camera);return ray.intersectObject(body,false)[0]?.point;}
@@ -143,7 +151,9 @@ function setup(){
  document.querySelectorAll('[data-selection]').forEach(b=>b.onclick=()=>{selectionAction=b.dataset.selection;document.querySelectorAll('[data-selection]').forEach(x=>x.classList.toggle('active',x===b));});
  controls('groom-brush-control',[['radius','Selection brush radius',8,85,1,' px']],{radius:groomRadius},(_,v)=>groomRadius=v);
  controls('groom-amount-control',[['strength','Comb / cut / smooth strength',10,100,5,'%']],{strength:groomStrength},(_,v)=>groomStrength=v);
- $('groom-hidden').onchange=lines;$('groom-clear').onclick=()=>setSelection(new Set());
+ $('groom-hidden').onchange=lines;
+ $('natural-locks').onclick=()=>{Object.assign(recipe,{lockCoherence:62,lockSize:4,rootVolume:28,midVolume:22,endVolume:5,hairlineFeather:22});sync();changed();};
+ $('flat-locks').onclick=()=>{Object.assign(recipe,{lockCoherence:0,rootVolume:0,midVolume:0,endVolume:0,hairlineFeather:0});sync();changed();};$('groom-clear').onclick=()=>setSelection(new Set());
  $('groom-select-region').onclick=()=>{const region=$('groom-region').value;setMode('groom');setSelection(combineSelection(groomSelected,new Set(guides.filter(g=>!g.tube&&(region==='all'||g.region===region)&&(!g.hidden||$('groom-hidden').checked)).map(g=>g.id)),selectionAction));};
  document.querySelectorAll('[data-groom]').forEach(b=>b.onclick=()=>applyGroom(b.dataset.groom));
  $('groom-restore-all').onclick=()=>{snapshotGroom();groomOperation(recipe,Object.keys(recipe.guides).filter(id=>recipe.guides[id].hidden),'restore');rebuild();saveLater();};

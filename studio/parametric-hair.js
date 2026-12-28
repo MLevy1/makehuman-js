@@ -12,10 +12,10 @@ const hex=(v,d)=>typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v)?v:d;
 export const sideDefaults=()=>({temple:35,sideburn:40,ear:50,fullness:18,loose:0,length:8,wave:20});
 const regional=()=>({length:100,volume:100,wave:100,density:100,sweep:0});
 export function hairPreset(name='loose'){
- const common={format:'parametric-hair-1',name:'Shoulder-length waves',preset:'loose',style:'loose',tieHeight:45,tieOffset:0,tieSpacing:65,bunSize:9,bunTwist:65,bunFullness:65,sleekness:75,ponyLength:36,ponyWidth:5,ponyWave:12,braidLength:34,braidWidth:5,braidPitch:5,sides:{Left:sideDefaults(),Right:sideDefaults()},edgeSoftness:65,seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,partExposure:0,faceFrame:65,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),growth:Array(GROWTH_NX*GROWTH_NY).fill(0),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
+ const common={format:'parametric-hair-1',name:'Shoulder-length waves',preset:'loose',style:'loose',tieHeight:45,tieOffset:0,tieSpacing:65,bunSize:9,bunTwist:65,bunFullness:65,sleekness:75,ponyLength:36,ponyWidth:5,ponyWave:12,braidLength:34,braidWidth:5,braidPitch:5,sides:{Left:sideDefaults(),Right:sideDefaults()},edgeSoftness:65,lockCoherence:62,lockSize:4,rootVolume:28,midVolume:22,endVolume:5,hairlineFeather:22,seed:219, length:30,density:80,volume:45,wave:60,wavelength:9,part:-32,partLength:70,partExposure:0,faceFrame:65,sweep:8,layering:40,taper:62,hairline:3,cardWidth:13,color:'#62452f',highlight:'#a77b52',highlights:26,coverage:Array(NX*NY).fill(100),growth:Array(GROWTH_NX*GROWTH_NY).fill(0),regions:Object.fromEntries(REGIONS.map(r=>[r,regional()])),guides:{}};
  if(name==='bob')return {...common,name:'Side-parted bob',preset:'bob',length:19,wave:12,layering:18,part:-25,volume:35};
- if(name==='straight')return {...common,name:'Long straight',preset:'straight',length:43,wave:5,layering:16,part:0,volume:25};
- if(name==='short')return {...common,name:'Short swept hair',preset:'short',length:9,wave:15,layering:38,part:-40,volume:18};
+ if(name==='straight')return {...common,name:'Long straight',preset:'straight',lockCoherence:32,rootVolume:12,midVolume:8,endVolume:0,length:43,wave:5,layering:16,part:0,volume:25};
+ if(name==='short')return {...common,name:'Short swept hair',preset:'short',lockCoherence:0,rootVolume:0,midVolume:0,endVolume:0,length:9,wave:15,layering:38,part:-40,volume:18};
  if(name==='highbun')return {...common,name:'High bun',preset:'highbun',style:'bun',partLength:0,part:0,tieHeight:90,volume:18};
  if(name==='lowbun')return {...common,name:'Low bun',preset:'lowbun',style:'bun',partLength:60,part:-20,tieHeight:20,volume:18};
  if(name==='ponytail')return {...common,name:'Ponytail',preset:'ponytail',style:'ponytail',partLength:0,part:0,tieHeight:60,volume:18};
@@ -28,12 +28,15 @@ export function normalizeHairRecipe(s={}){
  const keys=['loose','bob','straight','short','highbun','lowbun','braid','doublebraid','ponytail'];
  out.preset=keys.includes(s?.preset)?s.preset:keys.find(k=>hairPreset(k).name===s?.name)||'loose';
  out.style=['loose','bun','braid','doubleBraid','ponytail'].includes(s?.style)?s.style:hairPreset(out.preset).style;
- for(const [k,a,b] of [['tieHeight',0,100],['tieOffset',-75,75],['tieSpacing',25,100],['bunSize',5,14],['bunTwist',0,100],['bunFullness',0,100],['sleekness',0,100],['edgeSoftness',0,100],['ponyLength',12,65],['ponyWidth',2,9],['ponyWave',0,100],['braidLength',12,58],['braidWidth',2,8],['braidPitch',3,10],['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['partExposure',0,100],['faceFrame',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
+ for(const [k,a,b] of [['tieHeight',0,100],['tieOffset',-75,75],['tieSpacing',25,100],['bunSize',5,14],['bunTwist',0,100],['bunFullness',0,100],['sleekness',0,100],['edgeSoftness',0,100],['lockCoherence',0,100],['lockSize',2,8],['rootVolume',0,100],['midVolume',0,100],['endVolume',0,100],['hairlineFeather',0,100],['ponyLength',12,65],['ponyWidth',2,9],['ponyWave',0,100],['braidLength',12,58],['braidWidth',2,8],['braidPitch',3,10],['length',4,65],['density',10,100],['volume',0,100],['wave',0,100],['wavelength',3,24],['part',-75,75],['partLength',0,100],['partExposure',0,100],['faceFrame',0,100],['sweep',-100,100],['layering',0,100],['taper',0,100],['hairline',-20,20],['cardWidth',5,30],['highlights',0,100]])out[k]=num(s?.[k],d[k],a,b);
+ // Legacy recipes retain their original silhouette until the new controls
+ // are enabled; new presets have a modest grouped-lock structure.
+ for(const k of ['lockCoherence','rootVolume','midVolume','endVolume','hairlineFeather'])if(s?.[k]===undefined)out[k]=0;
  for(const side of ['Left','Right'])for(const [k,a,b] of [['temple',0,100],['sideburn',0,100],['ear',0,100],['fullness',0,100],['loose',0,100],['length',2,28],['wave',0,100]])out.sides[side][k]=num(s?.sides?.[side]?.[k],d.sides[side][k],a,b);
  if(Array.isArray(s?.coverage)&&s.coverage.length===NX*NY)out.coverage=s.coverage.map(v=>Math.round(num(v,100,0,100)));
  if(Array.isArray(s?.growth)&&s.growth.length===GROWTH_NX*GROWTH_NY)out.growth=s.growth.map(v=>Math.round(num(v,0,0,100)));
  for(const r of REGIONS){const v=s?.regions?.[r];for(const [k,a,b] of [['length',20,180],['volume',0,200],['wave',0,200],['density',0,150],['sweep',-90,90]])out.regions[r][k]=num(v?.[k],d.regions[r][k],a,b);}
- for(const [key,g] of Object.entries(s?.guides||{}).slice(0,2000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100),hidden:g?.hidden===true,tuck:num(g?.tuck,0,0,100)>0?100:0,smooth:num(g?.smooth,0,0,100),cut:num(g?.cut,100,5,100)};
+ for(const [key,g] of Object.entries(s?.guides||{}).slice(0,2000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100),hidden:g?.hidden===true,tuck:num(g?.tuck,0,0,100)>0?100:0,route:['overEar','frontShoulder','backShoulder'].includes(g?.route)?g.route:'',smooth:num(g?.smooth,0,0,100),cut:num(g?.cut,100,5,100)};
  return out;
 }
 export function normalizeParametricHair(s){return s?.recipe?{visible:s.visible!==false,recipe:normalizeHairRecipe(s.recipe)}:null;}
@@ -152,7 +155,33 @@ export function createScalp(g){
  function depthAt(field,x,y,back){const i=Math.floor(x/spacing),j=Math.floor(y/spacing),tx=x/spacing-i,ty=y/spacing-j,a=field.get(i+':'+j),b=field.get((i+1)+':'+j),c=field.get(i+':'+(j+1)),d=field.get((i+1)+':'+(j+1));
   if([a,b,c,d].every(Number.isFinite))return (a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+d*tx)*ty;const values=[a,b,c,d].filter(Number.isFinite);return values.length?(back?Math.min(...values):Math.max(...values)):NaN;}
  const rearDepth=(x,y)=>depthAt(depth,x,y,true),frontDepth=(x,y)=>depthAt(frontDepthMap,x,y,false);
- return {center,rx,rz,ry,top,height,sample:surface,exact,collision,rearDepth,frontDepth};
+ let lateral=null;
+ function sideDepth(z,y,sign){
+  if(!lateral){
+   lateral=[new Map(),new Map()];
+   for(const f of upperFaces){
+    const [a,b,c]=[g.vertices[f.a],g.vertices[f.b],g.vertices[f.c]],den=(b.y-c.y)*(a.z-c.z)+(c.z-b.z)*(a.y-c.y);if(Math.abs(den)<1e-8)continue;
+    const loZ=Math.ceil(Math.min(a.z,b.z,c.z)/spacing),hiZ=Math.floor(Math.max(a.z,b.z,c.z)/spacing),loY=Math.ceil(Math.min(a.y,b.y,c.y)/spacing),hiY=Math.floor(Math.max(a.y,b.y,c.y)/spacing);
+    for(let i=loZ;i<=hiZ;i++)for(let j=loY;j<=hiY;j++){
+     const z=i*spacing,y=j*spacing,u=((b.y-c.y)*(z-c.z)+(c.z-b.z)*(y-c.y))/den,v=((c.y-a.y)*(z-c.z)+(a.z-c.z)*(y-c.y))/den;if(u<-.00001||v<-.00001||u+v>1.00001)continue;
+     const x=u*a.x+v*b.x+(1-u-v)*c.x,k=i+':'+j;lateral[0].set(k,Math.min(lateral[0].get(k)??Infinity,x));lateral[1].set(k,Math.max(lateral[1].get(k)??-Infinity,x));
+    }
+   }
+  }
+  return depthAt(lateral[sign>0?1:0],z,y,sign<0);
+ }
+ const ears=new Map();
+ function earLandmark(sign){
+  if(ears.has(sign))return ears.get(sign).clone();
+  let best=null,r=-Infinity;
+  for(let y=-.84;y<=-.30;y+=.075)for(let z=-.47;z<=.16;z+=.075){
+   const yy=center.y+y*ry,zz=center.z+z*rz,xx=sideDepth(zz,yy,sign);
+   if(Number.isFinite(xx)&&(xx-center.x)*sign>r){r=(xx-center.x)*sign;best=new THREE.Vector3(xx,yy,zz);}
+  }
+  if(!best)best=center.clone().add(new THREE.Vector3(sign*rx,-ry*.55,-rz*.15));
+  ears.set(sign,best);return best.clone();
+ }
+ return {center,rx,rz,ry,top,height,sample:surface,exact,collision,rearDepth,frontDepth,sideDepth,earLandmark};
 }
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
@@ -445,6 +474,20 @@ export function generateGuides(scalp,raw){
  const s=normalizeHairRecipe(raw),base=s.style==='loose'?generateLooseGuides(scalp,s):generateTiedGuides(scalp,s);
  return base.map(guide=>groomGuide(scalp,s,guide));
 }
+// Stable root-space groups: each has a shared wave phase, wavelength,
+ // volume and a broad flow center. The underlying root IDs never change.
+export function lockShape(s,row,col,copy,side){
+ const size=Math.round(s.lockSize||4),sector=Math.floor((col+size*.5)/size)%Math.ceil(36/size),layer=Math.floor(row/4);
+ const id=side+':'+sector+':'+layer,key=s.seed+sector*2731+layer*193+side*883;
+ const strength=(s.lockCoherence||0)/100,offset=((col+size*.5)%size-size*.5)/size;
+ return {id,strength,phase:hash(key+7)*Math.PI*2,spacing:.87+hash(key+17)*.26,amplitude:.76+hash(key+23)*.48,depth:hash(key+33)*2-1,offset,seed:key};
+}
+function volumeProfile(s,t){
+ // Three overlapping envelopes: root lift, body at midlength, tip body.
+ return .24*(s.rootVolume||0)/100*gaussian(t,.18,.18)*smooth(t/.09)
+ +.36*(s.midVolume||0)/100*gaussian(t,.57,.26)*smooth(t/.15)
+ +.24*(s.endVolume||0)/100*gaussian(t,.93,.20)*smooth(t/.3);
+}
 function generateLooseGuides(scalp,s){
  const guides=[],rows=11,cols=36,part=s.part/100;
  for(let row=0;row<(hasExtendedGrowth(s)?rows+Math.ceil(rows*GROWTH_RANGE):rows);row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65||Math.cos(col/cols*Math.PI*2)>.4||(row>=6&&Math.cos(col/cols*Math.PI*2)>-.35)?2:1);copy++){
@@ -457,7 +500,7 @@ function generateLooseGuides(scalp,s){
   if(partGap(d,s,.028))continue;
   const local=s.guides[id]||{length:100,sweep:0,lift:0};
   const flow=growthFlow(a,side,s,region,local,(hash(seed+12)-.5)*.24);
-  const {rear,back,front}=flow;
+  const {rear,back,front}=flow,lock=lockShape(s,row,col,copy,side);
   // Anterior locks exit in front of the ears, not across the forehead
   // in one horizontal sheet. Blend into the existing posterior groom.
   const frame=(1-rear)*smooth((s.length-8)/9),frontBias=s.faceFrame/100;
@@ -502,24 +545,31 @@ function generateLooseGuides(scalp,s){
     point=(j===0?root.clone():scalp.sample(ap,pp)).addScaledVector(dir(ap,pp),scalpClear);
    }else{
     const q=(t-exitFraction)/(1-exitFraction),drop=hang*q,wave=s.wave/100*region.wave/100;
-    const amp=wave*.29*(.4+.6*q),phase=drop/(s.wavelength/10)*Math.PI*2+hash(seed+5)*2.5,dirOut=dir(a+sweep,Math.PI/2);
+    const waveSpacing=s.wavelength/10*lerp(1,lock.spacing,lock.strength);
+    const phaseOffset=hash(seed+5)*2.5,phase=drop/waveSpacing*Math.PI*2+phaseOffset+wrap(lock.phase-phaseOffset)*lock.strength;
+    const amp=wave*.29*(.4+.6*q)*lerp(1,lock.amplitude,lock.strength),dirOut=dir(a+sweep,Math.PI/2);
     point=exit.clone();point.y-=drop;point.addScaledVector(dirOut,(lift*.75+.08)*(1-.7*frame)*Math.sin(q*Math.PI*.7)+amp*(1-.86*drape)*(1-.85*frame)*Math.sin(phase)*Math.sin(q*Math.PI*.8));
     point.x+=side*(Math.max(0,drop-.65)*.11+amp*.8*Math.sin(phase+1.2)*q)*(1-rear)*(1-frame);
     point.z+=amp*.65*Math.cos(phase)*q*(1-rear)*(1-frame);
     // Frame the cheek with a controlled vertical S-wave, not an
     // outward flare. Independent phase keeps the ends from marching.
-    if(frame>.001){const ph=drop/(s.wavelength/10)*Math.PI*2+hash(s.seed+col*97)*Math.PI*2+row*.36;
+    if(frame>.001){const oldPhase=hash(s.seed+col*97)*Math.PI*2+row*.36,ph=drop/waveSpacing*Math.PI*2+oldPhase+wrap(lock.phase-oldPhase)*lock.strength;
       point.x+=side*frame*(.045*Math.sin(q*Math.PI)+amp*.63*Math.sin(ph)*Math.sin(q*Math.PI*.75));
       point.z+=frame*(frontBias*.31*Math.sin(q*Math.PI*.65)+amp*.23*Math.cos(ph)*q);
     }
     // A rear lock waves around its own radial flow instead of being pulled
     // sideways by the front part. Stagger phase and preserve central cover.
     const tangent=new THREE.Vector3(Math.cos(a+sweep),0,-Math.sin(a+sweep));
-    const rearPhase=drop/(s.wavelength/10)*Math.PI*2+hash(s.seed+col*97)*Math.PI*2+row*.25+copy*.24;
+    const oldRear=hash(s.seed+col*97)*Math.PI*2+row*.25+copy*.24,rearPhase=drop/waveSpacing*Math.PI*2+oldRear+wrap(lock.phase-oldRear)*lock.strength;
     point.addScaledVector(tangent,rear*amp*(.53*(1-drape)+.76*drape)*Math.sin(phase*(1-drape)+rearPhase*drape+1.2)*q);
     // Natural rear drop bias; body contact is solved for the entire
     // strand below instead of pushing each vertex independently.
     if(back>.5)point.z-=smooth(drop/.8)*Math.max(0,drop-.8)*.13;
+    // Coherent section swells and mild convergence, independent of
+    // individual strand waviness. Keep a residual offset in each lock.
+    const groupEnvelope=Math.sin(q*Math.PI*.83)*smooth(q/.20);
+    point.addScaledVector(dirOut,lock.strength*(.065+.11*wave)*lock.depth*groupEnvelope);
+    point.addScaledVector(tangent,-lock.offset*lock.strength*.12*groupEnvelope);
    }
    // Short locks stay on the head for most of their length. They must
    // not be stretched to the full long-hair exit and then folded back.
@@ -530,23 +580,26 @@ function generateLooseGuides(scalp,s){
     const shortPoint=(j===0?root.clone():scalp.sample(ap,pp)).addScaledVector(dir(ap,pp),rootClear+frontLift*Math.sin(t*Math.PI*.5));
     point.lerp(shortPoint,shortGroom);
    }
+   const extraVolume=volumeProfile(s,t)*smooth((s.length-7)/12)*region.volume/100*lerp(1,.8+.35*(lock.depth+1)/2,lock.strength);
+   if(extraVolume>0){const direction=point.clone().sub(scalp.center);direction.y*=1-smooth(t/.43)*.95;direction.normalize();point.addScaledVector(direction,extraVolume);}
    points.push(point);
   }
   const toRear=Math.cos(a+sweep)<0;
   const path=smoothLock(points,exitFraction+(1-exitFraction)*shortGroom,scalp,toRear,.085+(toRear?.045*drape:0));
-  guides.push({id,region:r,root,points:path,width:s.cardWidth/100*(.78+hash(seed+7)*.65)*(1+rear*.16),variant:Math.min(3,Math.floor(hash(seed+9)*4)),side,rear:drape,routeRear:toRear});
+  guides.push({id,region:r,root,points:path,width:s.cardWidth/100*(.78+hash(seed+7)*.65)*(1+rear*.16),variant:Math.min(3,Math.floor(hash(seed+9)*4)),lockId:lock.id,lock,side,rear:drape,routeRear:toRear});
  }
  return guides;
 }
 // Non-destructive styling of the generated locks. Roots and the scalp mask
 // never move; geometry/texture use the resulting paths rather than editing faces.
-export const guideEditDefaults=()=>({length:100,sweep:0,lift:0,hidden:false,tuck:0,smooth:0,cut:100});
+export const guideEditDefaults=()=>({length:100,sweep:0,lift:0,hidden:false,tuck:0,route:'',smooth:0,cut:100});
 export function groomOperation(recipe,ids,operation,value=100){
  for(const id of ids){
   const g={...guideEditDefaults(),...recipe.guides[id]};
   if(operation==='hide')g.hidden=true;
   else if(operation==='restore')g.hidden=false;
-  else if(operation==='tuck')g.tuck=value>0?100:0;
+  else if(operation==='tuck'){g.tuck=value>0?100:0;g.route='';}
+  else if(operation==='route'){g.route=['overEar','frontShoulder','backShoulder'].includes(value)?value:'';g.tuck=0;}
   else if(operation==='comb')g.sweep=clamp(g.sweep+value,-120,120);
   else if(operation==='cut')g.cut=clamp(g.cut*value/100,5,100);
   else if(operation==='smooth')g.smooth=clamp(value,0,100);
@@ -587,18 +640,71 @@ function tuckedPath(scalp,s,g){
  const out=dir(exitA,Math.PI/2);
  for(let i=1;i<=36;i++){
   const q=i/36,drop=hang*q,point=exit.clone();point.y-=drop;
-  const wave=(s.style==='loose'?s.wave/100:s.sides[sign>0?'Left':'Right'].wave/100)*.10;
-  point.addScaledVector(out,Math.sin(q*Math.PI*.8)*(.10+wave*Math.sin(drop/(s.wavelength/10)*Math.PI*2+p)));
+  const wave=(s.style==='loose'?s.wave/100:s.sides[sign>0?'Left':'Right'].wave/100)*(.10+.09*(g.lock?.strength||0)),phase=g.lock? p+wrap(g.lock.phase-p)*g.lock.strength:p;
+  point.addScaledVector(out,Math.sin(q*Math.PI*.8)*(.10+wave*Math.sin(drop/(s.wavelength/10)*Math.PI*2+phase))+volumeProfile(s,.45+.55*q)*.55);
   point.z-=.06*q;route.push(point);
  }
  const routed=smoothLock(route,30/66,scalp,true,clearance,g.points.length);
  const fit=resamplePath(routed,g.points.length,Math.min(1,originalLength/Math.max(.001,pathLength(routed))));
  return fit;
 }
+// Cover the outer pinna rather than moving the lock behind it. The ear
+// landmark is fitted from the actual mesh; the lateral depth field adds
+// clearance gently over the whole section. Then route toward the shoulder.
+function anatomicalPath(scalp,s,g,routeType){
+ const root=g.points[0],d=root.clone().sub(scalp.center).normalize(),a=azimuth(d),p=Math.acos(clamp(d.y,-1,1));
+ const sign=Math.abs(d.x)>.025?Math.sign(d.x):(g.side||(g.region==='Right'?-1:1));
+ const ear=scalp.earLandmark(sign),clear=Math.max(.085,g.width*.62+.035);
+ // Roots already low and behind the ear cannot be combed forward over
+ // the pinna without a reversal; don't drag those roots across the neck.
+ if(routeType==='overEar'&&Math.abs(a)>rad(123)&&p>rad(93))return g.points;
+ const seed=g.id.split(':').reduce((v,k)=>v*31+Number(k),0),spread=(hash(seed+37)-.5)*.13;
+ const atEar=ear.clone().add(new THREE.Vector3(sign*(clear+.04+volumeProfile(s,.36)*.24),spread,spread*.7));
+ const earDir=atEar.clone().sub(scalp.center).normalize(),mid=sphericalMix(d,earDir,.5);
+ const weight=1-smooth((Math.abs(a)-rad(65))/rad(65)),control=sphericalMix(mid,dir(sign*rad(80),Math.min(p,rad(78))),weight);
+ const points=[];
+ for(let i=0;i<=32;i++){
+  const t=i/32,u=sphericalMix(sphericalMix(d,control,t),sphericalMix(control,earDir,t),t),aa=azimuth(u),pp=Math.acos(clamp(u.y,-1,1));
+  const point=scalp.sample(aa,pp).addScaledVector(u,clear+volumeProfile(s,t*.42)*.52);
+  point.lerp(atEar,smooth((t-.77)/.23));
+  points.push(i===0?root.clone():point);
+ }
+ const original=pathLength(g.points),arc=pathLength(points),hang=Math.max(.04,original-arc);
+ // Long hair follows gravity; front/back shoulder options vary only the
+ // hanging path. Over-ear hangs down the outside of the ear first.
+ const rear=routeType!=='frontShoulder',phase=g.lock?.phase??hash(seed+51)*Math.PI*2,w=s.wave/100*.16;
+ for(let i=1;i<=40;i++){
+  const q=i/40,drop=hang*q,point=atEar.clone();
+  point.y-=drop;
+  const blend=smooth(drop/(scalp.ry*.85));
+  point.z+=(rear?-1:1)*(routeType==='overEar'?.06+.23*blend:.09+.44*blend)*drop+Math.sin(drop/(s.wavelength/10)*Math.PI*2+phase)*w*smooth(q/.22);
+  point.x+=sign*(.08*Math.sin(q*Math.PI*.68)+volumeProfile(s,.4+.6*q)*.45+w*.64*Math.sin(drop/(s.wavelength/10)*Math.PI*2+phase+1)*smooth(q/.18));
+  points.push(point);
+ }
+ // Solve side contact in a narrow anatomical band (not at the shoulders,
+ // where lateral depth is the end of the arm). Spread influence along
+ // arc length so the curve does not hook around the point of the ear.
+ const dist=[0];for(let i=1;i<points.length;i++)dist.push(dist.at(-1)+points[i].distanceTo(points[i-1]));
+ const required=points.map((point,i)=>{
+  if(!i||point.y<ear.y-scalp.ry*.52||Math.abs(point.z-ear.z)>scalp.rz*.66)return 0;
+  if((point.x-scalp.center.x)*sign<scalp.rx*.38)return 0;
+  const outer=scalp.sideDepth(point.z,point.y,sign);
+  return Number.isFinite(outer)?Math.max(0,(outer-point.x)*sign+clear):0;
+ });
+ const corrected=points.map((point,i)=>{
+  let shift=0;for(let j=1;j<points.length;j++)if(required[j]>0){const sigma=.16+.7*required[j];shift=Math.max(shift,required[j]*Math.exp(-Math.pow((dist[j]-dist[i])/sigma,2)));}
+  return point.clone().add(new THREE.Vector3(sign*shift*smooth(dist[i]/.25),0,0));
+ });
+ // Shoulder avoidance starts below the pinna. The full upper route
+ // remains on the lateral side even when the rear drape is selected.
+ const result=smoothLock(corrected,.67,scalp,rear,clear,g.points.length);
+ return resamplePath(result,g.points.length,Math.min(1,original/Math.max(.001,pathLength(result))));
+}
 function groomGuide(scalp,s,g){
  const local=s.guides[g.id];if(!local||g.tube)return g;
  let points=g.points;
  if(local.tuck>0&&!g.gather)points=tuckedPath(scalp,s,g);
+ else if(local.route&&!g.gather)points=anatomicalPath(scalp,s,g,local.route);
  if(local.smooth>0){
   points=points.map(v=>v.clone());
   // Keep root and tip fixed; soften waves without scaling the whole lock.
@@ -613,11 +719,11 @@ function groomGuide(scalp,s,g){
   for(let i=1;i<points.length;i++){
    const q=scalpCoords(scalp,points[i],s),d=dir(q.a,q.p);
    if(q.p<rad(118)){const radius=scalp.sample(q.a,q.p).distanceTo(scalp.center)+.045;if(points[i].distanceTo(scalp.center)<radius)points[i].copy(scalp.center).addScaledVector(d,radius);}
-   if((g.routeRear||local.tuck>=50)&&!g.gather&&q.p>=rad(105)){const z=scalp.rearDepth(points[i].x,points[i].y);if(Number.isFinite(z))points[i].z=Math.min(points[i].z,z-.075);}
+   if((local.route?local.route!=='frontShoulder':g.routeRear||local.tuck>=50)&&!g.gather&&q.p>=rad(105)){const z=scalp.rearDepth(points[i].x,points[i].y);if(Number.isFinite(z))points[i].z=Math.min(points[i].z,z-.075);}
   }
  }
  if(local.cut<100&&!g.gather)points=resamplePath(points,g.points.length,local.cut/100);
- return {...g,points,hidden:local.hidden===true,routeRear:g.routeRear||local.tuck>=50};
+ return {...g,points,hidden:local.hidden===true,routeRear:local.route?local.route!=='frontShoulder':g.routeRear||local.tuck>=50};
 }
 function face(g,a,b,c,uvs,material=0){g.faces.push(new THREE.Face3(a,b,c,undefined,undefined,material));g.faceVertexUvs[0].push(uvs.map(u=>new THREE.Vector2(...u)));}
 function appendBundle(g,guide){
@@ -753,10 +859,10 @@ function scalpTexture(s,scalp,guides){
  ctx.globalAlpha=1;
  // Full coverage is the default. A user can choose actual exposed scalp
  // as a separate styling parameter rather than as a side effect of parting.
- if((s.partLength>0&&s.partExposure>0)||(s.style!=='loose'&&s.edgeSoftness>0)){
+ if((s.partLength>0&&s.partExposure>0)||(s.style!=='loose'&&s.edgeSoftness>0)||(s.style==='loose'&&s.hairlineFeather>0)){
   const data=ctx.getImageData(0,0,c.width,c.height);
   for(let i=0;i<c.width;i++){const a=(i+.5)/c.width*Math.PI*2,limit=grownAngle(a,s);
-   for(let j=0;j<c.height;j++){let alpha=scalpPartAlpha(a,(j+.5)/c.height*limit,s);if(s.style!=='loose'&&s.edgeSoftness>0){const distance=1-(j+.5)/c.height,feather=s.edgeSoftness*.00032;alpha*=smooth(distance/Math.max(.0001,feather));}if(alpha<1)data.data[(j*c.width+i)*4+3]=Math.round(alpha*255);}
+   for(let j=0;j<c.height;j++){let alpha=scalpPartAlpha(a,(j+.5)/c.height*limit,s);if(s.style!=='loose'&&s.edgeSoftness>0){const distance=1-(j+.5)/c.height,feather=s.edgeSoftness*.00032;alpha*=smooth(distance/Math.max(.0001,feather));}if(s.style==='loose'&&s.hairlineFeather>0){const feather=s.hairlineFeather*.00033,edge=1-(j+.5)/c.height,irregular=.83+.17*Math.sin(a*47)+.10*Math.sin(a*89);alpha*=smooth(edge/Math.max(.0001,feather*irregular));}if(alpha<1)data.data[(j*c.width+i)*4+3]=Math.round(alpha*255);}
   }
   ctx.putImageData(data,0,0);
  }

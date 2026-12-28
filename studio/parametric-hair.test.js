@@ -253,3 +253,44 @@ for(const g of generateGuides(scalp,broadRecipe).filter(g=>broadIds.includes(g.i
  }
 }
 console.log('Wide front-and-side tuck: no sharp guide reversals');
+
+// Legacy recipes keep the original flow. New group controls use stable
+// root IDs; adjacent locks share wave parameters, not coincident roots.
+const legacy=hairPreset('loose');for(const k of ['lockCoherence','rootVolume','midVolume','endVolume','hairlineFeather'])delete legacy[k];
+assert.equal(normalizeHairRecipe(legacy).lockCoherence,0);
+const natural=hairPreset('loose'),naturalPaths=generateGuides(scalp,natural),legacyPaths=generateGuides(scalp,legacy);
+assert.deepEqual(naturalPaths.map(g=>g.id),legacyPaths.map(g=>g.id));
+const groups=new Map();
+for(const g of naturalPaths){const group=groups.get(g.lockId)||[];group.push(g);groups.set(g.lockId,group);assert(g.root.distanceTo(legacyPaths.find(x=>x.id===g.id).root)<1e-9);}
+assert(groups.size>10&&groups.size<naturalPaths.length/2);
+for(const group of groups.values())assert(group.every(g=>g.lock.phase===group[0].lock.phase&&g.lock.spacing===group[0].lock.spacing));
+assert(naturalPaths.some(g=>g.points[9].distanceTo(legacyPaths.find(x=>x.id===g.id).points[9])>.04));
+assert.deepEqual(normalizeHairRecipe(JSON.parse(JSON.stringify(natural))).lockCoherence,natural.lockCoherence);
+for(const field of ['rootVolume','midVolume','endVolume']){
+ const edited=generateGuides(scalp,{...natural,[field]:90});
+ assert(edited.some(g=>g.points.slice(1).some((p,i)=>p.distanceTo(naturalPaths.find(x=>x.id===g.id).points[i+1])>.025)));
+ assert(edited.every(g=>g.points[0].distanceTo(naturalPaths.find(x=>x.id===g.id).points[0])<1e-9));
+}
+console.log('Natural locks: persistent groups, unchanged roots, independent volume envelopes and legacy compatibility passed');
+
+const routeIds=naturalPaths.filter(g=>['Fringe','Left','Right'].includes(g.region)).map(g=>g.id);
+for(const route of ['overEar','frontShoulder','backShoulder']){
+ const r=hairPreset('loose');groomOperation(r,routeIds,'route',route);
+ const styled=generateGuides(scalp,r);
+ let checked=0,penetrated=0,turn=0;
+ for(const g of styled.filter(g=>routeIds.includes(g.id))){
+  const original=naturalPaths.find(x=>x.id===g.id),sign=Math.sign(g.root.x)||1,ear=scalp.earLandmark(sign);
+  assert(g.points[0].distanceTo(original.points[0])<1e-9);
+  for(let i=1;i<g.points.length;i++){
+   const v=g.points[i];if(i>1){const a=v.clone().sub(g.points[i-1]),b=g.points[i-1].clone().sub(g.points[i-2]);turn=Math.max(turn,a.angleTo(b)*180/Math.PI);}
+   if(Math.abs(v.y-ear.y)<.30&&Math.abs(v.z-ear.z)<.20){const surface=scalp.sideDepth(v.z,v.y,sign);if(Number.isFinite(surface)){checked++;if((v.x-surface)*sign<-.015)penetrated++;}}
+  }
+  const end=g.points.at(-1),z=(route==='frontShoulder'?scalp.frontDepth:scalp.rearDepth)(end.x,end.y);
+  if(end.y<scalp.center.y-.75&&Number.isFinite(z))assert((end.z-z)*(route==='frontShoulder'?1:-1)>=-.015,'Shoulder collision');
+ }
+ assert(checked>100&&penetrated===0,route+' pinna contact '+penetrated+'/'+checked);
+ assert(turn<75,route+' sharp turn '+turn);
+ assert.equal(normalizeHairRecipe(JSON.parse(JSON.stringify(r))).guides[routeIds[0]].route,route);
+ groomOperation(r,routeIds,'route','');assert(generateGuides(scalp,r).every((g,i)=>g.points.every((v,j)=>v.distanceTo(naturalPaths[i].points[j])<1e-9)));
+ console.log(route+': '+checked+' ear samples, no penetrations, max turn '+turn.toFixed(1));
+}
