@@ -1,0 +1,19 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import * as locks from './workflow-locks.mjs';
+const source=fs.readFileSync(new URL('./reference-source.js',import.meta.url),'utf8');
+const els=Object.fromEntries(['height','opacity','guides','joint-controls','panel'].map(k=>[k,{}]));
+let confirmation=false,clearFail=false,cleared=0,saved=0,morphReset=0,gender=-1,lastStatus='',observed=[];
+const defaultCamera=()=>({yaw:0,pitch:0,roll:0,zoom:1}),defaultPlacement=()=>({x:0,y:0,z:0,yaw:0}),defaultViewport=()=>({zoom:1,dx:0,dy:0}),defaultGround=()=>({auto:true});
+const refs=Object.fromEntries(['front','side','back'].map(key=>[key,{key,img:{src:'blob'},photo:'photo',marks:{nose:{x:2,y:3}},sceneMarks:{line:{}},locks:locks.normalizeLocks({photo:true,camera:true,placement:true,pose:true},locks.viewLockKeys),pose:[20],placement:{x:20},camera:{yaw:60},viewport:{zoom:4},ground:{left:true},meshCache:{},meshCacheKey:'old',card:{key}}]));
+const originals=Object.values(refs).map(r=>r.card);
+const c={...locks,defaultCamera,defaultPlacement,defaultViewport,defaultGround,refs,loaded:true,busy:false,restoring:false,recoveryDB:{},recoveryEnabled:true,recoveryDirty:true,recoveryTimer:1,recoveryFirst:300,sharedLocks:{scale:true,shape:true},lockedHeight:165,lastScaleShape:{old:true},targetHeight:165,skin:'old',linked:false,ALIGNED_SKIN:'default',human:{modifiers:{reset:()=>morphReset++,children:{'macrodetails/Gender':{setValue:v=>gender=v}}}},dirtyMesh:false,active:'back',display:'photo',tab:'pose',cameraMode:'landmarks',lastLandmark:{back:'nose'},markerDiameter:48,fitMode:'all',filter:'test',inspectorKey:'back',inspectorDrag:{},inspectorHistory:[1],inspectorAxis:'local',inspectorChanged:true,expanded:false,dockFocus:'controls',focusMode:'controls',dockOpen:true,previousLayout:'back',renderedTab:'pose',confirm:()=>confirmation,clearTimeout:()=>{},$:k=>els[k],document:{querySelectorAll:()=>[]},phoneWorkspace:()=>true,clearRecovery:async()=>{cleared++;assert(refs.back.photo);if(clearFail)throw Error('storage error');},setBusy:v=>{c.busy=v;},moveWorkflowPanel:()=>{},setLayout:v=>observed.push(v),setActive:v=>{c.active=v;},flush:()=>{},updateView:()=>{},status:s=>{lastStatus=s;},recoveryStatus:()=>{},updateExpanded:()=>{},queue:()=>{},saveRecovery:async()=>{saved++;},console:{error:()=>{}}};
+vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const newReferenceState='),source.indexOf('\nconst refs='))+source.slice(source.indexOf('async function newWorkspace(){'),source.indexOf('async function saveWorkspace(){')),c);
+await c.newWorkspace();assert.equal(cleared,0);assert.equal(morphReset,0);
+confirmation=true;clearFail=true;await c.newWorkspace();assert.equal(morphReset,0);assert(refs.back.photo);assert(lastStatus.includes('failed'));
+clearFail=false;await c.newWorkspace();
+assert.equal(morphReset,1);assert.equal(gender,0);assert.equal(c.targetHeight,170);assert.equal(c.skin,'default');assert(c.linked);assert.equal(c.active,'front');assert.equal(c.tab,'calibrate');assert.equal(c.focusMode,'split');assert(c.expanded);assert.equal(observed.at(-1),'front');assert.equal(cleared,2);assert.equal(saved,2);
+for(const [i,r] of Object.values(refs).entries()){assert.equal(r.card,originals[i]);assert.equal(r.photo,null);assert.equal(r.img,null);assert.equal(Object.keys(r.marks).length,0);assert.equal(Object.keys(r.sceneMarks).length,0);assert.equal(r.pose.length,0);assert.equal(r.placement.x,0);assert.equal(r.camera.yaw,0);assert.equal(r.viewport.zoom,1);assert(Object.values(r.locks).every(v=>!v));assert.equal(r.meshCache,null);}
+assert(Object.values(c.sharedLocks).every(v=>!v));assert.equal(c.lockedHeight,null);assert(!c.restoring&&!c.busy);assert(lastStatus.startsWith('New workspace'));
+console.log('New workspace: cancellation, failed recovery clear, confirmed reset of photos/locks/pose/camera/shape, and fresh recovery passed.');

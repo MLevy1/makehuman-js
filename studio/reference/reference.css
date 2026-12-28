@@ -213,3 +213,57 @@ aside[data-section="placement"] .scale-box,aside[data-section="placement"] .scal
 #inspect-placement{flex:none;border-bottom:1px solid var(--line);padding:6px 10px;max-height:34vh;max-height:34dvh;overflow:auto;overscroll-behavior:contain}
 #inspect-placement summary{font-size:13px;color:var(--accent);cursor:pointer;font-weight:650}
 #inspect-position>select{grid-column:1/-1;min-width:0}
+
+/* v0.23: phone-first focus modes, not a fixed half-screen settings tray. */
+.focus-bar[hidden]{display:none}
+.focus-bar{flex:none;display:flex;gap:6px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--line);background:#171d24}
+.focus-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;flex:1;min-width:0}
+.focus-bar button{min-height:40px;padding:5px 9px;font-size:12px}
+.focus-modes button{min-width:0;background:#242c35}
+.focus-modes button.selected{font-weight:700}
+#new-expanded{display:none}
+.workspace.expanded #new-expanded{display:inline-flex;min-height:30px;font-size:11px;padding:3px 8px}
+.workspace.expanded .dock-bar{grid-template-columns:minmax(0,1fr) auto auto}
+.workspace.expanded .dock-bar.no-lock{grid-template-columns:minmax(0,1fr) auto}
+.workspace.expanded[data-focus="split"] #dock-slot{height:clamp(140px,34vh,400px);height:clamp(140px,34dvh,400px)}
+.workspace.expanded[data-focus="controls"] .views,.workspace.expanded[data-focus="controls"] .expanded-mark{display:none}
+.workspace.expanded[data-focus="controls"] .expanded-dock{flex:1;min-height:0}
+.workspace.expanded[data-focus="controls"] #dock-slot{flex:1;height:auto;min-height:0}
+.workspace.expanded[data-focus="controls"] #dock-slot .panel{padding:10px 12px}
+.workspace.expanded[data-focus="controls"] #dock-slot .slider{padding:10px 0}
+.workspace.expanded[data-focus="controls"] #dock-slot .panel>h2:first-of-type{display:block}
+.workspace.expanded[data-focus="controls"] .toolbar [aria-label="Preview mode"],.workspace.expanded[data-focus="controls"] .work-footer label{display:none}
+.workspace.expanded[data-focus="controls"] #dock-slot .joint-controls{max-height:40%}
+.workspace.expanded[data-focus="preview"] #dock-slot{display:none}
+.workspace.expanded[data-focus="preview"] .view-foot{flex:none}
+.workspace.expanded[data-focus="preview"] .view-zoom .expand-button{display:none}
+.workspace.expanded[data-focus="split"] .view-zoom .expand-button{display:none}
+@media(max-width:790px) and (orientation:portrait){
+ /* If the user chooses Exit, the regular screen must still scroll past its
+    navigation/height header rather than reserving an unusably tiny panel. */
+ main>.workspace:not(.expanded){min-height:0}
+ main>.workspace:not(.expanded)+aside{display:block;overflow:auto;overscroll-behavior:contain}
+ main>.workspace:not(.expanded)+aside .panel{overflow:visible}
+}
+@media(max-width:600px){
+ .focus-bar{padding:4px;gap:4px}
+ .focus-bar button{min-height:42px;font-size:12px;padding:4px 7px}
+ .workspace.expanded .work-footer{display:flex;gap:4px 6px}
+ .workspace.expanded .work-footer button{min-height:35px}
+ .workspace.expanded .work-footer label{font-size:10px;min-height:27px}
+ .workspace.expanded .work-footer #recovery-state{flex:0 1 auto;min-width:0;text-align:right;order:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .workspace.expanded[data-focus="controls"] .work-footer #recovery-state{flex:1 1 80px}
+ .workspace.expanded[data-focus="split"] #dock-slot{height:34vh;height:34dvh}
+ .workspace.expanded[data-focus="controls"] #dock-slot .joint-controls #joint-options{grid-template-columns:1fr 1fr}
+}
+@media(max-height:480px) and (orientation:landscape) and (min-width:601px){
+ .workspace.expanded[data-focus="split"]{grid-template-rows:auto auto minmax(0,1fr) auto auto}
+ .workspace.expanded[data-focus="split"] .focus-bar{grid-column:1/-1;grid-row:1}
+ .workspace.expanded[data-focus="split"] .toolbar{grid-row:2}
+ .workspace.expanded[data-focus="split"] .views{grid-row:3}
+ .workspace.expanded[data-focus="split"] .expanded-mark{grid-row:4}
+ .workspace.expanded[data-focus="split"] .expanded-dock{grid-row:3/5}
+ .workspace.expanded[data-focus="split"] #dock-slot{height:auto;flex:1;min-height:0}
+ .workspace.expanded[data-focus="split"] .work-footer{grid-row:5}
+ .workspace.expanded[data-focus="controls"],.workspace.expanded[data-focus="preview"]{display:flex;flex-direction:column}
+}
