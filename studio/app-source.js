@@ -227,7 +227,7 @@ function refreshMeasurements(force=false){
  if(!force&&lastMeasurementBake===bake)return;
  lastMeasurementBake=bake;
  measurements=measureMesh(human.mesh.geometry.vertices,bodyIndices,human.mesh.geometry);
- profile=estimateProfile(human.factors,measurements);
+ profile=estimateProfile(human.factors,measurements,human.modifiers);
  clothing=estimateClothing(measurements,profile.age,human.factors.getGender());
  const height=$('height-readout');height.hidden=false;height.textContent=metric(measurements.height)+' · '+heightImperial(measurements.height);
  updateMeasurementLabels();
@@ -242,6 +242,7 @@ function updateMeasurementLabels(){
  document.querySelectorAll('[data-bra-size]').forEach(e=>{e.textContent=bra||'—';e.closest('.bra-sizing').hidden=!femaleAdult;});
  document.querySelectorAll('[data-profile]').forEach(e=>{e.textContent=profileDisplay(e.dataset.profile,profile,e.dataset.alt==='true');});
  for(const notice of document.querySelectorAll('[data-profile-note]'))notice.textContent=profileNote(profile);
+ for(const model of document.querySelectorAll('[data-profile-model]'))model.textContent=Number.isFinite(profile.density)&&Number.isFinite(profile.volume)?'Volume '+profile.volume.toFixed(1)+' L · modeled density '+profile.density.toFixed(3)+' kg/L':'';
  updateClothingReadouts(clothing,profile);
 }
 function braReadout(parent){
@@ -260,6 +261,7 @@ function profileCards(parent,full=false){
  }
  parent.append(grid);
  if(full){const note=make('p','preview-note');note.dataset.profileNote='true';parent.append(note);}
+ else{const model=make('p','preview-note');model.dataset.profileModel='true';parent.append(model);}
 }
 function renderSummary(){
  const section=make('section','body-overview');

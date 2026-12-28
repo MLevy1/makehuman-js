@@ -239,7 +239,7 @@ function calcBounds(){
  for(const i of body){const p=v[i];minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minZ=Math.min(minZ,p.z);maxZ=Math.max(maxZ,p.z);}
  bounds={minY,maxY,minX,maxX,minZ,maxZ};
  measurements=measureMesh(v,body,human.mesh.geometry);
- profile=estimateProfile(human.factors,measurements);
+ profile=estimateProfile(human.factors,measurements,human.modifiers);
  clothing=estimateClothing(measurements,profile.age,human.factors.getGender());
  $('mesh-height').textContent=metric(measurements.height)+' / '+imperial(measurements.height);
  const delta=measurements.height-targetHeight;$('height-delta').textContent=(delta>=0?'+':'')+delta.toFixed(1)+' cm vs reference';

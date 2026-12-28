@@ -44,7 +44,7 @@ README for attribution and license information. The new UI is AGPLv3.
 
 ## v0.03 — projected character profile
 
-The Body and Measure panels include age, projected weight in kg/lb, and estimated body fat. Age uses MakeHuman's age morph mapping. Weight uses its weight/BMI factor with the current body-only height. Body fat uses the relative fat mass equation from [Woolcott & Bergman (2018)](https://doi.org/10.1038/s41598-018-29362-1), adapted to the mesh waist landmarks and with intermediate gender morph values interpolating the original two coefficients. These are coarse fictional-character design estimates, not measurements of tissue density or health; the waist landmark is not identical to the study protocol and the muscle slider is not a direct fat/muscle mass measurement. Adult weight/fat estimates are omitted below age 20 and impossible RFM outputs are omitted.
+The original v0.03 Body and Measure panels introduced age, projected weight in kg/lb, and estimated body fat. This historical estimator was superseded (see Live size and weight estimates below). Age uses MakeHuman's age morph mapping. The original weight calculation used its weight/BMI factor with the current body-only height. Body fat uses the relative fat mass equation from [Woolcott & Bergman (2018)](https://doi.org/10.1038/s41598-018-29362-1), adapted to the mesh waist landmarks and with intermediate gender morph values interpolating the original two coefficients. These are coarse fictional-character design estimates, not measurements of tissue density or health; the waist landmark is not identical to the study protocol and the muscle slider is not a direct fat/muscle mass measurement. Adult weight/fat estimates are omitted below age 20 and impossible RFM outputs are omitted.
 
 ## v0.04 — hair color
 
@@ -650,9 +650,26 @@ sizes include height; baby/toddler sizes are height-based. Garment labels
 are illustrative, not a universal sizing standard or anatomical test.
 
 Weight uses the closed base-body triangle surface (original material 0)
-and its signed tetrahedron volume in liters, at a nominal bulk density
-of 1 kg/L, for all supported age morphs. Attachments and body-face visibility
-are excluded. This may differ from earlier BMI/weight-slider estimates;
-it does not measure actual tissue density, and unusually distorted or
-self-intersecting meshes can yield inaccurate volume. Adult body-fat
-estimates retain the existing formula.
+and its signed tetrahedron volume in liters. Attachment meshes and body
+face visibility are excluded. A shared illustrative two-compartment
+composition model combines the weight and muscle macro factors, an explicit
+allowlist of signed regional fat/muscle modifiers, and (for adults) a
+gradually introduced waist-to-height RFM signal. The model combines fat
+and age-dependent fat-free mass densities using mass fractions, so the
+adult total weight and fat estimate are internally consistent. The full
+profile shows measured body volume and modeled density. Younger characters
+use developmental density anchors and an internal composition assumption
+for weight only; body-fat readout remains adult-only.
+
+The morph-to-composition coefficients are design heuristics, not a
+validated calibration or recommended human ranges. Neither internal air
+spaces, hydration, bone mass nor actual tissue volumes are measured; very
+distorted or self-intersecting meshes may yield inaccurate volume.
+Absolute projected weight can change from the previous fixed-density
+version. No morph ranges are changed.
+
+Density references: https://pmc.ncbi.nlm.nih.gov/articles/PMC6366261/
+and https://pmc.ncbi.nlm.nih.gov/articles/PMC3703366/ (Wells developmental
+density data, rounded and interpolated); early-age anchors from Lohman
+(1989), summarized in https://repositori.urv.cat/repositori/getDocument/TDX%3A2953?ds=Memoria&mime=application%2Fpdf .
+Adult waist evidence: https://doi.org/10.1038/s41598-018-29362-1 .

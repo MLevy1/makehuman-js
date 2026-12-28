@@ -21,6 +21,6 @@ test('open or inconsistently wound body fails safely',()=>{
 test('mass is available across ages, fat remains adult-only',()=>{
  for(const age of [1,5,12,19,20,45,90]){
   const p=estimateProfile({getGender:()=>0,getAgeYears:()=>age},{height:150,'waist-circ':70,volumeLiters:age===1?9:45});
-  assert.equal(p.weight,age===1?9:45);assert.equal(Number.isFinite(p.bodyFat),age>=20);assert.ok(profileDisplay('weight',p,true).endsWith(' lb'));
+  assert.ok(Number.isFinite(p.weight)&&p.weight>0);assert.equal(p.weight,p.volume*p.density);assert.equal(Number.isFinite(p.bodyFat),age>=20);assert.ok(profileDisplay('weight',p,true).endsWith(' lb'));
  }
 });
