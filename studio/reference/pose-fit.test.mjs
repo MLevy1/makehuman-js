@@ -121,3 +121,16 @@ const xyzLoose=moveLandmarkPosition(xyzFree,target),xyzHeld=moveLandmarkPosition
 assert(drift(xyzHeld.pose)<drift(xyzLoose.pose));
 assert(xyzHeld.distance>xyzLoose.distance);
 console.log('World-space XYZ movement and optional photo lock passed.');
+
+ // Translating a hip must not rotate the figure or change any segment length.
+ const hipStart=zeroPose(rig),hipTarget=neutral['r-hip'].map((v,i)=>v+[.8,-.4,.6][i]);
+ const hipSession=beginLandmarkPosition(rig,'r-hip',frame,hipStart),hipOut=moveLandmarkPosition(hipSession,hipTarget);
+ assert(hipOut.distance<.04);
+ assert(hipSession.indices.every(i=>rig.params[i].kind==='translation'));
+ const moved=posedPoints(rig,hipOut.pose),shift=moved['r-hip'].map((v,i)=>v-neutral['r-hip'][i]);
+ for(const k of Object.keys(neutral))assert(Math.hypot(...moved[k].map((v,i)=>v-neutral[k][i]-shift[i]))<1e-6,k);
+ applyPose(rig,hipOut.pose);mesh.updateMatrixWorld(true);
+ for(const [key,{bone}] of Object.entries(landmarks)){if(key==='crown'||key==='nose')continue;assert(point(bone).distanceTo(new THREE.Vector3(...moved[key]))<1e-6,key);}
+ resetPose(rig);mesh.updateMatrixWorld(true);
+ assert.deepEqual(bones.map(b=>b.position.length()),neutralLengths);
+ console.log('Pelvis translation preserves orientation and matches rendered skeleton.');

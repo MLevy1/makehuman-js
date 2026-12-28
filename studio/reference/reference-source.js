@@ -11,7 +11,7 @@ import {estimateBraSize} from '../bra-sizing.js';
 import {ALIGNED_SKIN} from '../skin-alignment.mjs';
 import {defaultBodyHair} from '../body-hair.js';
 import {W,H,FLOOR,HEAD,pixelsPerDM,calibratedPhoto,toPhoto,toCanvas,validHeightPoints} from './calibration.js';
-import {defaultCamera,basis,projectPoint,fitCamera,rmsError,residuals,cameraLimits,perspectiveDistance} from './camera-fit.js';
+import {defaultCamera,baseYaw,basis,projectPoint,fitCamera,rmsError,residuals,cameraLimits,perspectiveDistance} from './camera-fit.js';
 import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition,isDraggable,twistParameter,fitGroundPose} from './pose-fit.js';
 import {sceneKeys,defaultGround,normalizeGround,sceneEvidence,sceneCost,fitSceneCamera,contactState} from './scene-fit.js';
 import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys} from './workspace-storage.js';
@@ -117,7 +117,7 @@ function moveMeshDrag(r,p){
 function applyMeshDrag(r){
  const d=r.drag;if(!d||!d.pending)return;d.pending=false;
  const out=dragLandmark(d.session,d.target,r.pose);r.pose=out.pose;r.fitResult=null;d.error=out.error;
- r.info.textContent=markLabel(d.key)+' · '+out.error.toFixed(1)+' px from drag target';
+ r.info.textContent=markLabel(d.key)+' · '+out.error.toFixed(1)+' px from drag target'+(out.nearLimit.length?' · movement limit reached':'');
 }
 function finishMeshDrag(r){
  if(!r.drag)return;
@@ -453,7 +453,7 @@ function button(parent,label,fn,cls=''){const b=make('button',cls,label);b.oncli
 // The inspector never replaces the source reference camera or photo coordinates.
 let inspectorCamera=defaultCamera(),inspectorViewport=defaultViewport(),inspectorMode='joints',inspectorKey=null,inspectorDrag=null,inspectorHistory=[],inspectorBase=null,inspectorLockPoints=null,inspectorPrior=null,inspectorChanged=false;
 const inspectorRef=()=>refs[inspectorKey||active];
-function inspectorState(){const frame=cameraFrame();return {...inspectorCamera,dy:H/2-frame.cy};}
+function inspectorState(){const frame=cameraFrame();return inspectorCamera.photoFrame?{...inspectorCamera}:{...inspectorCamera,dy:H/2-frame.cy};}
 function inspectScreenPoint(point){return viewportPoint(projectPoint(point,'front',inspectorState(),cameraFrame()),inspectorViewport);}
 function inspectorLock(r,state,world=false){
  if(!r.img||!$('inspect-lock').checked)return null;
@@ -498,7 +498,7 @@ function drawInspector(){
 }
 function updateInspectorControls(){
  const r=inspectorRef(),select=$('inspect-joint');select.value=r.jointKey||'';
- $('inspect-lock').disabled=!r.img;$('inspect-photo').disabled=!r.img;
+ $('inspect-lock').disabled=!r.img;$('inspect-photo').disabled=!r.img;$('inspect-photo-angle').disabled=!r.img;
  renderInspectorPosition(r);renderInspectorAngles(r);
 }
 function renderInspectorPosition(r){
@@ -507,17 +507,19 @@ function renderInspectorPosition(r){
  const key=r.jointKey;
  if(!key){box.append(make('p','note','Select a joint to move or rotate it.'));return;}
  const base=referencePoints(r)[key];if(!base)return;
+ if(key.endsWith('-hip'))box.append(make('p','note','Hip position moves the pelvis without spinning it. Use pelvis angles to tilt or turn it, and lower/upper spine angles to counter-rotate the torso.'));
+ const reach=Math.max(100,Math.ceil(targetHeight/10)*10);
  const rows=[],format=v=>(v>.05?'+':'')+(Math.abs(v)<.05?0:v).toFixed(1)+' cm';
  const sync=(position,active=-1)=>{
   rows.forEach((row,i)=>{const v=(position[i]-base[i])*10,input=row.querySelector('input');row.querySelector('output').textContent=format(v);if(i!==active)input.value=Math.max(Number(input.min),Math.min(Number(input.max),v));});
  };
  for(const [i,label] of ['X · left/right','Y · up/down','Z · front/back'].entries()){
   let session=null,initial=null;
-  const row=labeledRange(box,label,-60,60,.5,0,v=>{
+  const row=labeledRange(box,label,-reach,reach,.5,0,v=>{
    if(!session){session=beginLandmarkPosition(poseRig,key,cameraFrame(),r.pose,{reference:inspectorLock(r,inspectorState(),true),...groundOptions(r)});if(!session)return;initial=referencePoints(r)[key];rememberInspector(r);}
    const target=initial.slice();target[i]=base[i]+v/10;
    const out=moveLandmarkPosition(session,target,r.pose);r.pose=out.pose;r.fitResult=null;
-   sync(out.position,i);setInspectorNote(markLabel(key)+' · '+(out.distance*10).toFixed(1)+' cm from target'+(out.referenceError!=null?' · photo lock on':''));
+   sync(out.position,i);setInspectorNote(markLabel(key)+' · '+(out.distance*10).toFixed(1)+' cm from target'+(out.referenceError!=null?' · photo lock on':'')+(out.nearLimit.length?' · movement limit reached':''));
    queue();
   },format);
   row.querySelector('input').onchange=()=>{session=null;sync(referencePoints(r)[key]);renderInspectorAngles(r);queue();};
@@ -528,9 +530,9 @@ function renderInspectorAngles(r){
  const box=$('inspect-angles');box.replaceChildren();
  if(!r.jointKey)return;
  const key=r.jointKey,side=key[0]==='l'?'L':'R';
- let names=key.endsWith('-shoulder')?['clavicle.'+side,'shoulder01.'+side,'upperarm01.'+side]:key.endsWith('-elbow')?['upperarm01.'+side,'lowerarm01.'+side]:key.endsWith('-wrist')?['lowerarm01.'+side,'lowerarm02.'+side,'wrist.'+side]:key.endsWith('-hip')?['root','upperleg01.'+side]:key.endsWith('-knee')?['upperleg01.'+side,'lowerleg01.'+side]:key.endsWith('-ankle')?['lowerleg01.'+side,'lowerleg02.'+side,'foot.'+side]:['neck01','head'];
+ let names=key.endsWith('-shoulder')?['clavicle.'+side,'shoulder01.'+side,'upperarm01.'+side]:key.endsWith('-elbow')?['upperarm01.'+side,'lowerarm01.'+side]:key.endsWith('-wrist')?['lowerarm01.'+side,'lowerarm02.'+side,'wrist.'+side]:key.endsWith('-hip')?['root','spine04','spine02','upperleg01.'+side]:key.endsWith('-knee')?['upperleg01.'+side,'lowerleg01.'+side]:key.endsWith('-ankle')?['lowerleg01.'+side,'lowerleg02.'+side,'foot.'+side]:['neck01','head'];
  for(const joint of poseRig.joints.filter(j=>names.includes(j.name))){
-  for(const i of joint.params){const p=poseRig.params[i];let started=false;
+  for(const i of joint.params){const p=poseRig.params[i];if(p.kind==='translation')continue;let started=false;
    const row=labeledRange(box,joint.label+' · '+p.label,p.min,p.max,.5,r.pose[i]||0,v=>{if(!started){rememberInspector(r);started=true;}r.pose[i]=v;r.fitResult=null;inspectorChanged=true;setInspectorNote('Rotation adjusted · photo camera unchanged');queue();},v=>v.toFixed(1)+'°');
    row.querySelector('input').onchange=()=>{started=false;renderInspectorPosition(r);queue();};
   }
@@ -562,7 +564,7 @@ function moveInspectorDrag(p){const d=inspectorDrag;if(!d)return;const q=unviewp
 function applyInspectorDrag(){
  const d=inspectorDrag;if(!d?.pending)return;d.pending=false;const r=inspectorRef(),out=dragLandmark(d.session,d.target,r.pose);r.pose=out.pose;r.fitResult=null;
  const drift=out.referenceError==null?($('inspect-lock').checked&&r.img?' · same projection, lock paused':''): ' · photo fit drift '+(out.referenceError*10/(r.camera.zoom*cameraFrame().ppm)).toFixed(1)+' cm';
- setInspectorNote(markLabel(d.key)+' · '+out.error.toFixed(1)+' px remaining'+drift);
+ setInspectorNote(markLabel(d.key)+' · '+out.error.toFixed(1)+' px remaining'+drift+(out.nearLimit.length?' · movement limit reached':''));
 }
 function finishInspectorDrag(){if(!inspectorDrag)return;applyInspectorDrag();const moved=inspectorDrag.moved;inspectorDrag=null;if(moved){updateInspectorControls();queue();}else queue(false,false);}
 function undoInspector(){
@@ -578,7 +580,7 @@ function showInspector(){
  if(!loaded||!poseRig||busy)return;
  inspectorKey=active;const r=inspectorRef();inspectorBase=r.pose.slice();inspectorLockPoints=referencePoints(r);inspectorPrior={pose:r.previousPose?.slice()||null,camera:r.previousCamera?{...r.previousCamera}:null};inspectorHistory=[];inspectorChanged=false;inspectorDrag=null;
  inspectorCamera={...defaultCamera(),yaw:0,zoom:.9};inspectorViewport=defaultViewport();inspectorMode='joints';
- $('pose-inspector').hidden=false;$('inspect-title').textContent='Edit '+titles[r.key].toLowerCase()+' reference pose';$('inspect-lock').checked=!!r.img;$('inspect-photo').checked=!!r.img;$('inspect-detail').open=false;$('inspect-measure').open=false;$('inspect-measure-body').replaceChildren();renderMeasurementSheet($('inspect-measure-body'));$('inspect-ground').open=false;renderGroundControls($('inspect-ground-body'),r,true);
+ $('pose-inspector').hidden=false;$('inspect-title').textContent='Edit '+titles[r.key].toLowerCase()+' reference pose';$('inspect-lock').checked=false;$('inspect-photo').checked=!!r.img;$('inspect-detail').open=false;$('inspect-measure').open=false;$('inspect-measure-body').replaceChildren();renderMeasurementSheet($('inspect-measure-body'));$('inspect-ground').open=false;renderGroundControls($('inspect-ground-body'),r,true);
  $('workspace').inert=true;document.querySelector('header').inert=true;document.querySelector('aside').inert=true;
  document.querySelectorAll('[data-inspect-mode]').forEach(b=>{b.classList.toggle('selected',b.dataset.inspectMode===inspectorMode);b.setAttribute('aria-pressed',String(b.dataset.inspectMode===inspectorMode));});
  updateInspectorControls();inspectorHelp();drawInspector();
@@ -609,7 +611,8 @@ function installInspector(){
  $('inspect-plus').onclick=()=>{inspectorViewport=zoomViewport(inspectorViewport,1.25);queue(false,false);};$('inspect-minus').onclick=()=>{inspectorViewport=zoomViewport(inspectorViewport,.8);queue(false,false);};
  $('inspect-fit').onclick=()=>{inspectorViewport=defaultViewport();queue(false,false);};
  $('inspect-undo').onclick=undoInspector;$('inspect-reset').onclick=resetInspector;
- document.querySelectorAll('[data-inspect-angle]').forEach(b=>b.onclick=()=>{finishInspectorDrag();inspectorCamera.yaw=Number(b.dataset.inspectAngle);inspectorCamera.pitch=0;queue(false,false);});
+ document.querySelectorAll('[data-inspect-angle]').forEach(b=>b.onclick=()=>{finishInspectorDrag();inspectorCamera={...defaultCamera(),yaw:Number(b.dataset.inspectAngle),zoom:.9};inspectorViewport=defaultViewport();queue(false,false);});
+ $('inspect-photo-angle').onclick=()=>{finishInspectorDrag();const r=inspectorRef();inspectorCamera={...r.camera,yaw:((baseYaw[r.key]+r.camera.yaw+540)%360)-180,photoFrame:true};inspectorViewport={...r.viewport};setInspectorNote('Matched reference camera · orbit to inspect freely');queue(false,false);};
  document.querySelectorAll('[data-inspect-mode]').forEach(b=>b.onclick=()=>{finishInspectorDrag();inspectorMode=b.dataset.inspectMode;document.querySelectorAll('[data-inspect-mode]').forEach(x=>{x.classList.toggle('selected',x===b);x.setAttribute('aria-pressed',String(x===b));});inspectorHelp();queue(false,false);});
  const select=$('inspect-joint');for(const [key,label] of marks)if(isDraggable(key))select.add(new Option(label,key));select.onchange=()=>{selectInspectorJoint(select.value);if(select.value)$('inspect-detail').open=true;};
  $('inspect-lock').onchange=()=>{finishInspectorDrag();if($('inspect-lock').checked)inspectorLockPoints=referencePoints(inspectorRef());inspectorHelp();queue(false,false);};$('inspect-photo').onchange=()=>queue(false,false);
@@ -628,7 +631,8 @@ function renderArticulation(){
  if(!r.jointKey)return;
  const session=()=>beginLandmarkDrag(poseRig,r.jointKey,r.key,cameraFrame(),r.camera,r.pose,cameraPairs(r).map(x=>x.key),groundOptions(r));
  let start=null;
- const depth=labeledRange(box,'Depth · away / toward camera',-45,45,.5,0,v=>{
+ const reach=Math.max(100,Math.ceil(targetHeight/10)*10);
+ const depth=labeledRange(box,'Depth · away / toward camera',-reach,reach,.5,0,v=>{
   if(!start){start=session();if(!start)return;saveJointUndo(r);}
   const out=dragLandmark(start,start.origin,r.pose,start.depth+v/10);
   r.pose=out.pose;r.fitResult=null;depth.querySelector('output').textContent=((out.depth-start.depth)*10).toFixed(1)+' cm';queue();
@@ -681,7 +685,7 @@ function renderSceneControls(panel,r){
  const box=make('details','group');box.append(make('summary','','Scene calibration & ground'));
  const row=make('div','row');
  for(const [key,label] of [['orthographic','Orthographic'],['perspective','Perspective']])button(row,label,()=>{r.camera={...r.camera,projection:key,distance:perspectiveDistance(r.camera)};r.fitResult=null;renderPanel();queue();},(r.camera.projection||'orthographic')===key?'selected':'');
- box.append(row);if(r.camera.projection==='perspective')labeledRange(box,'Camera distance (m)',1.4,15,.1,perspectiveDistance(r.camera)/10,v=>{r.camera.distance=v*10;r.fitResult=null;queue();},v=>v.toFixed(1)+' m');
+ box.append(row);if(r.camera.projection==='perspective')labeledRange(box,'Camera distance (m)',cameraLimits.distance[0]/10,cameraLimits.distance[1]/10,.1,perspectiveDistance(r.camera)/10,v=>{r.camera.distance=v*10;r.fitResult=null;queue();},v=>v.toFixed(1)+' m');
  box.append(make('p','note','Mark two real-world parallel floor edges and/or vertical wall edges. Scene lines constrain tilt and roll, not a unique focal length. Perspective distance changes depth exaggeration.'));
  if(r.img){
   for(const [key,label] of [['ground-a1','Floor line A'],['ground-b1','Floor line B'],['vertical-a1','Vertical line A'],['vertical-b1','Vertical line B']]){
@@ -718,8 +722,8 @@ function renderCamera(panel){
  panel.append(make('h3','','Manual orientation'));
  const set=(key,value)=>{r.camera[key]=value;r.fitResult=null;queue();};
  for(const [key,label] of [['yaw','Yaw · turn'],['pitch','Pitch · elevation'],['roll','Roll · tilt']])labeledRange(panel,label,...cameraLimits[key],.1,r.camera[key],v=>set(key,v),v=>v.toFixed(1)+'°');
- labeledRange(panel,'Camera horizontal offset',Math.min(-270,r.camera.dx),Math.max(270,r.camera.dx),.5,r.camera.dx,v=>set('dx',v),v=>Math.round(v)+' px');
- labeledRange(panel,'Camera vertical offset',Math.min(-340,r.camera.dy),Math.max(340,r.camera.dy),.5,r.camera.dy,v=>set('dy',v),v=>Math.round(v)+' px');
+ labeledRange(panel,'Camera horizontal offset',Math.min(-W*2,r.camera.dx),Math.max(W*2,r.camera.dx),.5,r.camera.dx,v=>set('dx',v),v=>Math.round(v)+' px');
+ labeledRange(panel,'Camera vertical offset',Math.min(-H*2,r.camera.dy),Math.max(H*2,r.camera.dy),.5,r.camera.dy,v=>set('dy',v),v=>Math.round(v)+' px');
  labeledRange(panel,'Camera zoom',...cameraLimits.zoom,.005,r.camera.zoom,v=>set('zoom',v),v=>Math.round(v*100)+'%');
  const row=make('div','row');button(row,'Reset camera',()=>{r.camera=defaultCamera();r.fitResult=null;renderPanel();queue();});const undo=button(row,'Undo last fit / drag',()=>undoReference(r));undo.disabled=!r.previousCamera;panel.append(row);
  if(poseRig){

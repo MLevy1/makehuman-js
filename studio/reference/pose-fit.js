@@ -7,7 +7,7 @@ const D=Math.PI/180,clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
 const vec=a=>new THREE.Vector3(...a);
 const xyz=[new THREE.Vector3(1,0,0),new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1)];
 const configs=[
- ['root','Pelvis',[30,35,30]],['spine04','Lower spine',[30,28,25]],['spine02','Upper spine',[35,35,30]],
+ ['root','Pelvis',[85,180,85]],['spine04','Lower spine',[40,45,35]],['spine02','Upper spine',[45,50,40]],
  ['neck01','Neck',[35,40,30]],['head','Head',[45,65,35]],
  ...['L','R'].flatMap((s,i)=>{const side=i?'Right':'Left';return [
   ['clavicle.'+s,side+' collar',[18,20,25]],
@@ -31,7 +31,7 @@ export function createPoseRig(mesh,midY,landmarks){
   const bone=byName.get(name+'____head'),p=pivot(name);if(!bone||!p)continue;
   const localMatrix=new THREE.Matrix4().multiplyMatrices(inverse,bone.matrixWorld);
   const orientation=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(localMatrix));
-  const j={name,label,bone,p,orientation,rest:bone.quaternion.clone(),parent:-1,params:[]};
+  const j={name,label,bone,p,orientation,rest:bone.quaternion.clone(),restPosition:bone.position.clone(),parent:-1,params:[]};
   let axes=xyz, ranges=limits?.map(x=>[-x,x]),labels=['X · bend','Y · turn','Z · tilt'];
   if(kind){
    const s=name.slice(-1),side=s==='L'?1:-1,front=xyz[2].clone();
@@ -41,7 +41,7 @@ export function createPoseRig(mesh,midY,landmarks){
    const flex=long.clone().cross(front).normalize(),sideAxis=long.clone().cross(flex).normalize().multiplyScalar(-side);
    if(kind==='arm'||kind==='hip'){
     axes=[flex,sideAxis,long];labels=['X · flexion','Z · abduction','Twist'];
-    ranges=kind==='arm'?[[-50,165],[-45,110],[-90,90]]:[[-30,120],[-30,55],[-45,50]];
+    ranges=kind==='arm'?[[-50,165],[-45,110],[-90,90]]:[[-35,135],[-50,65],[-55,60]];
    }else if(kind==='elbow'||kind==='knee'){
     const bend=(kind==='elbow'?arm.angleTo(fore):thigh.angleTo(shin))/D;
     axes=[kind==='elbow'?flex:flex.clone().negate()];labels=['Flex'];
@@ -55,6 +55,11 @@ export function createPoseRig(mesh,midY,landmarks){
    }
   }
   for(let i=0;i<axes.length;i++){j.params.push(params.length);params.push({joint:name,label:labels[i],axis:axes[i],min:ranges[i][0],max:ranges[i][1]});}
+  if(name==='root'){
+   const parentMatrix=bone.parent?new THREE.Matrix4().multiplyMatrices(inverse,bone.parent.matrixWorld):new THREE.Matrix4();
+   j.meshToParent=new THREE.Matrix4().getInverse(parentMatrix);
+   for(let i=0;i<3;i++){j.params.push(params.length);params.push({joint:name,label:['X · shift','Y · shift','Z · shift'][i],axis:xyz[i],min:-150,max:150,kind:'translation'});}
+  }
   byBone.set(bone,joints.length);joints.push(j);
  }
  function ancestor(b){while(b){if(byBone.has(b))return byBone.get(b);b=b.parent;}return -1;}
@@ -83,14 +88,17 @@ export function createPoseRig(mesh,midY,landmarks){
 export const zeroPose=rig=>new Array(rig.params.length).fill(0);
 function localQ(rig,j,pose){
  const q=new THREE.Quaternion();
- for(const index of j.params){const a=rig.params[index];q.multiply(new THREE.Quaternion().setFromAxisAngle(a.axis,(pose[index]||0)*D));}
+ for(const index of j.params){const a=rig.params[index];if(a.kind!=='translation')q.multiply(new THREE.Quaternion().setFromAxisAngle(a.axis,(pose[index]||0)*D));}
  return q;
+}
+function rootOffset(rig,j,pose){
+ const v=new THREE.Vector3();for(const i of j.params){const p=rig.params[i];if(p.kind==='translation')v.addScaledVector(p.axis,(pose[i]||0)/10);}return v;
 }
 export function posedPoints(rig,pose){
  const rotations=[],positions=[];
  for(const j of rig.joints){
   const parent=j.parent,local=localQ(rig,j,pose);
-  if(parent<0){positions.push(j.p.clone());rotations.push(local);}
+  if(parent<0){positions.push(j.p.clone().add(rootOffset(rig,j,pose)));rotations.push(local);}
   else{positions.push(j.p.clone().sub(rig.joints[parent].p).applyQuaternion(rotations[parent]).add(positions[parent]));rotations.push(rotations[parent].clone().multiply(local));}
  }
  const out={};
@@ -107,9 +115,10 @@ export function applyPose(rig,pose){
   const q=localQ(rig,j,pose||[]);
   const delta=j.orientation.clone().inverse().multiply(q).multiply(j.orientation);
   j.bone.quaternion.copy(j.rest).multiply(delta);
+  if(j.meshToParent){const offset=rootOffset(rig,j,pose||[]),origin=new THREE.Vector3().applyMatrix4(j.meshToParent);j.bone.position.copy(j.restPosition).add(offset.applyMatrix4(j.meshToParent).sub(origin));}
  }
 }
-export function resetPose(rig){if(rig)for(const j of rig.joints)j.bone.quaternion.copy(j.rest);}
+export function resetPose(rig){if(rig)for(const j of rig.joints){j.bone.quaternion.copy(j.rest);j.bone.position.copy(j.restPosition);}}
 const torso=new Set(['l-hip','r-hip','l-shoulder','r-shoulder']);
 export function fitCameraAndPose(rig,observations,which,frame,initialCamera,initialPose=[],fitScale=true,options={}){
  if(observations.length<4)throw Error('Mark at least four distinct landmarks.');
@@ -127,7 +136,7 @@ export function fitCameraAndPose(rig,observations,which,frame,initialCamera,init
  const relevant=new Set();
  for(const p of observations){const pt=rig.points[p.key];for(let j of [pt?.joint??-1,...(pt?.samples||[]).map(s=>s.joint)])while(j>=0){for(const i of rig.joints[j].params)relevant.add(i);j=rig.joints[j].parent;}}
  for(const key of contactKeys(ground)){let j=rig.points[key]?.joint??-1;while(j>=0){for(const i of rig.joints[j].params)relevant.add(i);j=rig.joints[j].parent;}}
- const order=[...relevant].sort((a,b)=>a-b);
+ const order=[...relevant].filter(i=>rig.params[i].kind!=='translation').sort((a,b)=>a-b);
  // Regularization favors modest rotations and keeps depth-ambiguous solutions near neutral.
  // Camera offsets are solved analytically each trial rather than as independent parameters.
  function evaluate(pose,camera){
@@ -141,7 +150,7 @@ export function fitCameraAndPose(rig,observations,which,frame,initialCamera,init
   let error=0,sq=0;
   for(const {p,x,y,w} of projections){const e=Math.hypot(frame.cx+dx+x-p.photo.x,frame.cy+dy+y-p.photo.y);sq+=e*e;const n=e/Math.max(1,frame.ppm);error+=w*(n<1.2?n*n:2.4*n-1.44);}
   // Small penalties disambiguate unconstrained angles, not bone lengths.
-  const penalty=pose.reduce((s,a,i)=>s+.000025*a*a*(rig.params[i].joint==='root'?3:1),0);
+  const penalty=pose.reduce((s,a,i)=>s+(rig.params[i].kind==='translation'?0:.000025*a*a*(rig.params[i].joint==='root'?3:1)),0);
   const anglePenalty=.000012*(camera.pitch**2+camera.roll**2)+.000004*camera.yaw**2;
   const contact=contactState(pts,ground,neutralFloor),scene=sceneCost(options.evidence,which,{...camera,dx,dy},frame);
   return {cost:error+penalty+anglePenalty+35*contact.errors.reduce((s,x)=>s+x*x,0)+scene*40,contact,rms:Math.sqrt(sq/observations.length),state:{...camera,dx,dy},pose:pose.slice()};
@@ -201,7 +210,8 @@ export function beginLandmarkDrag(rig,key,which,frame,camera,pose=[],markedKeys=
  if(options.reference&&key.endsWith('-elbow'))chain.push('lowerarm01.'+side);
  if(options.reference&&key.endsWith('-knee'))chain.push('lowerleg01.'+side);
  if(contactKeys(options.ground).length&&['-hip','-knee','-ankle'].some(k=>key.endsWith(k)))chain.push('upperleg01.'+side,'lowerleg01.'+side,'foot.'+side);
- const indices=rig.params.map((p,i)=>chain.includes(p.joint)?i:-1).filter(i=>i>=0);
+ const hip=key.endsWith('-hip');
+ const indices=rig.params.map((p,i)=>chain.includes(p.joint)&&(p.joint!=='root'||p.kind==='translation')?i:-1).filter(i=>i>=0);
  if(!indices.length)return null;
  const start=zeroPose(rig).map((_,i)=>pose[i]||0),points=posedPoints(rig,start);
  const project=k=>projectPoint(points[k],which,camera,frame);
@@ -214,7 +224,7 @@ export function beginLandmarkDrag(rig,key,which,frame,camera,pose=[],markedKeys=
  })): [];
  return {rig,key,which,frame:{...frame},camera:{...camera},start,indices,origin:project(key),depth:depthOf(points[key],which,camera),
   ground:options.ground,neutralFloor:options.neutralFloor||0,reference:reference?{which:reference.which,camera:{...reference.camera},frame:{...reference.frame},locks}:null,
-  anchors:[...new Set(markedKeys)].filter(k=>k!==key&&points[k]).map(k=>({key:k,point:project(k),weight:.035}))};
+  anchors:[...new Set(hip?[]:markedKeys)].filter(k=>k!==key&&points[k]).map(k=>({key:k,point:project(k),weight:.035}))};
 }
 function linearSolve(a,b){
  const n=b.length;
@@ -269,7 +279,7 @@ export function dragLandmark(session,target,previous=session.start,depthTarget=n
  }
  const finalPoints=posedPoints(rig,pose),projected=projectPoint(finalPoints[key],which,camera,frame);
  const referenceError=reference?.locks.length?Math.sqrt(reference.locks.reduce((sum,g)=>{const p=projectPoint(finalPoints[g.key],reference.which,reference.camera,reference.frame);return sum+(p.x-g.point.x)**2+(p.y-g.point.y)**2;},0)/reference.locks.length):null;
- return {pose,projected,depth:depthOf(finalPoints[key],which,camera),error:Math.hypot(projected.x-target.x,projected.y-target.y),referenceError};
+ return {pose,projected,depth:depthOf(finalPoints[key],which,camera),error:Math.hypot(projected.x-target.x,projected.y-target.y),referenceError,nearLimit:indices.filter(i=>Math.min(pose[i]-rig.params[i].min,rig.params[i].max-pose[i])<.5).map(i=>rig.params[i].joint+' · '+rig.params[i].label)};
 }
 
 // World-axis position targets use the same bounded inverse-kinematics solver,
