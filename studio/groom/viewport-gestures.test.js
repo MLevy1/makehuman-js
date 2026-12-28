@@ -42,3 +42,8 @@ down(32,1,1);move(32,12,12);move(32,24,18);up(32,24,18);assert.equal(count('sele
 down(33,1,1);move(33,8,8);down(34,50,0,false);move(34,60,10);up(34);up(33);assert.equal(count('selectCancel'),1);assert.equal(count('selectEnd'),2);
 mode='orbit';verifyRecovered(35);
 console.log('Groom gesture: tap, drag, cancelled lasso/brush on pinch, orbit recovery passed');
+mode='sculpt';const bs=count('selectStart'),be=count('selectEnd'),bc=count('selectCancel');
+down(36);move(36,10,7);up(36,10,7);assert.equal(count('selectStart'),bs+1);assert.equal(count('selectEnd'),be+1);
+down(37);move(37,8,8);down(38,50,0,false);move(38,65,10);up(38);up(37);assert.equal(count('selectCancel'),bc+1);assert.equal(count('selectEnd'),be+1);
+mode='orbit';verifyRecovered(39);
+console.log('Sculpt gesture: drag, pinch cancellation and orbit recovery passed');

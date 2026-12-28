@@ -50,7 +50,7 @@ export function attachViewportGestures(canvas,{
   if(multi)return;
   if(!origin)origin=old;
   if(Math.hypot(p.x-origin.x,p.y-origin.y)>4)moved=true;
-  if(mode==='groom'&&moved){if(!selecting){selecting=true;selectStart(origin);}selectMove(p);}
+  if((mode==='groom'||mode==='sculpt')&&moved){if(!selecting){selecting=true;selectStart(origin);}selectMove(p);}
   if(mode==='paint'&&moved){
    if(!painting){painting=true;paintStart(origin);}
    paintMove(p);
@@ -64,7 +64,7 @@ export function attachViewportGestures(canvas,{
   if(single&&!moved&&!wasPainting){
    if(mode==='paint'){painting=true;paintStart(point(e));}
    if(mode==='guide')pick(point(e));
-   if(mode==='groom'){selecting=true;selectStart(point(e));}
+   if(mode==='groom'||mode==='sculpt'){selecting=true;selectStart(point(e));}
   }
   // Clear state BEFORE releasing capture: lostpointercapture can be
   // delivered synchronously, or after the next event in some browsers.

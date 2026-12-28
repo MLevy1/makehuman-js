@@ -36,7 +36,7 @@ export function normalizeHairRecipe(s={}){
  if(Array.isArray(s?.coverage)&&s.coverage.length===NX*NY)out.coverage=s.coverage.map(v=>Math.round(num(v,100,0,100)));
  if(Array.isArray(s?.growth)&&s.growth.length===GROWTH_NX*GROWTH_NY)out.growth=s.growth.map(v=>Math.round(num(v,0,0,100)));
  for(const r of REGIONS){const v=s?.regions?.[r];for(const [k,a,b] of [['length',20,180],['volume',0,200],['wave',0,200],['density',0,150],['sweep',-90,90]])out.regions[r][k]=num(v?.[k],d.regions[r][k],a,b);}
- for(const [key,g] of Object.entries(s?.guides||{}).slice(0,2000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100),hidden:g?.hidden===true,tuck:num(g?.tuck,0,0,100)>0?100:0,route:['overEar','frontShoulder','backShoulder'].includes(g?.route)?g.route:'',smooth:num(g?.smooth,0,0,100),cut:num(g?.cut,100,5,100)};
+ for(const [key,g] of Object.entries(s?.guides||{}).slice(0,2000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100),hidden:g?.hidden===true,tuck:num(g?.tuck,0,0,100)>0?100:0,route:['overEar','frontShoulder','backShoulder'].includes(g?.route)?g.route:'',smooth:num(g?.smooth,0,0,100),cut:num(g?.cut,100,5,100),sculpt:normalizeSculpt(g?.sculpt),sculptLength:g?.sculptLength!==false};
  return out;
 }
 export function normalizeParametricHair(s){return s?.recipe?{visible:s.visible!==false,recipe:normalizeHairRecipe(s.recipe)}:null;}
@@ -592,7 +592,7 @@ function generateLooseGuides(scalp,s){
 }
 // Non-destructive styling of the generated locks. Roots and the scalp mask
 // never move; geometry/texture use the resulting paths rather than editing faces.
-export const guideEditDefaults=()=>({length:100,sweep:0,lift:0,hidden:false,tuck:0,route:'',smooth:0,cut:100});
+export const guideEditDefaults=()=>({length:100,sweep:0,lift:0,hidden:false,tuck:0,route:'',smooth:0,cut:100,sculpt:[],sculptLength:true});
 export function groomOperation(recipe,ids,operation,value=100){
  for(const id of ids){
   const g={...guideEditDefaults(),...recipe.guides[id]};
@@ -700,6 +700,88 @@ function anatomicalPath(scalp,s,g,routeType){
  const result=smoothLock(corrected,.67,scalp,rear,clear,g.points.length);
  return resamplePath(result,g.points.length,Math.min(1,original/Math.max(.001,pathLength(result))));
 }
+// Saved displacements use the existing normalized 19-point guide
+// lattice (decimeters in character rest coordinates). A model rebuild
+// re-applies the same sculpt after the parametric groom and cut.
+export function normalizeSculpt(raw){
+ if(!Array.isArray(raw)||raw.length!==19)return [];
+ return raw.map((v,i)=>i===0||!Array.isArray(v)?[0,0,0]:[0,1,2].map(k=>Math.round(num(v[k],0,-8,8)*10000)/10000));
+}
+export function editSculpt(recipe,ids,changes,preserve=true,reset=false){
+ for(const id of ids){
+  const old={...guideEditDefaults(),...recipe.guides[id]},offset=normalizeSculpt(old.sculpt);const edits=changes.get(id);
+  if(!edits)continue;
+  old.sculpt=Array.from({length:19},(_,i)=>{
+   const a=offset[i]||[0,0,0],b=edits[i];if(!i)return [0,0,0];
+   return a.map((v,k)=>reset?v*(1-(b?.[0]||0)):clamp(v+(b?.[k]||0),-8,8));
+  });old.sculptLength=preserve;recipe.guides[id]=old;
+ }
+}
+// Contact solver checks the head's fitted radial surface and the side,
+// front and rear depth fields below it. It chooses the closest exterior
+// route, rather than forcing the entire lock forward or backward.
+function sculptContact(scalp,p,clear){
+ const out=p.clone(),d=out.clone().sub(scalp.center),r=d.length();
+ if(r>.001){
+  const polar=Math.acos(clamp(d.y/r,-1,1)),a=azimuth(d);
+  if(polar<rad(122)&&out.y>scalp.center.y-scalp.ry*.84){
+   const radMin=scalp.sample(a,polar).distanceTo(scalp.center)+clear;
+   if(r<radMin)out.copy(scalp.center).addScaledVector(d,radMin/r);
+  }
+ }
+ const front=scalp.frontDepth(out.x,out.y),back=scalp.rearDepth(out.x,out.y);
+ if(Number.isFinite(front)&&Number.isFinite(back)&&out.z>back-clear&&out.z<front+clear){
+  const left=scalp.sideDepth(out.z,out.y,-1),right=scalp.sideDepth(out.z,out.y,1);
+  if(!Number.isFinite(left)||!Number.isFinite(right)||out.x>left-clear&&out.x<right+clear){
+   const candidates=[[Math.abs(front+clear-out.z),'z',front+clear],[Math.abs(back-clear-out.z),'z',back-clear]];
+   if(Number.isFinite(left))candidates.push([Math.abs(left-clear-out.x),'x',left-clear]);
+   if(Number.isFinite(right))candidates.push([Math.abs(right+clear-out.x),'x',right+clear]);
+   candidates.sort((a,b)=>a[0]-b[0]);out[candidates[0][1]]=candidates[0][2];
+  }
+ }
+ // Pinna and local surface detail not captured by depth interpolation.
+ if(scalp.collision){const correction=scalp.collision.outward(out,clear,.16);out.add(correction);}
+ return out;
+}
+export function sculptPath(scalp,points,offsets,preserve=true,width=.10){
+ if(!offsets?.length||!offsets.some(v=>v.some(x=>Math.abs(x)>.00005)))return points;
+ const n=points.length,rest=points.slice(1).map((p,i)=>p.distanceTo(points[i])),clear=Math.max(.045,width*.42);
+ const weight=points.map((p,i)=>i&&offsets[i]?Math.min(1,Math.hypot(...offsets[i])/.12):0);
+ const mobility=weight.map((w,i)=>i===0?0:Math.max(w,(weight[i-1]||0)*.42,(weight[i+1]||0)*.42));
+ const moved=points.map((p,i)=>i&&offsets[i]?p.clone().add(new THREE.Vector3(...offsets[i])):p.clone());
+ for(let i=1;i<n;i++)if(mobility[i]>0)moved[i].copy(sculptContact(scalp,moved[i],clear));
+ // Relax only edited points and their immediate neighbor ring. A few
+ // alternating length/contact passes prevent telescoping without moving
+ // unrelated sections. The constraint is deliberately soft near contact.
+ for(let pass=0;pass<(preserve?16:12);pass++){
+  for(let step=1;step<n;step++){
+   const i=pass%2? n-step:step,a=moved[i-1],b=moved[i],delta=b.clone().sub(a),length=delta.length(),target=preserve?rest[i-1]:Math.min(length,rest[i-1]*1.35),sum=mobility[i-1]+mobility[i];
+   if(length<1e-8||sum<1e-8)continue;
+   const diff=length-target,correction=delta.multiplyScalar(diff/length*.75);
+   a.addScaledVector(correction,mobility[i-1]/sum);b.addScaledVector(correction,-mobility[i]/sum);
+  }
+  // Smooth only the change in shape, preserving existing waves.
+  const old=moved.map((p,i)=>p.clone().sub(points[i]));
+  for(let i=1;i<n-1;i++)if(mobility[i]>0){const avg=old[i-1].clone().add(old[i+1]).multiplyScalar(.5);moved[i].addScaledVector(avg.sub(old[i]),.13*mobility[i]);}
+  // Suppress hard reversals in the edited region, but leave existing
+  // smooth waves alone. Also test between control points, where a
+  // section crossing from front to back could otherwise clip the body.
+  const curve=moved.map(p=>p.clone());
+  for(let i=1;i<n-1;i++)if(mobility[i]>0){
+   const a=curve[i].clone().sub(curve[i-1]),b=curve[i+1].clone().sub(curve[i]);
+   if(a.lengthSq()>1e-8&&b.lengthSq()>1e-8&&a.angleTo(b)>rad(56))moved[i].lerp(curve[i-1].clone().add(curve[i+1]).multiplyScalar(.5),.32*mobility[i]);
+  }
+  for(let i=1;i<n;i++)if(mobility[i]>0)moved[i].copy(sculptContact(scalp,moved[i],clear));
+  if(pass%2===0)for(let i=1;i<n;i++){
+   const sum=mobility[i-1]+mobility[i];if(sum<1e-8)continue;
+   const mid=moved[i-1].clone().lerp(moved[i],.5),shift=sculptContact(scalp,mid,clear).sub(mid);
+   if(shift.lengthSq()<1e-6)continue;if(shift.length()>.18)shift.setLength(.18);
+   moved[i-1].addScaledVector(shift,mobility[i-1]/sum*.8);moved[i].addScaledVector(shift,mobility[i]/sum*.8);
+  }
+ }
+ for(let i=1;i<n;i++)if(mobility[i]>0)moved[i].copy(sculptContact(scalp,moved[i],clear));
+ moved[0].copy(points[0]);return moved;
+}
 function groomGuide(scalp,s,g){
  const local=s.guides[g.id];if(!local||g.tube)return g;
  let points=g.points;
@@ -723,6 +805,7 @@ function groomGuide(scalp,s,g){
   }
  }
  if(local.cut<100&&!g.gather)points=resamplePath(points,g.points.length,local.cut/100);
+ if(!g.gather&&local.sculpt?.length)points=sculptPath(scalp,points,local.sculpt,local.sculptLength,g.width);
  return {...g,points,hidden:local.hidden===true,routeRear:local.route?local.route!=='frontShoulder':g.routeRear||local.tuck>=50};
 }
 function face(g,a,b,c,uvs,material=0){g.faces.push(new THREE.Face3(a,b,c,undefined,undefined,material));g.faceVertexUvs[0].push(uvs.map(u=>new THREE.Vector2(...u)));}
@@ -802,19 +885,25 @@ export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw))
  g.computeFaceNormals();g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();return g;
 }
 export function hairTexture(s){
- const c=document.createElement('canvas');c.width=512;c.height=512;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
+ // 256 texels across each card tile, with mostly sub-texel fine fibers
+ // and restrained correlated tone. Larger lock contrast comes from the
+ // curved geometry, not dark, wide painted stripes.
+ const c=document.createElement('canvas');c.width=1024;c.height=1024;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
  for(let tile=0;tile<4;tile++){
-  const left=tile*128;for(let i=0;i<155;i++){
-   const rnd=hash(i+tile*213+s.seed),a=hash(i*7+tile*61),x=left+8+a*112,w=.55+hash(i*13+tile*13)*1.7;
-   const mix=hash(i*17+tile*3)<s.highlights/100?(.12+rnd*.7):rnd*.08,col=base.clone().lerp(hi,mix).multiplyScalar(.72+hash(i*41+tile)*.55);
-   const edge=Math.min(1,(x-left-5)/10,(left+123-x)/10),end=425+hash(i*29+tile*127)*87;
-   ctx.lineWidth=w;ctx.strokeStyle='#'+col.getHexString();ctx.globalAlpha=clamp(edge,.15,1)*(.75+hash(i*3)*.25);ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x+Math.sin(i)*2,150,x+Math.cos(i)*3,350,x+(hash(i*53)-.5)*7,end);ctx.stroke();
+  const left=tile*256;
+  for(let i=0;i<310;i++){
+   const n=i+tile*619+s.seed,rnd=hash(n),x=left+15+(i+.5+(hash(n*13)-.5)*.8)/310*226;
+   const mix=hash(n*17)<s.highlights/100?.15+rnd*.28:rnd*.055;
+   const broad=.96+.04*Math.sin(i*.035+tile*1.8),col=base.clone().lerp(hi,mix).multiplyScalar((.82+hash(n*41)*.27)*broad);
+   const edge=Math.min(1,(x-left-13)/15,(left+243-x)/15),end=865+hash(n*29)*159;
+   ctx.lineWidth=.63+hash(n*11)*.82;ctx.strokeStyle='#'+col.getHexString();ctx.globalAlpha=clamp(edge,.2,1)*(.76+hash(n*3)*.24);
+   ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x+Math.sin(i*.27)*1.8,315,x+Math.cos(i*.21)*2.6,700,x+(hash(n*53)-.5)*5.5,end);ctx.stroke();
   }
  }
- ctx.globalAlpha=1;const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
+ ctx.globalAlpha=1;const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=8;return tex;
 }
 function scalpTexture(s,scalp,guides){
- const c=document.createElement('canvas');c.width=1024;c.height=512;
+ const c=document.createElement('canvas');c.width=2048;c.height=1024;
  const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight),pixels=ctx.createImageData(c.width,c.height);
  // The root layer follows the lateral flow away from the front part,
  // rather than projecting all its stripes out of one polar singularity.
@@ -825,10 +914,10 @@ function scalpTexture(s,scalp,guides){
    const p=(j+.5)/c.height*limit,sp=Math.sin(p),x=sp*sa,z=sp*ca;
    const side=x-s.part/100,front=smooth((z+.22)/.62);
    // Hair-grain curves: front/swept strands and rear meridional strands.
-   const u=z+.25*Math.abs(side)+.12*side*side,grain1=.055*Math.sin(u*490+.65*Math.sin(u*67))+.045*Math.sin(u*1173);
-   const grain2=(.05*Math.sin(a*191)+.03*Math.sin(a*431))*smooth(sp/.22);
-   const shadow=s.partLength>0? .13*Math.exp(-Math.pow(side/.04,2))*smooth((z-(.65-s.partLength*.0105))/.16):0;
-   const l=.86+(front*grain1+(1-front)*grain2)*(1-.85*sleek(s))-shadow+(hash(i*101+j*733+s.seed)-.5)*.045,k=(j*c.width+i)*4;
+   const u=z+.25*Math.abs(side)+.12*side*side,grain1=.018*Math.sin(u*1130+.35*Math.sin(u*67))+.021*Math.sin(u*2767);
+   const grain2=(.019*Math.sin(a*367)+.015*Math.sin(a*859))*smooth(sp/.22);
+   const shadow=s.partLength>0? .075*Math.exp(-Math.pow(side/.025,2))*smooth((z-(.65-s.partLength*.0105))/.16):0;
+   const l=.91+(front*grain1+(1-front)*grain2)*(1-.85*sleek(s))-shadow+(hash(i*101+j*733+s.seed)-.5)*.026,k=(j*c.width+i)*4;
    for(let channel=0;channel<3;channel++)pixels.data[k+channel]=Math.round(lifts[channel]*l);
    pixels.data[k+3]=255;
   }
@@ -845,10 +934,10 @@ function scalpTexture(s,scalp,guides){
    previous=u;path.push([u*c.width,v*c.height]);
   }
   if(path.length<2)continue;
-  const strands=sleek(s)>0?13:7;
+  const strands=sleek(s)>0?24:16;
   for(let strand=0;strand<strands;strand++){
-   const n=index*19+strand+s.seed,col=base.clone().lerp(hi,hash(n*7)*s.highlights/150).multiplyScalar(.76+hash(n*23)*.33),offset=(strand-(strands-1)/2)*1.65;
-   ctx.strokeStyle='#'+col.getHexString();ctx.globalAlpha=.65;ctx.lineWidth=.7+hash(n*13)*.85;ctx.lineCap='round';
+   const n=index*19+strand+s.seed,col=base.clone().lerp(hi,hash(n*7)*s.highlights/280).multiplyScalar(.86+hash(n*23)*.24),offset=(strand-(strands-1)/2)*1.18;
+   ctx.strokeStyle='#'+col.getHexString();ctx.globalAlpha=.43;ctx.lineWidth=.52+hash(n*13)*.63;ctx.lineCap='round';
    for(const shift of [-c.width,0,c.width]){ctx.beginPath();for(let j=0;j<path.length;j++){
      const [x,y]=path[j],a=path[Math.max(0,j-1)],b=path[Math.min(path.length-1,j+1)],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1;
      const px=x+shift-dy/len*offset,py=y+dx/len*offset;
@@ -869,16 +958,16 @@ function scalpTexture(s,scalp,guides){
  const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
 }
 function bundleTexture(s){
- const c=document.createElement('canvas');c.width=512;c.height=512;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
- ctx.fillStyle='#'+base.clone().multiplyScalar(.74).getHexString();ctx.fillRect(0,0,512,512);
- for(let i=0;i<650;i++){const x=hash(i+s.seed)*512,col=base.clone().lerp(hi,hash(i*31)*s.highlights/140).multiplyScalar(.65+hash(i*11)*.47);
-  ctx.strokeStyle='#'+col.getHexString();ctx.lineWidth=.6+hash(i*7)*1.7;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-1,160,x+1,350,x,512);ctx.stroke();}
+ const c=document.createElement('canvas');c.width=1024;c.height=1024;const ctx=c.getContext('2d'),base=new THREE.Color(s.color),hi=new THREE.Color(s.highlight);
+ ctx.fillStyle='#'+base.clone().multiplyScalar(.74).getHexString();ctx.fillRect(0,0,c.width,c.height);
+ for(let i=0;i<1400;i++){const x=hash(i+s.seed)*c.width,col=base.clone().lerp(hi,hash(i*31)*s.highlights/250).multiplyScalar(.84+hash(i*11)*.26);
+  ctx.strokeStyle='#'+col.getHexString();ctx.lineWidth=.52+hash(i*7)*.81;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-1,320,x+1,700,x,c.height);ctx.stroke();}
  const tex=new THREE.Texture(c);tex.needsUpdate=true;tex.anisotropy=4;return tex;
 }
 export function createHairMesh(scalp,recipe,human=null,guides=null){
  const s=normalizeHairRecipe(recipe),paths=guides||generateGuides(scalp,s),g=generateHairGeometry(scalp,s,paths);
- const map=hairTexture(s),card=new THREE.MeshPhongMaterial({name:'Hair strands',map,color:0xffffff,side:THREE.DoubleSide,alphaTest:.30,transparent:false,shininess:20,skinning:!!human});
- const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s,scalp,paths),color:0xffffff,side:THREE.DoubleSide,alphaTest:.5,transparent:false,shininess:5,skinning:!!human});
+ const map=hairTexture(s),card=new THREE.MeshPhongMaterial({name:'Hair strands',map,color:0xffffff,side:THREE.DoubleSide,alphaTest:.30,transparent:false,shininess:30,specular:0x201d19,skinning:!!human});
+ const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s,scalp,paths),color:0xffffff,side:THREE.DoubleSide,alphaTest:.5,transparent:false,shininess:14,specular:0x151311,skinning:!!human});
  const materials=[card,cap];if(s.style!=='loose')materials.push(new THREE.MeshPhongMaterial({name:'Gathered hair bundles',map:bundleTexture(s),color:0xffffff,side:THREE.DoubleSide,shininess:15,skinning:!!human}));
  if(s.style==='ponytail')materials.push(new THREE.MeshPhongMaterial({name:'Ponytail elastic',color:0x282323,side:THREE.DoubleSide,shininess:7,skinning:!!human}));
  const material=new THREE.MultiMaterial(materials);let mesh;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,groomOperation,guideEditDefaults,growthBoundary,growthPaintLimit,hasExtendedGrowth,GROWTH_NX,GROWTH_NY,NX,NY} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,groomOperation,guideEditDefaults,growthBoundary,growthPaintLimit,hasExtendedGrowth,GROWTH_NX,GROWTH_NY,NX,NY,editSculpt,normalizeSculpt} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
@@ -294,3 +294,28 @@ for(const route of ['overEar','frontShoulder','backShoulder']){
  groomOperation(r,routeIds,'route','');assert(generateGuides(scalp,r).every((g,i)=>g.points.every((v,j)=>v.distanceTo(naturalPaths[i].points[j])<1e-9)));
  console.log(route+': '+checked+' ear samples, no penetrations, max turn '+turn.toFixed(1));
 }
+
+const sculptIds=naturalPaths.filter(g=>g.region==='Fringe'&&g.root.x>scalp.center.x+.15&&g.points.at(-1).z>scalp.center.z+.1).slice(0,20).map(g=>g.id);
+assert.equal(sculptIds.length,20);
+const sculptChanges=new Map(sculptIds.map(id=>[id,Array.from({length:19},(_,i)=>[0,0,-1.4*Math.max(0,Math.min(1,(i-8)/5))])]));
+const sculptRecipe=hairPreset('loose');
+for(const preserve of [true,false]){
+ const sr=hairPreset('loose');editSculpt(sr,sculptIds,sculptChanges,preserve);
+ const edited=generateGuides(scalp,sr);
+ for(const g of edited){
+  const old=naturalPaths.find(a=>a.id===g.id);
+  if(!sculptIds.includes(g.id)){assert(g.points.every((p,i)=>p.distanceTo(old.points[i])<1e-9));continue;}
+  assert(g.points[0].distanceTo(old.points[0])<1e-9&&g.points[3].distanceTo(old.points[3])<1e-9);
+  assert(g.points.at(-1).z<old.points.at(-1).z-.5);
+  assert(length(g.points)/length(old.points)<1.35);
+  for(let i=2;i<19;i++)assert(g.points[i].clone().sub(g.points[i-1]).angleTo(g.points[i-1].clone().sub(g.points[i-2]))<75*Math.PI/180);
+ }
+ const restored=generateGuides(scalp,normalizeHairRecipe(JSON.parse(JSON.stringify(sr))));
+ assert(edited.every((g,i)=>g.points.every((p,j)=>p.distanceTo(restored[i].points[j])<.0002)));
+ assert.equal(generateHairGeometry(scalp,sr,edited).faces.length,generateHairGeometry(scalp,natural,naturalPaths).faces.length);
+ const reset=new Map(sculptIds.map(id=>[id,Array.from({length:19},()=>[1,0,0])]));
+ editSculpt(sr,sculptIds,reset,true,true);
+ assert(generateGuides(scalp,sr).every((g,i)=>g.points.every((p,j)=>p.distanceTo(naturalPaths[i].points[j])<1e-9)));
+}
+assert.deepEqual(normalizeSculpt([[1,2,3]]),[]);
+console.log('Segment sculpt: root isolation, lower-lock motion, curvature, length tolerance, recipe round-trip, reset and constant face count passed');
