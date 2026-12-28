@@ -330,3 +330,48 @@
 .clothing-cell[data-clothing-dress]{grid-column:1/-1}
 .clothing-label,.clothing-family,.clothing-detail{color:var(--muted,#aeb8c4);font-size:11px;line-height:1.35;overflow-wrap:anywhere}
 .clothing-value{color:#c7ece3;font-size:17px;font-weight:650;overflow-wrap:anywhere}
+
+
+/* Live comparison uses the same assembled character and editor; the photo
+   panel never intercepts canvas gestures or changes the character project. */
+.compare-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:5px 7px;background:#1d222a;border-bottom:1px solid var(--line);flex:none;min-width:0}
+.compare-toolbar button,.compare-file{min-height:34px;font-size:12px;padding:5px 8px}
+#compare-toggle[aria-expanded=true]{background:#36544f;border-color:#669f92;color:#c8f1e8}
+#compare-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+#compare-actions[hidden],.compare-pane[hidden],.compare-pane [hidden]{display:none!important}
+.compare-file{position:relative;display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:#2c313a;cursor:pointer}
+.compare-file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.compare-file:focus-within{outline:2px solid var(--accent)}
+#compare-status{font-size:11px;color:var(--muted);overflow-wrap:anywhere;min-width:0}
+.compare-stage{flex:1;min-height:0;min-width:0;display:flex;overflow:hidden}
+.compare-stage.comparing>.viewport{flex:1 1 50%;min-width:0}
+.compare-pane{display:flex;flex-direction:column;flex:1 1 50%;min-height:0;min-width:0;border-left:1px solid var(--line);background:#171b21;overflow:hidden}
+.compare-photo-controls,.compare-photo-nav{display:flex;align-items:center;gap:4px;padding:5px;flex:none}
+.compare-photo-controls select{min-width:0;width:0;flex:1;font-size:12px;padding:4px;min-height:34px}
+.compare-photo-controls button,.compare-photo-nav button{font-size:12px;min-height:34px;padding:3px 7px}
+.compare-photo-nav{justify-content:center;flex-wrap:wrap}
+.compare-image-area{position:relative;min-height:0;flex:1;overflow:hidden;touch-action:none;cursor:grab;display:grid;place-items:center}
+.compare-image-area:active{cursor:grabbing}
+.compare-image-area img{position:absolute;width:100%;height:100%;object-fit:contain;transform-origin:center;pointer-events:none;user-select:none}
+#compare-empty{margin:12px;text-align:center;color:var(--muted);font-size:12px}
+.compare-stage.comparing .viewbar{flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100% - 6px);top:4px;gap:0;padding:2px}
+.compare-stage.comparing .viewbar button{padding:4px 6px}
+.compare-stage.comparing .viewbar span{display:none}
+.compare-stage.comparing .preview-navigation .viewhint{display:none}
+.compare-stage.comparing .preview-modes button{padding:4px 8px}
+@media(max-width:1050px) and (orientation:portrait){
+ main.reference-comparison{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,55%) minmax(0,1fr)}
+ main.reference-comparison .editor{border-left:0;border-top:1px solid var(--line)}
+ main.reference-comparison .live-dock{max-height:100px}
+ main.reference-comparison .live-details{display:none}
+}
+@media(max-width:720px) and (orientation:portrait){
+ main.reference-comparison[data-phone-layout=preview],main.reference-comparison[data-phone-layout=edit]{grid-template-rows:minmax(0,1fr)}
+ .compare-toolbar button,.compare-file{min-height:36px}
+ .compare-stage.comparing .viewbar button{font-size:11px;padding:4px;min-height:30px}
+ .compare-stage.comparing .preview-modes button{min-height:28px;font-size:11px;padding:3px 6px}
+ .compare-photo-controls{flex-wrap:wrap}
+ .compare-photo-controls select{flex-basis:100%;font-size:16px}
+ .compare-photo-nav button{min-height:34px;padding:4px 6px}
+ main.reference-comparison[data-phone-layout=split] .live-dock{display:none}
+}

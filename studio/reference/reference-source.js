@@ -233,11 +233,13 @@ function makeViews(){
  card.append(head,wrap,nav,foot);$('views').append(card);Object.assign(r,{card,cv,info,cal,zoomValue:value,zoomIn:plus,zoomOut:out,expandBtn,dragBtn,undoBtn});installNavigation(r);updateNavigation(r);}
  setActive('front');if(matchMedia('(max-width:600px) and (orientation:portrait)').matches)setLayout('front');
 }
-function calcBounds(){
+function calcBounds(measure=true){
  const v=human.mesh.geometry.vertices;
  let minY=Infinity,maxY=-Infinity,minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
  for(const i of body){const p=v[i];minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minZ=Math.min(minZ,p.z);maxZ=Math.max(maxZ,p.z);}
  bounds={minY,maxY,minX,maxX,minZ,maxZ};
+ // Initial render builds the engine buffer geometry before the morph library arrives.
+ if(!measure)return;
  measurements=measureMesh(v,body,human.mesh.geometry);
  profile=estimateProfile(human.factors,measurements,human.modifiers);
  clothing=estimateClothing(measurements,profile.age,human.factors.getGender());
@@ -898,7 +900,7 @@ function initUI(){
  document.addEventListener('change',()=>scheduleRecovery());
  $('joint-controls').addEventListener('toggle',()=>scheduleRecovery());
  document.querySelectorAll('[data-layout]').forEach(b=>b.onclick=()=>setLayout(b.dataset.layout));document.querySelectorAll('[data-display]').forEach(b=>b.onclick=()=>{display=b.dataset.display;document.querySelectorAll('[data-display]').forEach(x=>x.classList.toggle('selected',x===b));queue();});document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
- $('opacity').oninput=()=>queue();$('guides').onchange=()=>queue();$('height').onchange=()=>{const v=heightValue();if(v===null){$('height').value=targetHeight;status('Height must be 100–230 cm');return;}targetHeight=v;for(const r of Object.values(refs))r.fitResult=null;calcBounds();queue();};
+ $('opacity').oninput=()=>queue();$('guides').onchange=()=>queue();$('height').onchange=()=>{if(!loaded)return;const v=heightValue();if(v===null){$('height').value=targetHeight;status('Height must be 100–230 cm');return;}targetHeight=v;for(const r of Object.values(refs))r.fitResult=null;calcBounds();queue();};
  $('match').onclick=matchHeight;$('save').onclick=saveWorkspace;$('save-expanded').onclick=saveWorkspace;$('open').onclick=()=>$('project').click();$('project').onchange=()=>{const f=$('project').files[0];$('project').value='';openProject(f);};
  $('retry').onclick=()=>location.reload();renderPanel();
 }
@@ -907,7 +909,8 @@ async function start(){
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});renderer.setSize(W,H,false);renderer.setClearColor(0x000000,0);
  renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();contextLost=true;recoveryStatus('Graphics paused · workspace retained');saveRecovery();});
  renderer.domElement.addEventListener('webglcontextrestored',()=>{contextLost=false;meshRevision++;for(const r of Object.values(refs))r.meshCacheKey=null;recoveryStatus('Graphics restored');queue(false,false);});
- human=new Human({...resources,baseUrl:'../data/'});scene.add(human);await human.loadModel();const old=human.mesh.material.materials[0];human.mesh.material.materials[0]=new THREE.MeshPhongMaterial({color:0xb5c8ce,shininess:12,skinning:true,side:THREE.DoubleSide});human.mesh.material.materials[0].name=old.name;human.setPose();body=getBodyIndices(human.mesh.geometry);human.mesh.geometry.computeBoundingBox();calcBounds();meshRender('front');
+ human=new Human({...resources,baseUrl:'../data/'});scene.add(human);await human.loadModel();const old=human.mesh.material.materials[0];human.mesh.material.materials[0]=new THREE.MeshPhongMaterial({color:0xb5c8ce,shininess:12,skinning:true,side:THREE.DoubleSide});human.mesh.material.materials[0].name=old.name;human.setPose();body=getBodyIndices(human.mesh.geometry);human.mesh.geometry.computeBoundingBox();calcBounds(false);meshRender('front');
  $('loading-title').textContent='Loading morph library';await human.loadTargets('../data/targets/targets.runs.bin');human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);catalog=buildModifierCatalog(human.modifiers.children);pairs=buildSymmetryPairs(human.modifiers.children);loaded=true;dirtyMesh=true;setBusy(true);status('Ready');flush();$('loading-title').textContent='Checking local recovery';await initRecovery();restoring=false;$('loading').hidden=true;setBusy(false);for(const r of Object.values(refs))updateView(r);renderPanel();updateExpanded();queue(false,false);
 }
 start().catch(e=>{console.error(e);$('loading-title').textContent='Unable to start: '+e.message;$('loading').querySelector('.spinner').hidden=true;$('retry').hidden=false;status('Loading failed');});
+
