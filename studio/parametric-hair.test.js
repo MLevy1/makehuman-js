@@ -129,3 +129,21 @@ for(const [preset,tubes] of [['highbun',4],['lowbun',4],['braid',3],['doublebrai
 }
 assert.equal(normalizeHairRecipe({name:'Long straight'}).style,'loose');
 assert.equal(normalizeHairRecipe({name:'Long straight'}).preset,'straight');
+
+// Elastic placement is defined at the scalp, not a fractional index in
+// the tail. Its ring is closed and shares the squeezed neck cross-section.
+for(const tieHeight of [10,60,95])for(const ponyWidth of [2,5,9]){
+ const recipe={...hairPreset('ponytail'),tieHeight,ponyWidth},paths=generateGuides(scalp,recipe),band=paths.find(g=>g.kind==='ponyTie'),core=paths.find(g=>g.kind==='ponytail'),short=generateGuides(scalp,{...recipe,ponyLength:12}).find(g=>g.kind==='ponyTie'),long=generateGuides(scalp,{...recipe,ponyLength:65}).find(g=>g.kind==='ponyTie');
+ assert(band.closed&&band.material===3);
+ assert(band.points.every((p,i)=>p.distanceTo(short.points[i])<1e-8&&p.distanceTo(long.points[i])<1e-8),'Tie moves with length');
+ const origin=band.points.reduce((p,q)=>p.add(q),new THREE.Vector3()).multiplyScalar(1/band.points.length),radius=band.points[0].distanceTo(origin);
+ const j=core.points.reduce((best,p,i)=>p.distanceTo(origin)<core.points[best].distanceTo(origin)?i:best,0);
+ assert(core.points[j].distanceTo(origin)<1e-7,'Elastic is not at actual neck');
+ assert(core.radii[j]<radius&&core.radii[j]<Math.max(...core.radii),'Hair is not compressed at tie');
+ const locks=paths.filter(g=>g.kind==='ponytail').slice(1);
+ assert(locks.every(g=>{const edge=g.points[j].distanceTo(origin)+g.radii[j];return edge>=radius-band.radii[0]-.005&&edge<=radius+band.radii[0]+.005;}),'Elastic does not fit the lock cross-section');
+ const geo=generateHairGeometry(scalp,recipe,[band]),edges=new Map();
+ for(const f of geo.faces.filter(f=>f.materialIndex===3))for(const [a,b] of [[f.a,f.b],[f.b,f.c],[f.c,f.a]]){const key=Math.min(a,b)+':'+Math.max(a,b);edges.set(key,(edges.get(key)||0)+1);}
+ assert(edges.size>0&&[...edges.values()].every(n=>n===2),'Elastic is not a watertight ring');
+}
+console.log('Ponytail elastic: length-independent placement, compressed neck, contact fit and closed mesh passed');

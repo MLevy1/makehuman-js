@@ -207,45 +207,73 @@ function bunBundles(anchor,s,index){
  return shape;
 }
 function ponytailBundles(scalp,anchor,s,index){
- const L=s.ponyLength/10,R=s.ponyWidth/20,steps=48,raw=[],wave=s.ponyWave/100;
- // Leave the tie in the growth direction, then turn gradually down with
- // gravity. The curve is shared by the core and surface locks.
- for(let j=0;j<=steps;j++){
-  const t=j/steps,exit=1-Math.exp(-t*12),p=anchor.point.clone().addScaledVector(anchor.normal,R*.55*exit);
-  p.y-=L*(t-.065*exit);p.z-=R*.65*exit+.12*t;
+ const L=s.ponyLength/10,R=s.ponyWidth/20,wave=s.ponyWave/100,shape=[];
+ // First build the gathered neck and its constriction in physical
+ // units. The elastic stays at the root even when tail length changes.
+ const start=anchor.point.clone().addScaledVector(anchor.normal,-.04);
+ const tieAt=.045+R*.28,halfWidth=clamp(R*.12,.009,.032),neckEnd=tieAt+halfWidth+.03;
+ const dists=[0,tieAt*.25,tieAt*.5,tieAt-halfWidth,tieAt,tieAt+halfWidth,neckEnd].sort((a,b)=>a-b);
+ const steps=48;
+ for(let j=1;j<=steps;j++)dists.push(lerp(neckEnd,L,j/steps));
+ const turn=.18+R*.80,raw=dists.map(d=>{
+  const q=Math.max(0,d-neckEnd),exit=turn*(1-Math.exp(-q/turn)),t=q/Math.max(.1,L-neckEnd);
+  const p=start.clone().addScaledVector(anchor.normal,Math.min(d,neckEnd)+exit);
+  p.y-=q-exit;
+  p.z-=.12*t;
   p.x+=R*.42*wave*Math.sin(t*8)*smooth(t/.25);
   p.z+=R*.50*wave*Math.sin(t*11)*smooth(t/.25);
-  raw.push(p);
+  return p;
+ });
+ // Smoothly route the hanging part around the shoulders; never move the
+ // neck or elastic, which must share a fixed scalp-anchored cross-section.
+ const required=raw.map((p,i)=>{
+  if(dists[i]<=neckEnd)return 0;
+  const z=scalp.rearDepth?.(p.x,p.y);
+  return Number.isFinite(z)?Math.max(0,p.z-z+R*1.12+.045):0;
+ });
+ const center=raw.map((p,i)=>{
+  let shift=0;for(let j=0;j<raw.length;j++){const d=required[j];if(d<=0)continue;const spread=.28+.75*d,dd=(dists[j]-dists[i])/spread;shift=Math.max(shift,d*Math.exp(-dd*dd));}
+  return p.clone().add(new THREE.Vector3(0,0,-shift*smooth((dists[i]-neckEnd)/.32)));
+ });
+ // Carry a perpendicular frame along the whole ponytail so every lock
+ // is inside the SAME cross-section as the elastic, not world X/Z.
+ const frames=[];let side=anchor.right.clone();
+ for(let j=0;j<center.length;j++){
+  const axis=center[Math.min(center.length-1,j+1)].clone().sub(center[Math.max(0,j-1)]).normalize();
+  side=side.clone().addScaledVector(axis,-side.dot(axis)).normalize();
+  if(side.lengthSq()<.01)side=anchor.right.clone().addScaledVector(axis,-anchor.right.dot(axis)).normalize();
+  frames.push({side,other:new THREE.Vector3().crossVectors(axis,side).normalize()});
  }
- const center=smoothLock(raw,0,scalp,true,R*1.14+.045,steps+1),shape=[];
- // Anchor the root exactly at the tie, smoothly blending to the
- // collision-adjusted path instead of leaving an air gap.
- for(let j=0;j<=7;j++)center[j].lerp(raw[j],1-smooth(j/7));
  for(let k=0;k<10;k++){
   const pts=[],r=[],thickness=[],seed=s.seed+k*1739,phase=k*Math.PI*2/9,outer=k!==0;
-  const end=outer?.86+hash(seed)*.14:.90,n=Math.round(steps*end);
-  for(let j=0;j<=n;j++){
-   const t=j/steps,u=j/n,neck=.45+.55*smooth(t/.12),taper=(1-.22*smooth(t/.85))*(1-.96*smooth((u-.86)/.14)),size=R*neck*taper,spread=R*neck*(1-.38*smooth(t/.9));
-   const p=center[j].clone();
+  const end=L*(outer?.86+hash(seed)*.14:.90);
+  for(let j=0;j<center.length&&dists[j]<=end;j++){
+   const d=dists[j],t=d/L,u=d/end,q=Math.max(0,d-neckEnd);
+   // Wide root, narrow waist under the full width of the band, then
+   // flared hair. At the elastic the outer locks total exactly .46 R.
+   const neck=d<tieAt-halfWidth?lerp(.64,.46,smooth(d/Math.max(.001,tieAt-halfWidth))):lerp(.46,1,smooth((d-tieAt-halfWidth)/(.22+R*.9)));
+   const taper=(1-.22*smooth(t/.85))*(1-.96*smooth((u-.86)/.14)),size=R*neck*taper,spread=R*neck*(1-.38*smooth(t/.9)),p=center[j].clone(),frame=frames[j];
    if(outer){
-    const angle=phase+.28*Math.sin(t*4+phase)+wave*.15*Math.sin(t*9+phase);
-    p.x+=Math.cos(angle)*spread*.68;p.z+=Math.sin(angle)*spread*.60;
-    p.x+=R*.24*Math.sin(t*10+phase)*smooth(t/.3)*(wave+.15);
+    const angle=phase+(.28*Math.sin(t*4+phase)+wave*.15*Math.sin(t*9+phase))*smooth(q/.25);
+    p.addScaledVector(frame.side,Math.cos(angle)*spread*.64).addScaledVector(frame.other,Math.sin(angle)*spread*.64);
+    p.addScaledVector(frame.side,R*.24*Math.sin(t*10+phase)*smooth(q/.4)*(wave+.15));
    }
-   pts.push(p);r.push(Math.max(.006,size*(outer?.38:.69)));
-   thickness.push(Math.max(.005,size*(outer?.32:.58)));
+   pts.push(p);r.push(Math.max(.004,size*(outer?.36:.72)));
+   thickness.push(Math.max(.004,size*(outer?lerp(.36,.32,smooth(q/.25)):lerp(.72,.58,smooth(q/.25)))));
   }
+  // Tip taper reaches the exact end even when it falls between samples.
+  if(pts.length>1){r[r.length-1]=.004;thickness[thickness.length-1]=.004;}
   shape.push({...tubeGuide('92:'+index+':'+k,pts,r,'ponytail'),thickness});
  }
- // A small hair-wrapped tie surrounds the gathered root, visibly
- // pinching the hair before the ponytail expands below it.
- const origin=center[2].clone(),axis=center[4].clone().sub(center[0]).normalize(),side=anchor.right.clone().addScaledVector(axis,-anchor.right.dot(axis)).normalize(),other=new THREE.Vector3().crossVectors(axis,side).normalize(),tie=[],tr=[];
- for(let j=0;j<=36;j++){
-  const t=j/36,a=t*Math.PI*2;
-  tie.push(origin.clone().addScaledVector(side,Math.cos(a)*R*.72).addScaledVector(other,Math.sin(a)*R*.66).addScaledVector(axis,R*.12*(t-.5)));
-  tr.push(R*.11);
+ // Closed, flat elastic band with a smooth seam. Its internal radius
+ // slightly overlaps the compressed hair; no caps or exposed rope ends.
+ const origin=start.clone().addScaledVector(anchor.normal,tieAt),axis=anchor.normal,ring=[],rr=[],tt=[];
+ const bandRadius=R*.46,radial=Math.max(.006,R*.052);
+ for(let j=0;j<48;j++){
+  const a=j/48*Math.PI*2;ring.push(origin.clone().addScaledVector(anchor.right,Math.cos(a)*bandRadius).addScaledVector(anchor.up,Math.sin(a)*bandRadius));
+  rr.push(radial);tt.push(halfWidth);
  }
- shape.push(tubeGuide('92:'+index+':10',tie,tr,'ponyTie'));
+ shape.push({...tubeGuide('92:'+index+':10',ring,rr,'ponyTie'),thickness:tt,frameNormal:axis,closed:true,material:3});
  return shape;
 }
 function braidBundles(scalp,anchor,s,index){
@@ -409,10 +437,10 @@ export function generateGuides(scalp,raw){
 }
 function face(g,a,b,c,uvs,material=0){g.faces.push(new THREE.Face3(a,b,c,undefined,undefined,material));g.faceVertexUvs[0].push(uvs.map(u=>new THREE.Vector2(...u)));}
 function appendBundle(g,guide){
- const {points,radii}=guide,n=points.length,sides=12,start=g.vertices.length;
+ const {points,radii}=guide,n=points.length,sides=12,start=g.vertices.length,closed=!!guide.closed,material=guide.material??2;
  let cross=null;
  for(let j=0;j<n;j++){
-  const tangent=points[Math.min(n-1,j+1)].clone().sub(points[Math.max(0,j-1)]).normalize();
+  const tangent=points[closed?(j+1)%n:Math.min(n-1,j+1)].clone().sub(points[closed?(j+n-1)%n:Math.max(0,j-1)]).normalize();
   if(guide.frameNormal){const preferred=new THREE.Vector3().crossVectors(guide.frameNormal,tangent).normalize();if(preferred.lengthSq()>.01){if(cross&&preferred.dot(cross)<0)preferred.negate();cross=preferred;}}
   if(!cross)cross=new THREE.Vector3(1,0,0);
   cross.addScaledVector(tangent,-cross.dot(tangent)).normalize();
@@ -420,12 +448,12 @@ function appendBundle(g,guide){
   const up=new THREE.Vector3().crossVectors(tangent,cross).normalize();
   for(let i=0;i<sides;i++){const angle=i/sides*Math.PI*2;g.vertices.push(points[j].clone().addScaledVector(cross,Math.cos(angle)*radii[j]).addScaledVector(up,Math.sin(angle)*(guide.thickness?.[j]??radii[j])));}
  }
- for(let j=0;j<n-1;j++)for(let i=0;i<sides;i++){
-  const a=start+j*sides+i,b=start+j*sides+(i+1)%sides,c=a+sides,d=b+sides,u=i/sides,v=1-j/(n-1),du=1/sides,dv=1/(n-1);
-  face(g,a,b,c,[[u,v],[u+du,v],[u,v-dv]],2);face(g,b,d,c,[[u+du,v],[u+du,v-dv],[u,v-dv]],2);
+ for(let j=0;j<(closed?n:n-1);j++)for(let i=0;i<sides;i++){
+  const a=start+j*sides+i,b=start+j*sides+(i+1)%sides,c=start+((j+1)%n)*sides+i,d=start+((j+1)%n)*sides+(i+1)%sides,u=i/sides,segments=closed?n:n-1,v=1-j/segments,du=1/sides,dv=1/segments;
+  face(g,a,b,c,[[u,v],[u+du,v],[u,v-dv]],material);face(g,b,d,c,[[u+du,v],[u+du,v-dv],[u,v-dv]],material);
  }
- for(const j of [0,n-1]){const center=g.vertices.push(points[j].clone())-1,offset=start+j*sides,v=1-j/(n-1);
-  for(let i=0;i<sides;i++)face(g,center,offset+(i+(j?0:1))%sides,offset+(i+(j?1:0))%sides,[[.5,v],[i/sides,v],[(i+1)/sides,v]],2);
+ if(!closed)for(const j of [0,n-1]){const center=g.vertices.push(points[j].clone())-1,offset=start+j*sides,v=1-j/(n-1);
+  for(let i=0;i<sides;i++)face(g,center,offset+(i+(j?0:1))%sides,offset+(i+(j?1:0))%sides,[[.5,v],[i/sides,v],[(i+1)/sides,v]],material);
  }
 }
 export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw)){
@@ -541,6 +569,7 @@ export function createHairMesh(scalp,recipe,human=null,guides=null){
  const map=hairTexture(s),card=new THREE.MeshPhongMaterial({name:'Hair strands',map,color:0xffffff,side:THREE.DoubleSide,alphaTest:.30,transparent:false,shininess:20,skinning:!!human});
  const cap=new THREE.MeshPhongMaterial({name:'Scalp underlayer',map:scalpTexture(s,scalp,paths),color:0xffffff,side:THREE.DoubleSide,alphaTest:.5,transparent:false,shininess:5,skinning:!!human});
  const materials=[card,cap];if(s.style!=='loose')materials.push(new THREE.MeshPhongMaterial({name:'Gathered hair bundles',map:bundleTexture(s),color:0xffffff,side:THREE.DoubleSide,shininess:15,skinning:!!human}));
+ if(s.style==='ponytail')materials.push(new THREE.MeshPhongMaterial({name:'Ponytail elastic',color:0x282323,side:THREE.DoubleSide,shininess:7,skinning:!!human}));
  const material=new THREE.MultiMaterial(materials);let mesh;
  if(human){const bones=human.skeleton.bones;let i=bones.findIndex(b=>b.name==='head');if(i<0)i=0;
   g.skinIndices=g.vertices.map(()=>new THREE.Vector4(i,0,0,0));g.skinWeights=g.vertices.map(()=>new THREE.Vector4(1,0,0,0));
