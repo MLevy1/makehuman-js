@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {sampleProjectedGuides,selectProjected,combineSelection} from './groom-selection.js';
+const guides=[{id:'front',points:[{x:10,y:10,depth:1},{x:100,y:10,depth:1}]},{id:'back',points:[{x:10,y:10,depth:2},{x:100,y:10,depth:2}]},{id:'side',points:[{x:10,y:70,depth:1.5},{x:100,y:70,depth:1.5}]},{id:'bundle',tube:true,points:[{x:10,y:10,depth:1},{x:100,y:10,depth:1}]}];
+const samples=sampleProjectedGuides(guides,p=>p);
+const p=[{x:50,y:10}],opts={radius:8};
+assert.deepEqual([...selectProjected(samples,p,opts)],['front']);
+assert.deepEqual([...selectProjected(samples,p,{...opts,through:true})],['front','back']);
+const lasso=[{x:30,y:55},{x:80,y:55},{x:80,y:85},{x:30,y:85}];
+assert.deepEqual([...selectProjected(samples,lasso,{shape:'lasso'})],['side']);
+assert.deepEqual([...combineSelection(new Set(['front']),new Set(['side']),'add')],['front','side']);
+assert.deepEqual([...combineSelection(new Set(['front','side']),new Set(['side']),'subtract')],['front']);
+console.log('Brush and lasso: segment hits, front depth, select through, add and subtract passed');

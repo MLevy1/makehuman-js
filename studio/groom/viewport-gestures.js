@@ -2,20 +2,21 @@
 // Recover on a fresh primary pointer, cancelled capture, or view/mode change.
 export function attachViewportGestures(canvas,{
  root=window,doc=document,getMode,isReady=()=>true,
- orbit=()=>{},pan=()=>{},zoom=()=>{},paintStart=()=>{},paintMove=()=>{},paintEnd=()=>{},pick=()=>{},end=()=>{}
+ orbit=()=>{},pan=()=>{},zoom=()=>{},paintStart=()=>{},paintMove=()=>{},paintEnd=()=>{},pick=()=>{},selectStart=()=>{},selectMove=()=>{},selectEnd=()=>{},selectCancel=()=>{},end=()=>{}
 }){
  const pointers=new Map();
- let multi=false,painting=false,origin=null,moved=false,generation=0;
+ let multi=false,painting=false,selecting=false,origin=null,moved=false,generation=0;
  const point=e=>({x:e.clientX,y:e.clientY,clientX:e.clientX,clientY:e.clientY});
  const delta=(a,b)=>({x:b.x-a.x,y:b.y-a.y});
  const span=([a,b])=>Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));
  const mid=([a,b])=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
  function release(id){try{if(canvas.hasPointerCapture?.(id))canvas.releasePointerCapture(id);}catch{}}
  function finishPaint(){if(painting){painting=false;paintEnd();}}
+ function cancelSelection(){if(selecting){selecting=false;selectCancel();}}
  function reset(){
   const ids=[...pointers.keys()];generation++;
   pointers.clear();multi=false;origin=null;moved=false;
-  finishPaint();
+  finishPaint();cancelSelection();
   for(const id of ids)release(id);
   end();
  }
@@ -28,7 +29,7 @@ export function attachViewportGestures(canvas,{
   try{canvas.setPointerCapture(e.pointerId);}catch{} // window listeners are the fallback
   e.preventDefault();
   if(pointers.size===1){origin=p;moved=false;}
-  else{multi=true;finishPaint();}
+  else{multi=true;finishPaint();cancelSelection();}
  }
  function move(e){
   const old=pointers.get(e.pointerId);if(!old)return;
@@ -49,6 +50,7 @@ export function attachViewportGestures(canvas,{
   if(multi)return;
   if(!origin)origin=old;
   if(Math.hypot(p.x-origin.x,p.y-origin.y)>4)moved=true;
+  if(mode==='groom'&&moved){if(!selecting){selecting=true;selectStart(origin);}selectMove(p);}
   if(mode==='paint'&&moved){
    if(!painting){painting=true;paintStart(origin);}
    paintMove(p);
@@ -62,10 +64,11 @@ export function attachViewportGestures(canvas,{
   if(single&&!moved&&!wasPainting){
    if(mode==='paint'){painting=true;paintStart(point(e));}
    if(mode==='guide')pick(point(e));
+   if(mode==='groom'){selecting=true;selectStart(point(e));}
   }
   // Clear state BEFORE releasing capture: lostpointercapture can be
   // delivered synchronously, or after the next event in some browsers.
-  if(!pointers.size){multi=false;origin=null;moved=false;finishPaint();end();}
+  if(!pointers.size){if(selecting){selecting=false;if(single)selectEnd();else selectCancel();}multi=false;origin=null;moved=false;finishPaint();end();}
   release(e.pointerId);
  }
  function cancel(e){if(pointers.has(e.pointerId))reset();}

@@ -10,7 +10,7 @@ class Canvas extends EventTarget{
 const cv=new Canvas(),root=new EventTarget(),doc=new EventTarget(),calls=[];
 let mode='orbit';
 const add=(name)=>(...args)=>calls.push([name,...args]);
-const controls=attachViewportGestures(cv,{root,doc,getMode:()=>mode,orbit:add('orbit'),pan:add('pan'),zoom:add('zoom'),paintStart:add('paintStart'),paintMove:add('paintMove'),paintEnd:add('paintEnd'),pick:add('pick'),end:add('end')});
+const controls=attachViewportGestures(cv,{root,doc,getMode:()=>mode,orbit:add('orbit'),pan:add('pan'),zoom:add('zoom'),paintStart:add('paintStart'),paintMove:add('paintMove'),paintEnd:add('paintEnd'),pick:add('pick'),selectStart:add('selectStart'),selectMove:add('selectMove'),selectEnd:add('selectEnd'),selectCancel:add('selectCancel'),end:add('end')});
 const emit=(target,type,fields={})=>{const e=new Event(type,{cancelable:true});Object.assign(e,fields);target.dispatchEvent(e);};
 const down=(id,x=0,y=0,primary=true)=>emit(cv,'pointerdown',{pointerId:id,clientX:x,clientY:y,pointerType:'touch',isPrimary:primary,button:0});
 const move=(id,x,y)=>emit(root,'pointermove',{pointerId:id,clientX:x,clientY:y,pointerType:'touch'});
@@ -36,3 +36,9 @@ down(26);down(27,45,0,false);up(27);up(26);assert.equal(count('pick'),1);
 mode='orbit';verifyRecovered(28);
 assert.equal(cv.captures.size,0);
 console.log('Viewport: orbit, pan, two-finger zoom/pan, pinch recovery, interrupted capture, touch fallback, mode reset, paint and guide selection passed');
+
+mode='groom';down(31,8,4);up(31,8,4);assert.equal(count('selectStart'),1);assert.equal(count('selectEnd'),1);
+down(32,1,1);move(32,12,12);move(32,24,18);up(32,24,18);assert.equal(count('selectMove'),2);assert.equal(count('selectEnd'),2);
+down(33,1,1);move(33,8,8);down(34,50,0,false);move(34,60,10);up(34);up(33);assert.equal(count('selectCancel'),1);assert.equal(count('selectEnd'),2);
+mode='orbit';verifyRecovered(35);
+console.log('Groom gesture: tap, drag, cancelled lasso/brush on pinch, orbit recovery passed');

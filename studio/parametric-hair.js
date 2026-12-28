@@ -33,7 +33,7 @@ export function normalizeHairRecipe(s={}){
  if(Array.isArray(s?.coverage)&&s.coverage.length===NX*NY)out.coverage=s.coverage.map(v=>Math.round(num(v,100,0,100)));
  if(Array.isArray(s?.growth)&&s.growth.length===GROWTH_NX*GROWTH_NY)out.growth=s.growth.map(v=>Math.round(num(v,0,0,100)));
  for(const r of REGIONS){const v=s?.regions?.[r];for(const [k,a,b] of [['length',20,180],['volume',0,200],['wave',0,200],['density',0,150],['sweep',-90,90]])out.regions[r][k]=num(v?.[k],d.regions[r][k],a,b);}
- for(const [key,g] of Object.entries(s?.guides||{}).slice(0,1000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100)};
+ for(const [key,g] of Object.entries(s?.guides||{}).slice(0,2000))if(/^\d+:\d+:\d+$/.test(key))out.guides[key]={length:num(g?.length,100,20,180),sweep:num(g?.sweep,0,-120,120),lift:num(g?.lift,0,-50,100),hidden:g?.hidden===true,tuck:num(g?.tuck,0,0,100)>0?100:0,smooth:num(g?.smooth,0,0,100),cut:num(g?.cut,100,5,100)};
  return out;
 }
 export function normalizeParametricHair(s){return s?.recipe?{visible:s.visible!==false,recipe:normalizeHairRecipe(s.recipe)}:null;}
@@ -442,7 +442,10 @@ export function generateTiedGuides(scalp,s){
  return guides;
 }
 export function generateGuides(scalp,raw){
- const s=normalizeHairRecipe(raw);if(s.style!=='loose')return generateTiedGuides(scalp,s);
+ const s=normalizeHairRecipe(raw),base=s.style==='loose'?generateLooseGuides(scalp,s):generateTiedGuides(scalp,s);
+ return base.map(guide=>groomGuide(scalp,s,guide));
+}
+function generateLooseGuides(scalp,s){
  const guides=[],rows=11,cols=36,part=s.part/100;
  for(let row=0;row<(hasExtendedGrowth(s)?rows+Math.ceil(rows*GROWTH_RANGE):rows);row++)for(let col=0;col<cols;col++)for(let copy=0;copy<(row<3||Math.cos(col/cols*Math.PI*2)<-.65||Math.cos(col/cols*Math.PI*2)>.4||(row>=6&&Math.cos(col/cols*Math.PI*2)>-.35)?2:1);copy++){
   const id=row+':'+col+':'+copy,seed=s.seed+row*1733+col*97+copy*7937;
@@ -535,6 +538,87 @@ export function generateGuides(scalp,raw){
  }
  return guides;
 }
+// Non-destructive styling of the generated locks. Roots and the scalp mask
+// never move; geometry/texture use the resulting paths rather than editing faces.
+export const guideEditDefaults=()=>({length:100,sweep:0,lift:0,hidden:false,tuck:0,smooth:0,cut:100});
+export function groomOperation(recipe,ids,operation,value=100){
+ for(const id of ids){
+  const g={...guideEditDefaults(),...recipe.guides[id]};
+  if(operation==='hide')g.hidden=true;
+  else if(operation==='restore')g.hidden=false;
+  else if(operation==='tuck')g.tuck=value>0?100:0;
+  else if(operation==='comb')g.sweep=clamp(g.sweep+value,-120,120);
+  else if(operation==='cut')g.cut=clamp(g.cut*value/100,5,100);
+  else if(operation==='smooth')g.smooth=clamp(value,0,100);
+  else if(operation==='reset'){delete recipe.guides[id];continue;}
+  else continue;
+  recipe.guides[id]=g;
+ }
+}
+function pathLength(points){return points.slice(1).reduce((sum,p,i)=>sum+p.distanceTo(points[i]),0);}
+function resamplePath(points,n,fraction=1){
+ const lengths=[0];for(let i=1;i<points.length;i++)lengths.push(lengths[i-1]+points[i].distanceTo(points[i-1]));
+ const total=lengths.at(-1)*fraction;let j=0;
+ return Array.from({length:n},(_,i)=>{const d=total*i/(n-1);while(j<points.length-2&&lengths[j+1]<d)j++;return points[j].clone().lerp(points[j+1],clamp((d-lengths[j])/Math.max(1e-8,lengths[j+1]-lengths[j]),0,1));});
+}
+// Guide path travels above the ear toward a posterior exit, then hangs
+// down along the back of the neck. Ear positions are scaled to the fitted
+// head; the radial surface and rear depth field keep the path outside skin.
+function tuckedPath(scalp,s,g){
+ const root=g.points[0],d=root.clone().sub(scalp.center).normalize();
+ const sign=Math.abs(d.x)>.025?Math.sign(d.x):(g.side|| (g.region==='Right'?-1:1));
+ const a=azimuth(d),p=Math.acos(clamp(d.y,-1,1));
+ // Spread the exit across a narrow arc, not one shared point.
+ if(Math.abs(a)>rad(116)&&p>rad(80)&&g.routeRear)return g.points;
+ const desired=rad(127+12*clamp(Math.abs(a)/Math.PI,0,1)+6*(hash(g.id.split(':').reduce((v,k)=>v*31+Number(k),0))-.5));
+ const exitA=sign*Math.min(rad(168),Math.max(desired,Math.abs(a)+rad(7)));
+ const exitP=Math.min(rad(128),Math.max(p+rad(5),rad(104+8*clamp(p/rad(115),0,1)))),exitDir=dir(exitA,exitP);
+ const mid=sphericalMix(d,exitDir,.5),earWeight=1-smooth((Math.abs(a)-rad(70))/rad(30));
+ const above=sphericalMix(mid,dir(sign*rad(94),Math.min(p,rad(77))),earWeight);
+ const clearance=Math.max(.075,g.width*.55+.035),route=[];
+ for(let i=0;i<=30;i++){
+  const t=i/30;
+  // Spherical quadratic Bezier avoids crossing the ear at its widest point.
+  const u=sphericalMix(sphericalMix(d,above,t),sphericalMix(above,exitDir,t),t);
+  const ap=azimuth(u),pp=Math.acos(clamp(u.y,-1,1)),point=scalp.sample(ap,pp).addScaledVector(u,clearance+.045*Math.sin(t*Math.PI));
+  route.push(i===0?root.clone():point);
+ }
+ const exit=route.at(-1),originalLength=pathLength(g.points),arc=pathLength(route),hang=Math.max(.05,originalLength-arc);
+ const out=dir(exitA,Math.PI/2);
+ for(let i=1;i<=36;i++){
+  const q=i/36,drop=hang*q,point=exit.clone();point.y-=drop;
+  const wave=(s.style==='loose'?s.wave/100:s.sides[sign>0?'Left':'Right'].wave/100)*.10;
+  point.addScaledVector(out,Math.sin(q*Math.PI*.8)*(.10+wave*Math.sin(drop/(s.wavelength/10)*Math.PI*2+p)));
+  point.z-=.06*q;route.push(point);
+ }
+ const routed=smoothLock(route,30/66,scalp,true,clearance,g.points.length);
+ const fit=resamplePath(routed,g.points.length,Math.min(1,originalLength/Math.max(.001,pathLength(routed))));
+ return fit;
+}
+function groomGuide(scalp,s,g){
+ const local=s.guides[g.id];if(!local||g.tube)return g;
+ let points=g.points;
+ if(local.tuck>0&&!g.gather)points=tuckedPath(scalp,s,g);
+ if(local.smooth>0){
+  points=points.map(v=>v.clone());
+  // Keep root and tip fixed; soften waves without scaling the whole lock.
+  for(let pass=0;pass<5;pass++){
+   const old=points.map(v=>v.clone());
+   for(let i=1;i<points.length-1;i++){
+    const t=i/(points.length-1),w=local.smooth/100*.42*smooth(t/.18);
+    points[i].lerp(old[i-1].add(old[i+1]).multiplyScalar(.5),w);
+   }
+  }
+  // Prevent smoothing from entering the scalp or rear torso.
+  for(let i=1;i<points.length;i++){
+   const q=scalpCoords(scalp,points[i],s),d=dir(q.a,q.p);
+   if(q.p<rad(118)){const radius=scalp.sample(q.a,q.p).distanceTo(scalp.center)+.045;if(points[i].distanceTo(scalp.center)<radius)points[i].copy(scalp.center).addScaledVector(d,radius);}
+   if((g.routeRear||local.tuck>=50)&&!g.gather&&q.p>=rad(105)){const z=scalp.rearDepth(points[i].x,points[i].y);if(Number.isFinite(z))points[i].z=Math.min(points[i].z,z-.075);}
+  }
+ }
+ if(local.cut<100&&!g.gather)points=resamplePath(points,g.points.length,local.cut/100);
+ return {...g,points,hidden:local.hidden===true,routeRear:g.routeRear||local.tuck>=50};
+}
 function face(g,a,b,c,uvs,material=0){g.faces.push(new THREE.Face3(a,b,c,undefined,undefined,material));g.faceVertexUvs[0].push(uvs.map(u=>new THREE.Vector2(...u)));}
 function appendBundle(g,guide){
  const {points,radii}=guide,n=points.length,sides=12,start=g.vertices.length,closed=!!guide.closed,material=guide.material??2;
@@ -587,6 +671,7 @@ export function generateHairGeometry(scalp,raw,guides=generateGuides(scalp,raw))
   if(j>0)face(g,a0,c,b,[[u,v],[u,v-dv],[u+du,v]],1);face(g,b,c,d0,[[u+du,v],[u,v-dv],[u+du,v-dv]],1);
  }
  for(const guide of guides){
+  if(guide.hidden)continue;
   if(guide.tube){appendBundle(g,guide);continue;}
   const start=g.vertices.length,pts=guide.points,len=pts.length;let previousCross=null;
   for(let j=0;j<len;j++){
@@ -646,7 +731,7 @@ function scalpTexture(s,scalp,guides){
  // Draw the actual projected root paths onto the textured base; this
  // reduces the visual discontinuity between the cap and the hair cards.
  for(let index=0;index<guides.length;index++){
-  const guide=guides[index],path=[];if(guide.tube)continue;let previous=null;
+  const guide=guides[index],path=[];if(guide.tube||guide.hidden)continue;let previous=null;
   for(const point of guide.points){
    const q=scalpCoords(scalp,point,s);
    const v=q.v/growthBoundary(q.a,s);if(v>1.025)break;

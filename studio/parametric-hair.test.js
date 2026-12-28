@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,growthBoundary,growthPaintLimit,hasExtendedGrowth,GROWTH_NX,GROWTH_NY,NX,NY} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,groomOperation,guideEditDefaults,growthBoundary,growthPaintLimit,hasExtendedGrowth,GROWTH_NX,GROWTH_NY,NX,NY} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
@@ -214,3 +214,42 @@ for(const preset of ['ponytail','lowbun','braid','loose','straight']){
  console.log(preset, extras.length,'new roots',added.length,'extended scalp triangles');
 }
 console.log('Outside-hairline growth: local nape geometry, deterministic roots, recipe persistence, old recipe compatibility and erase passed');
+
+// Groom operations affect guide paths, not scalp roots or growth coverage.
+const groomRecipe=hairPreset('loose'),original=generateGuides(scalp,groomRecipe);
+const front=original.filter(g=>g.region==='Fringe'&&g.root.x>scalp.center.x+.12&&g.points.at(-1).z>scalp.center.z-.1);
+assert(front.length>5);
+const ids=front.map(g=>g.id),others=original.filter(g=>!ids.includes(g.id)),baseCap=generateHairGeometry(scalp,groomRecipe,[]);
+groomOperation(groomRecipe,ids,'tuck',100);
+const groomed=generateGuides(scalp,groomRecipe);
+for(const g of front){
+ const styled=groomed.find(x=>x.id===g.id);
+ assert(styled.root.distanceTo(g.root)<1e-9&&styled.points[0].distanceTo(g.points[0])<1e-9,'Tuck moved root');
+ assert(styled.points.at(-1).z<scalp.center.z-.10,'Tucked lock does not hang behind ear');
+ assert(styled.points.every(p=>[p.x,p.y,p.z].every(Number.isFinite)));
+}
+for(const g of others)assert(groomed.find(x=>x.id===g.id).points.every((p,i)=>p.distanceTo(g.points[i])<1e-9),'Unselected lock moved');
+const savedGroom=normalizeHairRecipe(JSON.parse(JSON.stringify(groomRecipe)));
+assert.equal(savedGroom.guides[ids[0]].tuck,100);
+groomOperation(groomRecipe,ids,'hide');
+const hidden=generateGuides(scalp,groomRecipe),beforeMesh=generateHairGeometry(scalp,savedGroom,groomed),hiddenMesh=generateHairGeometry(scalp,groomRecipe,hidden);
+assert.equal(hidden.filter(g=>g.hidden).length,ids.length);
+assert.equal(beforeMesh.faces.length-hiddenMesh.faces.length,ids.length*72);
+assert.equal(baseCap.faces.length,hiddenMesh.faces.filter(f=>f.materialIndex===1).length);
+groomOperation(groomRecipe,ids,'restore');assert(generateGuides(scalp,groomRecipe).every(g=>!g.hidden));
+groomOperation(groomRecipe,ids,'cut',60);groomOperation(groomRecipe,ids,'smooth',100);
+const cut=generateGuides(scalp,groomRecipe),length=pts=>pts.slice(1).reduce((sum,p,i)=>sum+p.distanceTo(pts[i]),0);
+for(const id of ids){const a=groomed.find(g=>g.id===id),b=cut.find(g=>g.id===id);assert(length(b.points)<length(a.points)*.79);assert(b.points[0].distanceTo(a.points[0])<1e-9);}
+groomOperation(groomRecipe,ids,'reset');assert.deepEqual(groomRecipe.guides,{});
+assert(groomRecipe.coverage.every(v=>v===100)&&!hasExtendedGrowth(groomRecipe));
+console.log('Groom: ear tuck, isolated selection, preserved roots, hidden geometry, restore, cut, smooth, recipe round-trip passed');
+
+const broadRecipe=hairPreset('loose'),broadIds=original.filter(g=>['Fringe','Left','Right'].includes(g.region)).map(g=>g.id);
+groomOperation(broadRecipe,broadIds,'tuck');
+for(const g of generateGuides(scalp,broadRecipe).filter(g=>broadIds.includes(g.id))){
+ for(let i=2;i<g.points.length;i++){
+  const a=g.points[i].clone().sub(g.points[i-1]),b=g.points[i-1].clone().sub(g.points[i-2]);
+  assert(a.angleTo(b)<70*Math.PI/180,'Tuck creates a sharp reversal at '+g.id);
+ }
+}
+console.log('Wide front-and-side tuck: no sharp guide reversals');
