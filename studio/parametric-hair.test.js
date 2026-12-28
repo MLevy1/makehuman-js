@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,NX,NY} from './parametric-hair.js';
+import {hairPreset,normalizeHairRecipe,normalizeParametricHair,createScalp,scalpCoords,hairlineAngle,generateGuides,generateHairGeometry,paintCoverage,partGap,scalpPartAlpha,growthFlow,growthBoundary,growthPaintLimit,hasExtendedGrowth,GROWTH_NX,GROWTH_NY,NX,NY} from './parametric-hair.js';
 const json=JSON.parse(fs.readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));delete json.materials;
 const model=new THREE.JSONLoader().parse(json).geometry;
 const scalp=createScalp(model),r=hairPreset(),guides=generateGuides(scalp,r),g=generateHairGeometry(scalp,r,guides);
@@ -186,3 +186,31 @@ for(const preset of ['ponytail','lowbun','highbun','braid','doublebraid']){
  }
 }
 console.log('Gathered edge: no random strands and no temple/ear ribbon overhang passed');
+
+// Painting outside the original cap must add actual scalp geometry and
+// new root IDs, without moving any pre-existing roots or the opposite side.
+for(const preset of ['ponytail','lowbun','braid','loose','straight']){
+ const recipe=hairPreset(preset),before=generateGuides(scalp,recipe);
+ const old={...recipe};delete old.growth;
+ assert.equal(growthBoundary(Math.PI,old),1);
+ assert.equal(normalizeHairRecipe(old).growth.length,GROWTH_NX*GROWTH_NY);
+ assert(recipe.growth.every(x=>x===0));
+ const v=Math.min(1.14,growthPaintLimit(Math.PI,recipe)-.02);
+ paintCoverage(recipe,.5,v,.1,100);
+ assert(hasExtendedGrowth(recipe)&&growthBoundary(Math.PI,recipe)>1.10);
+ assert.equal(growthBoundary(0,recipe),1);
+ assert(recipe.coverage.every(x=>x===100));
+ const after=generateGuides(scalp,recipe);
+ const extras=after.filter(g=>g.root&&scalpCoords(scalp,g.root,recipe).v>1.02);
+ assert(extras.length>0,preset+' no new roots');
+ for(const guide of before.filter(g=>g.root)){const match=after.find(g=>g.id===guide.id);assert(match&&match.root.distanceTo(guide.root)<1e-9,'Original root moved');}
+ const geo=generateHairGeometry(scalp,recipe,after);
+ const added=geo.faces.filter(f=>f.materialIndex===1&&[f.a,f.b,f.c].every(i=>scalpCoords(scalp,geo.vertices[i],recipe).v>1.02));
+ assert(added.length>0,preset+' missing new underlayer');
+ assert.deepEqual(normalizeHairRecipe(JSON.parse(JSON.stringify(recipe))).growth,recipe.growth);
+ paintCoverage(recipe,.5,v,.23,0);
+ assert(!hasExtendedGrowth(recipe),'Extended growth was not erased');
+ assert.equal(growthBoundary(Math.PI,recipe),1);
+ console.log(preset, extras.length,'new roots',added.length,'extended scalp triangles');
+}
+console.log('Outside-hairline growth: local nape geometry, deterministic roots, recipe persistence, old recipe compatibility and erase passed');
