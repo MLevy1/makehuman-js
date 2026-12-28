@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {attachViewportGestures} from './viewport-gestures.js';
 import {Human} from '../../src/js/human/human.js';
 import resources from 'makehuman-data/public/data/resources.json';
 import {ALIGNED_SKIN} from '../skin-alignment.mjs';
@@ -6,7 +7,7 @@ import {AssetLibrary,recordId,localSkinMaterial} from '../asset-library.js';
 import {readRecovery} from '../project-recovery.js';
 import {hairPreset,normalizeHairRecipe,createScalp,generateGuides,generateHairGeometry,createHairMesh,disposeHair,scalpCoords,paintCoverage,sideDefaults,REGIONS,HAIR_HANDOFF,HAIR_SOURCE} from '../parametric-hair.js';
 const $=id=>document.getElementById(id),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),status=t=>$('status').textContent=t;
-let human,body,eye,scalp,mesh,guideLines,selectedLine,mask,scene,camera,renderer,project,recipe=hairPreset(),guides=[],ready=false,mode='orbit',region='Crown',editSide='Both',selected=null,paint=0,brushRadius=.095,undo=[],timer,saveTimer,theta=.4,phi=0,distance=8,target=new THREE.Vector3();
+let gestures,human,body,eye,scalp,mesh,guideLines,selectedLine,mask,scene,camera,renderer,project,recipe=hairPreset(),guides=[],ready=false,mode='orbit',region='Crown',editSide='Both',selected=null,paint=0,brushRadius=.095,undo=[],timer,saveTimer,theta=.4,phi=0,distance=8,target=new THREE.Vector3();
 const library=new AssetLibrary(),DRAFT='hair-studio-draft-v1';
 function source(){try{const raw=new URLSearchParams(location.search).has('current')&&sessionStorage.getItem(HAIR_SOURCE);if(raw){return JSON.parse(raw);}return readRecovery(localStorage);}catch{return null;}}
 const fallback=()=>({format:'character-studio-1',name:'Default character',skin:ALIGNED_SKIN,modifiers:{'macrodetails/Gender':0},proxies:[]});
@@ -32,28 +33,44 @@ function sync(){ $('preset').value=recipe.preset||'loose';$('name').value=recipe
  controls('shape-controls',shape,recipe,changed);controls('coverage-controls',[['hairline','Hairline height',-20,20,1,'°'],...(tied?[['edgeSoftness','Hairline softness',0,100,1,'%']]:[])],recipe,changed);$('side-panel').hidden=!tied;if(tied)syncSides();controls('strand-controls',[['density','Density',10,100,1,'%'],['cardWidth','Card width',5,30,1,' mm'],['highlights','Highlights',0,100,1,'%']],recipe,changed);controls('region-controls',tied?regionFields.filter(f=>['density','volume','sweep'].includes(f[0])):regionFields,recipe.regions[region],changed);guideControls();}
 function cameraUpdate(){const c=Math.cos(phi);camera.position.copy(target).add(new THREE.Vector3(Math.sin(theta)*c,Math.sin(phi),Math.cos(theta)*c).multiplyScalar(distance));camera.lookAt(target);camera.updateMatrixWorld(true);}
 function resize(){const v=$('viewport');if(!renderer||!v.clientWidth||!v.clientHeight)return;camera.aspect=v.clientWidth/v.clientHeight;camera.updateProjectionMatrix();renderer.setSize(v.clientWidth,v.clientHeight);cameraUpdate();}
-function fit(){if(!scalp)return;let extent=Math.min(4.8,Math.max(2.9,recipe.length/10+1.25));target.copy(scalp.center);
+function fit(){gestures?.reset();if(!scalp)return;let extent=Math.min(4.8,Math.max(2.9,recipe.length/10+1.25));target.copy(scalp.center);
  if(recipe.style!=='loose'&&mesh?.geometry.boundingBox){const b=mesh.geometry.boundingBox;extent=Math.max(3.0,b.max.y-b.min.y+1.0,b.max.x-b.min.x+.6,b.max.z-b.min.z+.6);target.y=Math.min(b.max.y-extent*.36,(b.max.y+b.min.y)*.5-.10);target.z=(b.max.z+b.min.z)*.5;}else target.y-=extent*.32;distance=extent/(2*Math.tan(camera.fov*Math.PI/360))/Math.min(1,camera.aspect)*1.26;cameraUpdate();}
 function removeLine(line){if(line){scene.remove(line);line.geometry.dispose();line.material.dispose();}}
 function lines(){removeLine(guideLines);removeLine(selectedLine);guideLines=selectedLine=null;const g=new THREE.Geometry();for(const guide of guides)for(let j=1;j<guide.points.length;j++)g.vertices.push(guide.points[j-1],guide.points[j]);guideLines=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x82d8c4,transparent:true,opacity:.46,depthTest:false}));scene.add(guideLines);
  const sel=guides.find(g=>g.id===selected);if(sel){const gg=new THREE.Geometry();gg.vertices=sel.points;selectedLine=new THREE.Line(gg,new THREE.LineBasicMaterial({color:0xffdc83,depthTest:false,linewidth:3}));selectedLine.renderOrder=10;scene.add(selectedLine);}visibility();}
 function visibility(){if(mesh)mesh.visible=mode!=='paint'&&$('show-hair').checked;if(mask)mask.visible=mode==='paint';if(guideLines)guideLines.visible=mode!=='paint'&&($('show-guides').checked||mode==='guide');if(selectedLine)selectedLine.visible=mode!=='paint';}
 function rebuild(){if(!scalp)return;clearTimeout(timer);timer=null;const r=createHairMesh(scalp,recipe);disposeHair(mesh);mesh=r.mesh;guides=r.guides;scene.add(mesh);
- if(mask){scene.remove(mask);mask.geometry.dispose();mask.material.dispose();}const g=generateHairGeometry(scalp,recipe,[]);for(const f of g.faces)f.materialIndex=0;mask=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x63d5bf,transparent:true,opacity:.46,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));scene.add(mask);lines();$('stats').textContent=guides.length+' guides · '+mesh.geometry.faces.length.toLocaleString()+' faces · '+Math.round(recipe.coverage.reduce((a,b)=>a+b,0)/recipe.coverage.length)+'% coverage · v0.21.4';status('Hair regenerated');}
+ if(mask){scene.remove(mask);mask.geometry.dispose();mask.material.dispose();}const g=generateHairGeometry(scalp,recipe,[]);for(const f of g.faces)f.materialIndex=0;mask=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x63d5bf,transparent:true,opacity:.46,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));scene.add(mask);lines();$('stats').textContent=guides.length+' guides · '+mesh.geometry.faces.length.toLocaleString()+' faces · '+Math.round(recipe.coverage.reduce((a,b)=>a+b,0)/recipe.coverage.length)+'% coverage · v0.21.5';status('Hair regenerated');}
 function changed(){if(!ready)return;clearTimeout(timer);timer=setTimeout(rebuild,100);saveLater();}
-function setMode(v){mode=v;document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===v));$('brush').hidden=true;if(v==='paint'){$('coverage-panel').open=true;document.querySelectorAll('[data-paint]').forEach(b=>b.classList.toggle('active',Number(b.dataset.paint)===paint));}if(v==='guide')$('guide-panel').open=true;visibility();status(v==='paint'?'Drag on scalp to '+(paint?'add':'erase')+' coverage':v==='guide'?'Tap a guide to adjust a lock':'Drag to orbit · pinch to zoom');}
+function setMode(v){gestures?.reset();mode=v;document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===v);b.setAttribute('aria-pressed',String(b.dataset.mode===v));});$('brush').hidden=true;if(v==='paint'){$('coverage-panel').open=true;document.querySelectorAll('[data-paint]').forEach(b=>b.classList.toggle('active',Number(b.dataset.paint)===paint));}if(v==='guide')$('guide-panel').open=true;visibility();status(v==='paint'?'Drag on scalp to '+(paint?'add':'erase')+' coverage':v==='guide'?'Tap a guide to adjust a lock':v==='pan'?'Drag to pan · pinch to zoom':'Drag to orbit · two-finger pan / pinch');}
 function hit(e){const rect=renderer.domElement.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*2-1,y=1-(e.clientY-rect.top)/rect.height*2,ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(x,y),camera);return ray.intersectObject(body,false)[0]?.point;}
 function stamp(e){const p=hit(e);if(!p)return;const c=scalpCoords(scalp,p,recipe);if(c.v>1.08||c.v<0)return;paintCoverage(recipe,c.u,c.v,brushRadius,paint);changed();const b=$('brush'),r=renderer.domElement.getBoundingClientRect();b.style.left=e.clientX-r.left+'px';b.style.top=e.clientY-r.top+'px';b.style.width=b.style.height=Math.max(24,brushRadius*r.height*.75)+'px';b.hidden=false;}
 function pick(e){const r=renderer.domElement.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=24*24,id=null;for(const g of guides)for(const p of g.points){const n=p.clone().project(camera),d=((n.x*.5+.5)*r.width-x)**2+((.5-n.y*.5)*r.height-y)**2+Math.max(0,(n.z-.9))*35;if(d<best){best=d;id=g.id;}}selected=id;guideControls();lines();if(id)status('Selected '+id);}
 function setup(){
  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(35,1,.1,100);scene.add(new THREE.HemisphereLight(0xffffff,0x7b8491,.65));for(const [x,y,z,i] of [[4,14,9,.48],[-8,10,7,.22],[5,14,-10,.36]]){const l=new THREE.DirectionalLight(0xffffff,i);l.position.set(x,y,z);scene.add(l);}
  renderer=new THREE.WebGLRenderer({antialias:true});renderer.setClearColor(0x272d36);renderer.setPixelRatio(Math.min(1.75,window.devicePixelRatio||1));$('viewport').appendChild(renderer.domElement);new ResizeObserver(resize).observe($('viewport'));resize();
- const cv=renderer.domElement,pointers=new Map();let pinch=false;
- cv.addEventListener('pointerdown',e=>{if(!ready)return;cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size>1){pinch=true;return;}if(mode==='paint'){undo.push(recipe.coverage.slice());if(undo.length>20)undo.shift();stamp(e);}else if(mode==='guide')pick(e);});
- cv.addEventListener('pointermove',e=>{const old=pointers.get(e.pointerId);if(!old)return;const before=[...pointers.values()];pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});const after=[...pointers.values()];if(after.length===2){const d=a=>Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);distance=clamp(distance*Math.max(1,d(before))/Math.max(1,d(after)),1,40);cameraUpdate();}else if(!pinch&&mode==='orbit'){theta-=(e.clientX-old.x)*.009;phi=clamp(phi+(e.clientY-old.y)*.009,-1.45,1.45);cameraUpdate();}else if(!pinch&&mode==='paint')stamp(e);});
- for(const event of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(event,e=>{pointers.delete(e.pointerId);if(!pointers.size){pinch=false;$('brush').hidden=true;if(mode==='paint'&&timer)rebuild();}});
- cv.addEventListener('wheel',e=>{e.preventDefault();distance=clamp(distance*Math.exp(e.deltaY*.0015),1,40);cameraUpdate();},{passive:false});
- document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{theta=Number(b.dataset.view);phi=0;cameraUpdate();});$('top').onclick=()=>{phi=1.43;cameraUpdate();};$('fit').onclick=fit;$('zoomin').onclick=()=>{distance*=.8;cameraUpdate();};$('zoomout').onclick=()=>{distance*=1.25;cameraUpdate();};
+ const cv=renderer.domElement;
+ const cameraZoom=factor=>{distance=clamp(distance*factor,1,40);cameraUpdate();};
+ const cameraPan=(dx,dy)=>{
+  const scale=2*distance*Math.tan(camera.fov*Math.PI/360)/Math.max(1,cv.clientHeight);
+  const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
+  const up=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+  target.addScaledVector(right,-dx*scale).addScaledVector(up,dy*scale);cameraUpdate();
+ };
+ gestures=attachViewportGestures(cv,{
+  getMode:()=>mode,isReady:()=>ready,
+  orbit:(dx,dy)=>{theta-=dx*.009;phi=clamp(phi+dy*.009,-1.45,1.45);cameraUpdate();},
+  pan:cameraPan,zoom:cameraZoom,
+  paintStart:e=>{undo.push(recipe.coverage.slice());if(undo.length>20)undo.shift();stamp(e);},
+  paintMove:stamp,paintEnd:()=>{if(timer)rebuild();},pick,
+  end:()=>{$('brush').hidden=true;}
+ });
+ cv.addEventListener('wheel',e=>{e.preventDefault();cameraZoom(Math.exp(e.deltaY*.0015));},{passive:false});
+ cv.addEventListener('webglcontextlost',e=>{e.preventDefault();gestures.reset();status('Graphics interrupted · waiting for recovery');});
+ cv.addEventListener('webglcontextrestored',()=>{gestures.reset();cameraUpdate();status('Graphics restored · drag to navigate');});
+ document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{gestures.reset();theta=Number(b.dataset.view);phi=0;cameraUpdate();});
+ $('top').onclick=()=>{gestures.reset();phi=1.43;cameraUpdate();};$('fit').onclick=fit;
+ $('zoomin').onclick=()=>{gestures.reset();cameraZoom(.8);};$('zoomout').onclick=()=>{gestures.reset();cameraZoom(1.25);};
  document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));document.querySelectorAll('[data-paint]').forEach(b=>b.onclick=()=>{paint=Number(b.dataset.paint);document.querySelectorAll('[data-paint]').forEach(x=>x.classList.toggle('active',x===b));setMode('paint');});
  $('show-hair').onchange=$('show-guides').onchange=visibility;
  for(const r of REGIONS){const o=document.createElement('option');o.textContent=o.value=r;$('region').append(o);}$('region').onchange=()=>{region=$('region').value;sync();};
