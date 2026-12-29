@@ -54,12 +54,14 @@ export function palette(points,k=5){
  const total=points.reduce((a,p)=>a+p.w,0);return groups.map((g,i)=>({color:cs[i],fraction:g.reduce((a,p)=>a+p.w,0)/total})).filter(p=>p.fraction>.005).sort((a,b)=>b.fraction-a.fraction);
 }
 export function fitColor(color,family,strength){const pool=(families[family]||[]).map(rgb);if(!pool.length)return color;const target=lab(color);pool.sort((a,b)=>dist(lab(a),target)-dist(lab(b),target));const close=pool.slice(0,3),prior=mean(close,close.map(c=>1/(dist(lab(c),target)+.001)));const mix=clamp(strength/100)*.65;return color.map((v,i)=>v*(1-mix)+prior[i]*mix);}
-export function profiles(photos,strength=35){
+export function profiles(photos,strength=35,calibration=null){
  const groups=new Map();
- for(const photo of photos)for(const s of photo.samples.filter(s=>s.kind==='subject'&&s.pixels.length)){const key=s.family+' / '+s.region.trim().toLowerCase();if(!groups.has(key))groups.set(key,[]);const cal=calibrate(photo.samples,photo.manual,s.lighting),valid=robust(s.pixels);if(valid.length)groups.get(key).push({photo,s,cal,valid:valid.map(c=>correct(c,cal.gain))});}
+ for(const photo of photos)for(const s of photo.samples.filter(s=>s.kind==='subject'&&s.pixels.length)){const key=s.family+' / '+s.region.trim().toLowerCase();if(!groups.has(key))groups.set(key,[]);const cal=calibration?calibration(photo,s.lighting):calibrate(photo.samples,photo.manual,s.lighting),valid=robust(s.pixels);if(valid.length)groups.get(key).push({photo,s,cal,valid:valid.map(c=>correct(c,cal.gain))});}
  return [...groups.values()].map(entries=>{const {family,region}=entries[0].s;const counts=new Map();for(const e of entries)counts.set(e.photo.id,(counts.get(e.photo.id)||0)+1);const med=center(entries.map(e=>center(e.valid))),ml=lab(med);
- const points=entries.flatMap(e=>{const agreement=1/(1+dist(lab(center(e.valid)),ml)*12);const quality=(.45+.55*Math.min(1,e.cal.weight))*e.s.weight*agreement;return e.valid.map(c=>({c,w:quality/(e.valid.length*counts.get(e.photo.id))}))});const observed=palette(points);const fitted=observed.map(p=>({color:fitColor(p.color,family,strength),fraction:p.fraction}));const spread=Math.sqrt(entries.reduce((sum,e)=>sum+dist(lab(center(e.valid)),ml),0)/entries.length),n=counts.size;
+ const points=entries.flatMap(e=>{const agreement=1/(1+dist(lab(center(e.valid)),ml)*12);const quality=(.45+.55*Math.min(1,e.cal.weight))*e.s.weight*agreement*(e.s.lighting==='shade'&&!e.cal.absolute&&!e.cal.referenceLight?.35:1);return e.valid.map(c=>({c,w:quality/(e.valid.length*counts.get(e.photo.id))}))});const observed=palette(points);const fitted=observed.map(p=>({color:fitColor(p.color,family,strength),fraction:p.fraction}));const spread=Math.sqrt(entries.reduce((sum,e)=>sum+dist(lab(center(e.valid)),ml),0)/entries.length),n=counts.size;
  const confidence=n>=3&&entries.every(e=>e.cal.absoluteWeight>=.5)&&spread<.07?'Higher support':n>=2&&spread<.13?'Moderate support':'Limited support';
- return {family,region,photos:n,samples:entries.length,confidence,spread,observed,fitted,baseColor:mean(fitted.map(p=>p.color),fitted.map(p=>p.fraction))};
+ const direct=entries.filter(e=>e.s.lighting!=='shade'||e.cal.absolute||e.cal.referenceLight).length,absolute=entries.filter(e=>e.cal.absolute||e.cal.absoluteWeight>=.5).length,linked=entries.filter(e=>e.cal.linked).length;
+ return {family,region,photos:n,samples:entries.length,confidence,spread,direct,absolute,linked,observed,fitted,baseColor:mean(fitted.map(p=>p.color),fitted.map(p=>p.fraction))};
  });
 }
+

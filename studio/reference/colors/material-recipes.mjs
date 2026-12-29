@@ -1,6 +1,6 @@
 // Procedural albedo hypotheses, not measurements of tissue or material chemistry.
 // Oklab offsets keep color structure linked to the fitted base tone.
-import {lab,clamp,hex,correct} from './core.mjs?v=13';
+import {lab,clamp,hex,correct} from './core.mjs?v=14';
 export function fromLab([L,a,b]){
  const ll=(L+.3963377774*a+.2158037573*b)**3,mm=(L-.1055613458*a-.0638541728*b)**3,ss=(L-.0894841775*a-1.2914855480*b)**3;
  return [4.0767416621*ll-3.3077115913*mm+.2309699292*ss,-1.2684380046*ll+2.6097574011*mm-.3413193965*ss,-.0041960863*ll-.7034186147*mm+1.7076147010*ss];
@@ -71,3 +71,4 @@ export function previewPixels(p,w=220,h=104){
  }
  return out;
 }
+

@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import {packTargets} from '../src/js/human/target-runs.mjs';
 import {repairHighPolyEyes} from './fix-eye-uv.mjs';
 import {generateExemplars} from './reference/colors/generate-exemplars.mjs';
+import THREE from 'three';
+import {createSkinMasks,skinRegions} from './skin-tone.js';
 import {generateAlignedSkin} from './generate-aligned-skin.mjs';
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');
@@ -30,7 +32,8 @@ await writeFile(join(refDir,refStyleName),refStyle);
 const refHTML=await readFile(join(dir,'reference','index.html'),'utf8');
 await writeFile(join(refDir,'index.html'),refHTML.replace('./reference.js','./'+refName).replace('./reference.css','./'+refStyleName));
 const colorDir=join(refDir,'colors');await mkdir(colorDir,{recursive:true});
-for(const file of ['index.html','app.mjs','core.mjs','material-recipes.mjs'])await cp(join(dir,'reference','colors',file),join(colorDir,file));
+for(const file of ['index.html','app.mjs','core.mjs','material-recipes.mjs','joint-light.mjs','skin-synthesis.mjs'])await cp(join(dir,'reference','colors',file),join(colorDir,file));
+await build({entryPoints:[join(dir,'reference','colors','skin-bridge.mjs')],bundle:true,format:'esm',target:'safari15',outfile:join(colorDir,'skin-bridge.js'),nodePaths:[modules],minify:true});
 const hairDir=join(dist,'hair');await mkdir(hairDir,{recursive:true});
 await build({entryPoints:[join(dir,'hair','hair-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(hairDir,'hair.js'),nodePaths:[modules],minify:true});
 const hairName='hair-'+hash(await readFile(join(hairDir,'hair.js')))+'.js';await rename(join(hairDir,'hair.js'),join(hairDir,hairName));
@@ -53,7 +56,13 @@ await writeFile(join(dist,'data','targets','targets.runs.bin'),new Uint8Array(ru
 console.log('Lossless reference targets:',(dense.byteLength/1e6).toFixed(1),'MB →',(runs.byteLength/1e6).toFixed(1),'MB');
 await generateExemplars(join(dist,'data','skins'),join(colorDir,'skin-exemplars.json'));
 await generateAlignedSkin(join(dist,'data','skins'));
+const maskGeom=new THREE.JSONLoader().parse({...model,materials:[]}).geometry;
+const masks=createSkinMasks(maskGeom);
+if(!masks.masks[0].some(v=>v>100)||!masks.masks[2].some(v=>v>100))throw Error('Missing body skin mask');
+await writeFile(join(colorDir,'skin-masks-v14.bin'),Buffer.concat(masks.masks.map(m=>Buffer.from(m))));
+await writeFile(join(colorDir,'skin-masks-v14.json'),JSON.stringify({size:masks.size,regions:skinRegions.map(([k])=>k)}));
 await writeFile(join(dist,'.nojekyll'),'');
 console.log('Character Studio ready in studio/dist:',appName,styleName);
+
 
 

@@ -162,13 +162,21 @@ async function bake(){status('Baking visible surface layers…');await new Promi
 async function skinFiles(){const png=new Uint8Array(await (await bake()).arrayBuffer()),name=fileName()+'-surface-skin';return new Map([['skins/'+name+'.mhmat',strToU8('name '+name+'\ndiffuseColor 1 1 1\ndiffuseTexture '+name+'.png\n')],['skins/'+name+'.png',png]]);}
 async function start(){
  setupScene();setupControls();setBusy(true);let saved;await openSurfaceDB();try{saved=parseGroom(await readSaved());}catch{}
- const current=currentShape();if(saved){try{await loadImages(saved.regions);regions=saved.regions;selected=saved.selected;}catch(e){console.warn(e);regions=saved.regions;selected=saved.selected;}}const initial=(new URLSearchParams(location.search).has('current')?current:null)||saved?.shape||current||defaultShape();
+ const current=currentShape();let referenceSkin=null;if(new URLSearchParams(location.search).has('referenceSkin'))try{const r=JSON.parse(sessionStorage.getItem('reference-skin-handoff-v1')||'null');if(r&&recordId(r.skin))referenceSkin=r;}catch{}if(saved){try{await loadImages(saved.regions);regions=saved.regions;selected=saved.selected;}catch(e){console.warn(e);regions=saved.regions;selected=saved.selected;}}let initial=(new URLSearchParams(location.search).has('current')?current:null)||saved?.shape||current||defaultShape();
  try{await library.open();}catch{}
+ if(referenceSkin){
+  const installed=await library.get(recordId(referenceSkin.skin));
+  if(installed&&(!saved||confirm('Apply the generated reference skin to the current Surface Studio project? Existing surface layers will remain editable. The original skin asset remains available.'))){
+   initial={...initial,skin:referenceSkin.skin,skinTone:undefined,bodyHair:undefined};
+  }else referenceSkin=null;
+  sessionStorage.removeItem('reference-skin-handoff-v1');
+ }
  human=new Human({...resources,defaultSkin:ALIGNED_SKIN,baseUrl:'../data/'});await human.loadModel();painter=new BodyHairPainter(human.mesh.geometry);scene.add(human);camera.position.set(0,10,40);camera.lookAt(new THREE.Vector3(0,10,0));renderer.render(scene,camera);await human.loadTargets('../data/targets/targets.runs.bin');
  // Render once to initialize the engine's geometry buffer, then remove its
  // scene object; the editor uses a static, unposed body-only surface.
- scene.remove(human);await loadShape(initial);ready=true;$('loading').hidden=true;setBusy(false);status('Ready · add or edit a surface layer');scheduleSave();
+ scene.remove(human);await loadShape(initial);ready=true;$('loading').hidden=true;setBusy(false);status(referenceSkin?'Reference skin installed as the base · existing layers retained':'Ready · add or edit a surface layer');scheduleSave();
 }
 window.addEventListener('pagehide',()=>{clearTimeout(saveTimer);saveLocal();});document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(saveTimer);saveLocal();}});
 start().catch(e=>{console.error(e);$('loading').textContent='Unable to load: '+e.message;status('Loading failed');});
+
 
