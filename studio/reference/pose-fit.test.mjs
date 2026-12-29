@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import THREE from 'three';
-import {createPoseRig,zeroPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition} from './pose-fit.js';
+import {createPoseRig,zeroPose,relaxedStandingPose,posedPoints,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition} from './pose-fit.js';
 import {projectPoint,fitCamera,defaultCamera,basis,fitCameraOffset} from './camera-fit.js';
 
 // Test the actual MakeHuman joint hierarchy rather than a simplified stick figure.
@@ -195,3 +195,29 @@ const axesPlaced=landmarkAxes(rig,placedResult.pose,'l-wrist',placement);
 for(const a of axesPlaced)assert(Math.abs(Math.hypot(...a)-1)<1e-8);
 assert(Math.abs(axesPlaced[0].reduce((sum,a,i)=>sum+a*axesPlaced[1][i],0))<1e-8);
 console.log('Rigid scene placement, renderer coordinate equivalence, rotated-world IK and local basis passed.');
+
+// Both hinges must reach straight from the real, already bent rest mesh.
+for(const side of ['L','R']){
+ const key=side.toLowerCase()+'-';
+ for(const [j,a,b,c] of [['lowerarm01','shoulder','elbow','wrist'],['lowerleg01','hip','knee','ankle']]){
+  const start=zeroPose(rig),idx=rig.params.findIndex(p=>p.joint===j+'.'+side);
+  const angle=pts=>new THREE.Vector3(...pts[key+b]).sub(new THREE.Vector3(...pts[key+a])).angleTo(new THREE.Vector3(...pts[key+c]).sub(new THREE.Vector3(...pts[key+b])))*180/Math.PI;
+  const bend=angle(posedPoints(rig,start));start[idx]=-bend;
+  assert(start[idx]>=rig.params[idx].min && start[idx]<=rig.params[idx].max);
+  assert(angle(posedPoints(rig,start))<.001,j+' full extension');
+ }
+}
+const relaxed=relaxedStandingPose(rig),standing=posedPoints(rig,relaxed);
+assert(relaxed.every((v,i)=>v>=rig.params[i].min&&v<=rig.params[i].max));
+for(const s of ['l','r']){
+ const arm=new THREE.Vector3(...standing[s+'-elbow']).sub(new THREE.Vector3(...standing[s+'-shoulder'])).normalize();
+ const fore=new THREE.Vector3(...standing[s+'-wrist']).sub(new THREE.Vector3(...standing[s+'-elbow'])).normalize();
+ const thigh=new THREE.Vector3(...standing[s+'-knee']).sub(new THREE.Vector3(...standing[s+'-hip'])).normalize();
+ const shin=new THREE.Vector3(...standing[s+'-ankle']).sub(new THREE.Vector3(...standing[s+'-knee'])).normalize();
+ console.log('Relaxed '+s,arm.toArray(),fore.toArray(),thigh.toArray(),shin.toArray());
+ assert(arm.y<-.98&&fore.y<-.96&&thigh.y<-.98&&shin.y<-.98);
+ assert(arm.angleTo(fore)*180/Math.PI<20);
+ assert(thigh.angleTo(shin)*180/Math.PI<15);
+}
+assert(Math.abs(Math.min(standing['l-ankle'][1],standing['r-ankle'][1])-Math.min(neutral['l-ankle'][1],neutral['r-ankle'][1]))<1e-8);
+console.log('Standing preset and straight elbow/knee range passed.');

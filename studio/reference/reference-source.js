@@ -15,7 +15,7 @@ import {ALIGNED_SKIN} from '../skin-alignment.mjs';
 import {defaultBodyHair} from '../body-hair.js';
 import {W,H,FLOOR,HEAD,pixelsPerDM,calibratedPhoto,toPhoto,toCanvas,validHeightPoints} from './calibration.js';
 import {defaultCamera,baseYaw,basis,projectPoint,fitCamera,rmsError,residuals,cameraLimits,perspectiveDistance} from './camera-fit.js';
-import {createPoseRig,zeroPose,posedPoints,landmarkAxes,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition,isDraggable,twistParameter,fitGroundPose} from './pose-fit.js';
+import {createPoseRig,zeroPose,relaxedStandingPose,posedPoints,landmarkAxes,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition,isDraggable,twistParameter,fitGroundPose} from './pose-fit.js';
 import {sceneKeys,defaultGround,normalizeGround,sceneEvidence,sceneCost,fitSceneCamera,contactState} from './scene-fit.js';
 import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys,photoIdentity,newPhotoIdentity,writeJournal,readJournal,clearJournal,mergeRecovery,writeCharacterHandoff} from './workspace-storage.js';
 import {defaultViewport,viewportPoint,unviewportPoint,panViewport,zoomViewport,MIN_ZOOM,MAX_ZOOM} from './viewport-navigation.js';
@@ -938,6 +938,7 @@ function renderPosePanel(panel){
   const both=button(actions,'Fit camera & pose together',()=>fitReferencePose(r));both.id='fit-both';both.disabled=fit.disabled||locked(r,'camera');
   if(cameraPairs(r).length<4)actions.append(make('p','note','Automatic pose fitting needs four marked landmarks.'));button(actions,r.dragMode?'Stop dragging mesh':'Drag joints over photo',()=>setDragMode(r,!r.dragMode),r.dragMode?'selected':'');
  }
+ button(actions,'Relaxed standing pose',()=>{if(locked(r,'pose')||!poseRig)return;saveJointUndo(r);r.pose=relaxedStandingPose(poseRig);r.fitResult=null;status('Relaxed standing pose · camera and shape unchanged');renderPanel();queue();}).disabled=!poseRig;
  panel.append(actions);
  const delta=make('div','camera-residual');delta.id='mark-deltas';const results=workflowGroup(panel,'Landmark fit errors');results.append(delta);const count=make('span','sr-only');count.id='fit-count';panel.append(count);
  const ground=workflowGroup(panel,'Ground plane & planted feet');const groundBody=make('div');renderGroundControls(groundBody,r);ground.append(groundBody);

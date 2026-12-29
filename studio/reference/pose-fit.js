@@ -44,9 +44,12 @@ export function createPoseRig(mesh,midY,landmarks){
     axes=[flex,sideAxis,long];labels=['X · flexion','Z · abduction','Twist'];
     ranges=kind==='arm'?[[-50,165],[-45,110],[-90,90]]:[[-35,135],[-50,65],[-55,60]];
    }else if(kind==='elbow'||kind==='knee'){
-    const bend=(kind==='elbow'?arm.angleTo(fore):thigh.angleTo(shin))/D;
-    axes=[kind==='elbow'?flex:flex.clone().negate()];labels=['Flex'];
-    ranges=[[-Math.min(kind==='elbow'?20:8,bend+3),(kind==='elbow'?150:140)-Math.min(35,bend)]];
+    const proximal=kind==='elbow'?arm:thigh,distal=kind==='elbow'?fore:shin;
+    const bend=proximal.angleTo(distal)/D,hinge=proximal.clone().cross(distal);
+    // Angles are offsets from the actual bent rest skeleton, not from a
+    // straight limb. Use its bend plane so full extension really is straight.
+    axes=[hinge.lengthSq()>1e-8?hinge.normalize():(kind==='elbow'?flex:flex.clone().negate())];labels=['Flex'];
+    ranges=[[-bend-(kind==='elbow'?3:5),Math.max(0,(kind==='elbow'?150:140)-bend)]];
    }else if(kind==='forearm'||kind==='shin'){
     axes=[long];labels=['Twist'];ranges=[kind==='forearm'?[-85,85]:[-12,12]];
    }else if(kind==='wrist'){
@@ -103,6 +106,48 @@ function poseTransforms(rig,pose){
   else{positions.push(j.p.clone().sub(rig.joints[parent].p).applyQuaternion(rotations[parent]).add(positions[parent]));rotations.push(rotations[parent].clone().multiply(local));}
  }
  return {rotations,positions};
+}
+// A shape-independent starting pose for clothing and orthographic references.
+export function relaxedStandingPose(rig){
+ const pose=zeroPose(rig),byName=new Map(rig.joints.map((j,i)=>[j.name,i]));
+ const position=(trans,name)=>trans.positions[byName.get(name)];
+ const direction=(trans,a,b)=>position(trans,b).clone().sub(position(trans,a)).normalize();
+ // Optimize small, independent chains, preserving the existing bone lengths.
+ function adjust(names,score){
+  const indices=names.flatMap(n=>rig.joints[byName.get(n)]?.params||[]);
+  let best=score(poseTransforms(rig,pose));
+  for(const step of [30,15,7,3,1,.3])for(let sweep=0;sweep<5;sweep++){
+   let changed=false;
+   for(const i of indices){
+    const p=rig.params[i],value=pose[i];let chosen=value;
+    for(const sign of [-1,1]){
+     pose[i]=clamp(value+step*sign,p.min,p.max);
+     const trial=score(poseTransforms(rig,pose));
+     if(trial<best-1e-9){best=trial;chosen=pose[i];changed=true;}
+    }
+    pose[i]=chosen;
+   }
+   if(!changed)break;
+  }
+ }
+ for(const s of ['L','R']){
+  const side=s==='L'?1:-1,n=name=>name+'.'+s;
+  if(!['upperarm01','lowerarm01','wrist','upperleg01','lowerleg01','foot'].every(a=>byName.has(n(a))))continue;
+  const armTarget=new THREE.Vector3(side*.035,-1,-.07).normalize(),foreTarget=new THREE.Vector3(side*.015,-1,.14).normalize();
+  adjust([n('upperarm01'),n('lowerarm01')],t=>direction(t,n('upperarm01'),n('lowerarm01')).distanceToSquared(armTarget)+direction(t,n('lowerarm01'),n('wrist')).distanceToSquared(foreTarget));
+  const thighTarget=new THREE.Vector3(side*.035,-1,.04).normalize(),shinTarget=new THREE.Vector3(side*.015,-1,-.06).normalize();
+  adjust([n('upperleg01'),n('lowerleg01')],t=>direction(t,n('upperleg01'),n('lowerleg01')).distanceToSquared(thighTarget)+direction(t,n('lowerleg01'),n('foot')).distanceToSquared(shinTarget));
+  const footIndex=byName.get(n('foot'));
+  adjust([n('foot')],t=>1-Math.abs(t.rotations[footIndex].w));
+ }
+ // Preserve floor level as bent knees and splayed legs straighten.
+ const feet=['foot.L','foot.R'].filter(name=>byName.has(name));
+ if(feet.length){
+  const t=poseTransforms(rig,pose),delta=Math.min(...feet.map(n=>rig.joints[byName.get(n)].p.y))-Math.min(...feet.map(n=>position(t,n).y));
+  const y=rig.params.findIndex(p=>p.joint==='root'&&p.kind==='translation'&&p.axis.y===1);
+  if(y>=0)pose[y]=clamp(10*delta,rig.params[y].min,rig.params[y].max);
+ }
+ return pose;
 }
 export function posedPoints(rig,pose,placement=null,floor=0){
  const {rotations,positions}=poseTransforms(rig,pose);
