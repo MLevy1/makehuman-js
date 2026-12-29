@@ -931,7 +931,7 @@ async function exportCharacter(name,rigged,keepCovered,includeExpressions){
 }
 function projectSnapshot(){return {format:'character-studio-1',name:currentProjectName,referenceSetId:referenceComparison?.snapshotId()||null,symmetry:symmetryEnabled,skin,pose,expressions:expressionState,expressionLinked,hairColor,bodyHair,skinTone,materials:Object.fromEntries(materialSettings),hairFit:Object.fromEntries(hairSettings),parametricHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig()};}
 async function restoreProject(j){if(!j||j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(recordId(j.skin)&&!isImportedSkin(j.skin))missing.push(j.skin);const incomingMaterials=new Map(Object.entries(j.materials||{}).filter(([k])=>k==='body'||validAsset(k)).map(([k,v])=>[k,normalizeMaterial(v)]));for(const v of incomingMaterials.values())if(v.materialId&&library.records.get(v.materialId)?.kind!=='material')missing.push(v.materialId);if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');clearMaterialSettings();parametricHair=null;disposeHair(human.parametricHairMesh);human.parametricHairMesh=null;generatedRecipe=null;symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);skinTone=normalizeSkinTone(j.skinTone);await changeSkin(validSkin(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);hairSettings=normalizeHairSettings(j.hairFit,k=>validAsset(k)&&isHair(k));layerEntries=[];materialSettings=incomingMaterials;await refreshBodyReference();applySkinFinish();for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';expressionState=faceWeights(j.expressions,faceUnits);expressionLinked=j.expressionLinked!==false;expressionPreset=Object.keys(expressionState).length?'Custom':'Neutral';expressionStrength=1;parametricHair=normalizeParametricHair(j.parametricHair);setPreviewPose(pose);flush();await referenceComparison?.restoreProject(j);}
-async function openAnyProject(j){if(j?.format===REFERENCE_FORMAT){await restoreProject(j.character);await referenceComparison.openWorkspace(j);return;}await restoreProject(j);}
+async function openAnyProject(j){if(j?.format===REFERENCE_FORMAT){await restoreProject(j.character);return await referenceComparison.openWorkspace(j);}await restoreProject(j);}
 function updateRecoveryUI(message,detail=''){$('recovery-status').textContent=message;$('recovery-status').title=detail;$('retry-recovery').hidden=$('replace-recovery').hidden=!recoveryBlocked;}
 function saveRecovery(){
  clearTimeout(recoveryTimer);recoveryTimer=0;if(!recoveryReady||!loaded||recoveryBlocked||busy)return;
@@ -977,8 +977,8 @@ async function start(){
  let recovered=await recoverPrevious(),referenceTransferred=false;
  if(new URLSearchParams(location.search).has('reference')){
   try{const db=await openReferenceRecovery();try{const incoming=await readCharacterHandoff(db);if(!incoming)throw Error('No pending Reference Studio transfer. Return to Reference Studio and choose Send to Character Studio.');
-   await openAnyProject(incoming);currentProjectName='reference-character';recoveryBlocked=false;recovered=true;current='build';
-   referenceTransferred=true;
+   const photosOK=await openAnyProject(incoming);currentProjectName='reference-character';recoveryBlocked=false;recovered=true;current='build';
+   referenceTransferred=photosOK!==false;if(!referenceTransferred){history.replaceState(null,'',location.pathname);updateRecoveryUI('Character transferred · photos could not open','Return to Reference Studio and resend, or open original photos.');}
   }finally{db.close();}}catch(e){console.error(e);updateRecoveryUI('Reference transfer failed',e.message);recoveryBlocked=true;}
  }
 
@@ -996,7 +996,7 @@ async function start(){
  if(referenceTransferred){
   if(saveRecovery()){try{const db=await openReferenceRecovery();try{await clearCharacterHandoff(db);}finally{db.close();}history.replaceState(null,'',location.pathname);}catch(e){console.error(e);}}
   else updateRecoveryUI('Reference transfer loaded · save project to retain it');
- }else scheduleRecovery();
+ }else {saveRecovery();scheduleRecovery();}
  function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){hairSelectionView.frame(pose);renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
 }
 start().catch(fail);

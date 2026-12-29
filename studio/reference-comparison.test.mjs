@@ -26,3 +26,16 @@ test('portable character photos retain order, view, image bytes, rotation and fl
  assert.deepEqual(await portablePhotos([]),[]);
  await assert.rejects(portablePhotos([{name:'Bad',photo:'https://example.com/image.jpg'}]));
 });
+
+test('portable data URLs decode without fetch or object URLs; legacy Blob bytes retained',async()=>{
+ const {blobDataUrl,photoBlob}=await import('./reference/workspace-storage.js');
+ const originalFetch=globalThis.fetch;
+ try{globalThis.fetch=()=>{throw Error('network fetch must not be used for embedded photos');};
+  const src=await blobDataUrl(jpeg);assert.equal(src,'data:image/jpeg;base64,/9j/2Q==');
+  assert.equal(await blobDataUrl(src),src);
+  assert.deepEqual(await (await photoBlob(src)).arrayBuffer(),await jpeg.arrayBuffer());
+  const data={format:'reference-studio-1',views:{front:{photo:src,name:'Front.png'},back:{photo:jpeg,name:'Back.png'}}};
+  const photos=await workspacePhotos(data);assert.equal(photos[0].src,src);assert.equal(photos[1].src,src);
+  await assert.rejects(blobDataUrl(new Blob([],{type:'image/jpeg'})));
+ }finally{globalThis.fetch=originalFetch;}
+});

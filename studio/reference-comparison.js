@@ -8,24 +8,24 @@ export async function workspacePhotos(data){
  const photos=[];
  for(const key of viewKeys){
   const v=data.views[key];if(!v?.photo)continue;
-  photos.push({name:title(key)+(v.name?' · '+String(v.name).slice(0,100):''),key,blob:await photoBlob(v.photo),flip:!!v.flip,angle:Number.isFinite(v.angle)?clamp(v.angle,-180,180):0});
+  const name=title(key)+(v.name?' · '+String(v.name).slice(0,100):'');try{const src=await blobDataUrl(v.photo);photos.push({name,key,src,blob:await photoBlob(src),flip:!!v.flip,angle:Number.isFinite(v.angle)?clamp(v.angle,-180,180):0});}catch(e){photos.push({name,key,error:e.message});}
  }
- if(!photos.length)throw Error('No reference photographs in that workspace.');
+ if(!photos.length)throw Error('No reference photographs in that workspace.');if(photos.every(p=>p.error))throw Error('Could not read stored photo data. Reopen the workspace file or reload the original photos.');
  return photos;
 }
 export async function portablePhotos(items){
  if(!Array.isArray(items)||items.length>limit)throw Error('Invalid character reference photos');
- return Promise.all(items.map(async p=>({name:String(p.name||'Reference').slice(0,120),key:viewKeys.includes(p.key)?p.key:null,blob:await photoBlob(p.photo),flip:!!p.flip,angle:Number.isFinite(p.angle)?clamp(p.angle,-180,180):0})));
+ return Promise.all(items.map(async p=>{const src=await blobDataUrl(p.photo);return {name:String(p.name||'Reference').slice(0,120),key:viewKeys.includes(p.key)?p.key:null,src,blob:await photoBlob(src),flip:!!p.flip,angle:Number.isFinite(p.angle)?clamp(p.angle,-180,180):0};}));
 }
 export async function exportPortablePhotos(photos){
- return Promise.all(photos.map(async ({name,key,blob,flip,angle})=>({name,key,photo:await blobDataUrl(blob),flip,angle})));
+ return Promise.all(photos.map(async ({name,key,blob,src,flip,angle})=>({name,key,photo:src||await blobDataUrl(blob),flip,angle})));
 }
 export async function latestReferenceWorkspace(){
- const db=await openRecovery();try{const base=await readRecovery(db);let journal=null;try{journal=readJournal(localStorage);}catch{}return mergeRecovery(base,journal);}finally{db.close();}
+ const db=await openRecovery();try{const base=await readRecovery(db);let journal=null;try{journal=readJournal(localStorage);}catch{}const data=mergeRecovery(base,journal);if(data)for(const v of Object.values(data.views))if(v.photo)try{v.photo=await blobDataUrl(v.photo);}catch{}return data;}finally{db.close();}
 }
 export function setupReferenceComparison({onVisible,onView,onChange}){
  const toggle=$('compare-toggle'),stage=$('compare-stage'),pane=$('compare-pane'),actions=$('compare-actions'),picker=$('compare-files'),select=$('compare-photo'),area=$('compare-image-area'),image=$('compare-image'),info=$('compare-status');
- let photos=[],index=0,url=null,zoom=1,dx=0,dy=0,angle=0,request=0,working=false,visible=false,setId=null;
+ let photos=[],index=0,zoom=1,dx=0,dy=0,angle=0,request=0,working=false,visible=false,setId=null;
  const pointers=new Map();
  function message(s){info.textContent=s;}
  function buttons(){
@@ -39,9 +39,8 @@ export function setupReferenceComparison({onVisible,onView,onChange}){
  function reset(){zoom=1;dx=dy=0;angle=photos[index]?.angle||0;draw();}
  function selectPhoto(i){
   index=clamp(i,0,Math.max(0,photos.length-1));select.value=String(index);pointers.clear();
-  if(url){URL.revokeObjectURL(url);url=null;}
   image.hidden=!photos.length;$('compare-empty').hidden=!!photos.length;
-  if(photos.length){url=URL.createObjectURL(photos[index].blob);image.src=url;image.alt=photos[index].name;}else image.removeAttribute('src');
+  if(photos.length){image.src=photos[index].src;image.alt=photos[index].name;}else image.removeAttribute('src');
   reset();buttons();
  }
  function list(next){
@@ -61,20 +60,24 @@ export function setupReferenceComparison({onVisible,onView,onChange}){
   finally{working=false;buttons();}
  }
  async function validate(p){
-  const u=URL.createObjectURL(p.blob);
-  try{await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve();im.onerror=()=>reject(Error('Cannot read '+p.name));im.src=u;});return p;}
-  finally{URL.revokeObjectURL(u);}
+  if(p.error)throw Error(p.error);
+  const src=p.src||await blobDataUrl(p.photo||p.blob);
+  await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>im.naturalWidth?resolve():reject(Error('Empty image'));im.onerror=()=>reject(Error('Cannot decode '+p.name));im.src=src;});
+  return {...p,src};
  }
  async function install(items,label='References loaded',{persist=true,id=null,open=true}={}){
-  for(const p of items)await validate(p);
-  list(items);setId=items.length?(id||newPhotoIdentity()):null;if(open&&items.length)show(true);buttons();message(label);
-  if(persist){try{const db=await openRecovery();try{if(items.length)await writeComparison(db,{id:setId,photos:items});else await clearComparison(db);}finally{db.close();}}catch(e){message(label+' · local photo save unavailable; save project for backup');}}
+  const valid=[],failed=[];for(const p of items){try{valid.push(await validate(p));}catch(e){failed.push(p.name);console.error(e);}}
+  if(items.length&&!valid.length){show(true);throw Error('Unable to decode '+failed.join(', ')+'. Try opening the original photos or resend from Reference Studio v0.27.');}
+  list(valid);setId=valid.length?(id||newPhotoIdentity()):null;if(open&&valid.length)show(true);buttons();
+  if(failed.length)label+=' · '+failed.length+' unreadable photo(s): '+failed.join(', ');
+  message(label);
+  if(persist){try{const db=await openRecovery();try{if(valid.length)await writeComparison(db,{id:setId,photos:await exportPortablePhotos(valid)});else await clearComparison(db);}finally{db.close();}}catch(e){message(label+' · local photo save unavailable; save project for backup');}}
   onChange?.();
  }
  async function restoreProject(j){
-  if(Array.isArray(j.referencePhotos)){await install(await portablePhotos(j.referencePhotos),'Project reference photos restored');return;}
+  if(Array.isArray(j.referencePhotos)){try{await install(await portablePhotos(j.referencePhotos),'Project reference photos restored');}catch(e){list([]);setId=j.referenceSetId||null;buttons();show(true);message(e.message);}return;}
   if(j.referenceSetId){
-   try{const db=await openRecovery();let record;try{record=await readComparison(db);}finally{db.close();}
+   try{const db=await openRecovery();let record;try{record=await readComparison(db);if(record?.photos)for(const p of record.photos)try{p.src=await blobDataUrl(p.photo||p.blob);}catch(e){p.error=e.message;}}finally{db.close();}
     if(record?.id===j.referenceSetId&&Array.isArray(record.photos)){await install(record.photos,'Project reference photos restored',{persist:false,id:record.id});return;}
    }catch(e){console.error(e);}
    list([]);setId=j.referenceSetId;buttons();show(true);message('Project reference photos unavailable. Reopen the saved project or workspace, or clear references.');return;
@@ -86,9 +89,9 @@ export function setupReferenceComparison({onVisible,onView,onChange}){
  picker.onchange=()=>{const files=Array.from(picker.files||[]);picker.value='';if(!files.length)return;
   loadTask(async()=>{
    const json=files.filter(f=>/\.json$/i.test(f.name)||f.type==='application/json');
-   if(json.length){if(files.length!==1)throw Error('Open one workspace JSON at a time.');if(json[0].size>maxWorkspace)throw Error('Workspace exceeds 70 MB.');const data=JSON.parse(await json[0].text());const items=data.format==='character-studio-1'?await portablePhotos(data.referencePhotos||[]):await workspacePhotos(data);if(!items.length)throw Error('No reference photographs in that project.');for(const p of items)await validate(p);return {photos:items,label:'Loaded saved workspace · '+items.length+' photos'};}
+   if(json.length){if(files.length!==1)throw Error('Open one workspace JSON at a time.');if(json[0].size>maxWorkspace)throw Error('Workspace exceeds 70 MB.');const data=JSON.parse(await json[0].text());const items=data.format==='character-studio-1'?await portablePhotos(data.referencePhotos||[]):await workspacePhotos(data);if(!items.length)throw Error('No reference photographs in that project.');return {photos:items,label:'Loaded saved workspace · '+items.length+' photos'};}
    if(files.length>limit)throw Error('Choose up to '+limit+' photos at a time.');
-   const items=[];for(const f of files){if(f.size>maxImage)throw Error(f.name+' exceeds 16 MB.');items.push(await validate({name:f.name.slice(0,120),key:null,blob:f,flip:false,angle:0}));}
+   const items=[];for(const f of files){if(f.size>maxImage)throw Error(f.name+' exceeds 16 MB.');items.push({name:f.name.slice(0,120),key:null,blob:f,flip:false,angle:0});}
    return {photos:items,label:'Opened '+items.length+' local photo'+(items.length===1?'':'s')+' · character unchanged'};
   });
  };
@@ -107,5 +110,5 @@ export function setupReferenceComparison({onVisible,onView,onChange}){
  for(const evt of ['pointerup','pointercancel','lostpointercapture'])area.addEventListener(evt,e=>pointers.delete(e.pointerId));
  area.addEventListener('wheel',e=>{if(!photos.length)return;e.preventDefault();const r=area.getBoundingClientRect();zoomBy(Math.exp(-e.deltaY*.002),e.clientX-r.left,e.clientY-r.top);},{passive:false});
  list([]);
- return {restoreProject,openWorkspace:async data=>{const has=viewKeys.some(k=>data?.views?.[k]?.photo);await install(has?await workspacePhotos(data):[],'Reference workspace imported');},snapshotId:()=>setId,exportPhotos:()=>{if(setId&&!photos.length)throw Error('Reference photos are unavailable; reopen the original workspace or clear references first.');return exportPortablePhotos(photos);}};
+ return {restoreProject,openWorkspace:async data=>{const has=viewKeys.some(k=>data?.views?.[k]?.photo);try{await install(has?await workspacePhotos(data):[],'Reference workspace imported');return true;}catch(e){show(true);message(e.message);return false;}},snapshotId:()=>setId,exportPhotos:()=>{if(setId&&!photos.length)throw Error('Reference photos are unavailable; reopen the original workspace or clear references first.');return exportPortablePhotos(photos);}};
 }

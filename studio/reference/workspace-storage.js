@@ -32,13 +32,40 @@ export function parseProject(data){
  if(workspace&&(!data.views||typeof data.views!=='object'))throw Error('Workspace is missing its reference views');
  return {workspace,shape,data};
 }
-export function blobDataUrl(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsDataURL(blob);});}
-export async function photoBlob(value){
- if(value instanceof Blob){if(!value.type.startsWith('image/')||value.size>16*1024*1024)throw Error('Unsupported reference image');return value;}
- if(typeof value==='string'&&/^data:image\/(jpeg|png|webp);base64,/.test(value)&&value.length<23*1024*1024)return (await fetch(value)).blob();
- throw Error('Invalid embedded reference photo');
+// Store and display self-contained raster data rather than IndexedDB-backed
+// Blob URLs. WebKit can fail to decode a Blob read from another page.
+const imageDataPattern=/^data:image\/(jpeg|png|webp|gif|avif|bmp);base64,/i;
+const maxPhotoBytes=16*1024*1024;
+function validDataUrl(value){return typeof value==='string'&&imageDataPattern.test(value)&&value.length<23*1024*1024;}
+function dataUrlBytes(value){
+ if(!validDataUrl(value))throw Error('Invalid embedded reference photo');
+ const comma=value.indexOf(','),raw=atob(value.slice(comma+1));if(!raw.length||raw.length>maxPhotoBytes)throw Error('Empty or oversized reference photo');
+ const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+ return {bytes,type:value.slice(5,value.indexOf(';'))};
 }
-
+function imageMime(bytes,fallback){
+ if(bytes[0]===255&&bytes[1]===216)return 'image/jpeg';
+ if(bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71)return 'image/png';
+ if(String.fromCharCode(...bytes.subarray(0,4))==='RIFF'&&String.fromCharCode(...bytes.subarray(8,12))==='WEBP')return 'image/webp';
+ return /^image\/(jpeg|png|webp|gif|avif|bmp)$/i.test(fallback||'')?fallback:'';
+}
+export async function blobDataUrl(value){
+ if(typeof value==='string'){if(!validDataUrl(value))throw Error('Invalid embedded reference photo');return value;}
+ if(!(value instanceof Blob)||!value.size||value.size>maxPhotoBytes)throw Error('Empty or oversized reference photo');
+ try{
+  const bytes=new Uint8Array(await value.arrayBuffer());const type=imageMime(bytes,value.type);if(!bytes.length||!type)throw Error('Unsupported or empty image data');
+  let raw='';for(let i=0;i<bytes.length;i+=0x4000)raw+=String.fromCharCode(...bytes.subarray(i,i+0x4000));
+  return 'data:'+type+';base64,'+btoa(raw);
+ }catch(e){
+  // Older WebKit can read a File with FileReader even if arrayBuffer fails.
+  if(typeof FileReader==='undefined')throw e;
+  return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>validDataUrl(r.result)?resolve(r.result):reject(Error('Invalid image data'));r.onerror=()=>reject(r.error||e);r.readAsDataURL(value);});
+ }
+}
+export async function photoBlob(value){
+ if(value instanceof Blob){if(!value.type.startsWith('image/')||!value.size||value.size>maxPhotoBytes)throw Error('Unsupported reference image');return value;}
+ const {bytes,type}=dataUrlBytes(value);return new Blob([bytes],{type});
+}
 
 // A synchronous, photo-free journal protects edits made just before a reload.
 // Photos remain in IndexedDB; only join the journal to matching photo identities.

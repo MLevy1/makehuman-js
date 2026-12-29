@@ -236,14 +236,14 @@ function cancelHeight(r){
  }
 }
 function useLandmarks(r){cancelHeight(r);if(!r.floor&&!locked(r,'camera'))r.fitScale=true;setCameraMode('landmarks');}
-function decodeImage(blob){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(blob),img=new Image();img.onload=()=>{URL.revokeObjectURL(url);resolve(img);};img.onerror=()=>{URL.revokeObjectURL(url);reject(Error('Image could not be decoded'));};img.src=url;});}
+function decodeImage(source){return new Promise((resolve,reject)=>{const temporary=typeof source!=='string',url=temporary?URL.createObjectURL(source):source,img=new Image();img.onload=()=>{if(temporary)URL.revokeObjectURL(url);resolve(img);};img.onerror=()=>{if(temporary)URL.revokeObjectURL(url);reject(Error('Image could not be decoded'));};img.src=url;});}
 function canvasPhoto(canvas){return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Photo conversion failed')),'image/jpeg',.9));}
 async function loadPhoto(r,file){
  if(!file||busy)return;if(!replaceAllowed(r)){status('Unlock photo, camera, position and pose before replacing the reference');return;}setBusy(true);
  try{const image=await decodeImage(file);if(!image.naturalWidth)throw Error('Empty image');
  // Limit working image memory; saved coordinates belong to this exact bitmap.
  const dest=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(image.naturalWidth,image.naturalHeight));dest.width=Math.max(1,Math.round(image.naturalWidth*scale));dest.height=Math.max(1,Math.round(image.naturalHeight*scale));dest.getContext('2d').fillStyle='#202630';dest.getContext('2d').fillRect(0,0,dest.width,dest.height);dest.getContext('2d').drawImage(image,0,0,dest.width,dest.height);image.src='';
- const photo=await canvasPhoto(dest);dest.width=dest.height=1;const img=await decodeImage(photo);
+ const photo=dest.toDataURL('image/jpeg',.9);dest.width=dest.height=1;const img=await decodeImage(photo);
  Object.assign(r,{img,photo,photoId:newPhotoIdentity(),name:file.name,head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},contours:[],showContours:true,contourSelection:null,sceneMarks:{},ground:defaultGround(),stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,fitResult:null,previousCamera:null,placement:defaultPlacement(),previousPlacement:null,pose:[],previousPose:null,dragMode:false,drag:null,jointKey:''});
  active=r.key;setLayout(r.key);setTab('calibrate');if(!expanded&&matchMedia('(max-width:600px) and (orientation:portrait)').matches)toggleExpanded(r);if(expanded)setDockOpen(true);updateView(r);status('Photo loaded locally');
  }catch(e){status('Image could not be opened: '+e.message);}finally{if(recoveryEnabled)recoveryStatus('Saving locally…');recoveryDirty=true;await saveRecovery(true);setBusy(false);queue(false,false);}
@@ -979,7 +979,10 @@ function renderFit(panel){
 function renderExport(panel){
  panel.append(make('h2','','Save and export'));
  const workspace=make('div','card');workspace.append(make('h3','','Continue later'),make('p','note','A workspace file contains the character, photos, landmarks, contours, camera alignment, poses and view settings. Keep it private if your photos are private.'));
- button(workspace,'Save full workspace',saveWorkspace,'primary');button(workspace,'New workspace',newWorkspace);panel.append(workspace);
+ button(workspace,'Download workspace JSON',saveWorkspace,'primary');
+ if(workspaceDownloadURL){const a=make('a','button-link','Download prepared file: '+workspaceDownloadName);a.href=workspaceDownloadURL;a.download=workspaceDownloadName;workspace.append(a);}
+ workspace.append(make('p','note','On iPhone/iPad, look in Files → Downloads (iCloud Drive or On My iPhone/iPad, depending on browser settings). Automatic recovery is stored inside the browser, not as a file.'));
+ button(workspace,'New workspace',newWorkspace);panel.append(workspace);
  const local=make('div','card');local.append(make('h3','','Local recovery'),make('p','note','Autosave is on by default. Edits are journaled immediately and reference photos are stored locally. Refreshing or reopening this tab restores your latest workspace. Browser data can still be cleared by the OS or browser; download a copy for a durable backup.'));
  check(local,'Automatically recover this workspace after reload',recoveryEnabled,setRecoveryEnabled);
  button(local,'Forget saved local workspace',forgetRecovery);panel.append(local);
@@ -1016,16 +1019,21 @@ function renderWorkflowGuide(panel){
 function renderPanel(){const p=$('panel'),aside=document.querySelector('aside'),ay=renderedTab===tab?aside.scrollTop:0,y=renderedTab===tab?p.scrollTop:0,opened=renderedTab===tab?new Set([...p.querySelectorAll('details[open] summary')].map(x=>x.textContent)):new Set();renderedTab=tab;aside.dataset.section=tab;p.replaceChildren();controlCache=[];renderWorkflowLocks();if(!loaded){p.append(make('p','note','Loading shared mesh…'));return;}renderWorkflowGuide(p);if(tab==='calibrate')renderCalibration(p);else if(tab==='scale')renderScalePanel(p);else if(tab==='camera')renderCamera(p);else if(tab==='placement')renderPlacementPanel(p);else if(tab==='pose')renderPosePanel(p);else if(tab==='fit')renderFit(p);else if(tab==='measure')renderMeasurements(p);else renderExport(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;}
 function characterData(){return {format:'character-studio-1',symmetry:linked,skin,pose:'',hairColor:null,bodyHair:defaultBodyHair(),proxies:[],layers:[],modifiers:human.modifiers.exportConfig()};}
 function saveProject(){if(!loaded||busy)return;try{flush();download('reference-character.json',JSON.stringify(characterData(),null,2),'application/json');status('Character shape saved · reference poses and photos excluded');}catch(e){status('Save failed: '+e.message);}}
+async function livePhotoData(r){
+ if(typeof r.photo==='string')return r.photo;
+ // The live decoded image is the best fallback for a legacy Blob from WebKit.
+ try{r.photo=await blobDataUrl(r.photo);return r.photo;}catch(e){if(!r.img?.naturalWidth)throw e;const c=make('canvas');c.width=r.img.naturalWidth;c.height=r.img.naturalHeight;c.getContext('2d').drawImage(r.img,0,0);const data=c.toDataURL('image/jpeg',.93);c.width=c.height=1;r.photo=data;return data;}
+}
 async function saveCharacterWithPhotos(){
  if(!loaded||busy)return;setBusy(true);
- try{flush();const data=characterData();data.referencePhotos=[];for(const r of Object.values(refs))if(r.photo)data.referencePhotos.push({name:titles[r.key]+(r.name?' · '+r.name:''),key:r.key,photo:await blobDataUrl(r.photo),angle:r.angle,flip:r.flip});
+ try{flush();const data=characterData();data.referencePhotos=[];for(const r of Object.values(refs))if(r.photo)data.referencePhotos.push({name:titles[r.key]+(r.name?' · '+r.name:''),key:r.key,photo:await livePhotoData(r),angle:r.angle,flip:r.flip});
  download('reference-character-with-photos.json',JSON.stringify(data),'application/json');status('Character and reference photos saved');}
  catch(e){status('Save failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
 }
 async function sendToCharacterStudio(){
  if(!loaded||busy)return;
  setBusy(true);status('Transferring character and reference photos…');
- try{flush();const db=await openRecovery();try{await writeCharacterHandoff(db,snapshotWorkspace());}finally{db.close();}
+ try{flush();const data=snapshotWorkspace();for(const key of viewKeys)if(data.views[key].photo)data.views[key].photo=await livePhotoData(refs[key]);const db=await openRecovery();try{await writeCharacterHandoff(db,data);}finally{db.close();}
   // Save the reference workspace too, without depending on autosave for transfer.
   recoveryDirty=true;await saveRecovery(true);location.href='../?reference=1';
  }catch(e){status('Transfer unavailable: '+e.message+' · use Export → Save Character Studio project + photos');setBusy(false);}
@@ -1105,6 +1113,7 @@ async function newWorkspace(){
   if(recoveryWriting)await recoveryWriting;
   if(recoveryDB)await clearRecovery(recoveryDB);
   try{clearJournal(localStorage);}catch{}recoveryPhotoKeys=null;
+  if(workspaceDownloadURL){URL.revokeObjectURL(workspaceDownloadURL);workspaceDownloadURL=null;workspaceDownloadName=null;}
   for(const r of Object.values(refs)){if(r.img)r.img.src='';Object.assign(r,newReferenceState(r.key),{depthSession:null,meshCacheKey:null,meshCache:null});}
   sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;
   targetHeight=170;$('height').value=targetHeight;skin=ALIGNED_SKIN;linked=true;
@@ -1120,17 +1129,26 @@ async function newWorkspace(){
  }catch(e){console.error(e);status('New workspace failed: '+e.message);}
  finally{restoring=false;setBusy(false);updateExpanded();queue();if(recoveryEnabled){recoveryDirty=true;await saveRecovery();}}
 }
+let workspaceDownloadURL=null,workspaceDownloadName=null;
+function prepareWorkspaceDownload(data){
+ if(workspaceDownloadURL)URL.revokeObjectURL(workspaceDownloadURL);
+ workspaceDownloadName='reference-workspace-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.json';
+ workspaceDownloadURL=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+ const a=make('a');a.href=workspaceDownloadURL;a.download=workspaceDownloadName;document.body.append(a);a.click();a.remove();
+ status('Workspace file prepared · check Files → Downloads, or Export → Download prepared file');
+ recoveryStatus('Workspace file ready');
+}
 async function saveWorkspace(){
- if(!loaded||busy)return;setBusy(true);status('Saving full workspace…');
- try{flush();const data=snapshotWorkspace();for(const v of Object.values(data.views))if(v.photo)v.photo=await blobDataUrl(v.photo);
- download('reference-workspace.json',JSON.stringify(data),'application/json');status('Workspace saved · photos, poses and alignment included');recoveryStatus('Workspace downloaded');
+ if(!loaded||busy)return;setBusy(true);status('Preparing workspace file…');
+ try{flush();const data=snapshotWorkspace();for(const key of viewKeys)if(data.views[key].photo&&typeof data.views[key].photo!=='string')data.views[key].photo=await livePhotoData(refs[key]);
+ prepareWorkspaceDownload(data);
  }catch(e){status('Workspace export failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
 }
 function cameraState(v){const d=defaultCamera();return {yaw:finite(v?.yaw,d.yaw,...cameraLimits.yaw),pitch:finite(v?.pitch,d.pitch,...cameraLimits.pitch),roll:finite(v?.roll,d.roll,...cameraLimits.roll),zoom:finite(v?.zoom,1,...cameraLimits.zoom),dx:finite(v?.dx,0),dy:finite(v?.dy,0),projection:v?.projection==='perspective'?'perspective':'orthographic',distance:finite(v?.distance,35,...cameraLimits.distance),physical:v?.physical===true,shiftX:finite(v?.shiftX,0,...cameraLimits.shiftX),shiftY:finite(v?.shiftY,0,...cameraLimits.shiftY)};}
 async function prepareViews(data){
  // Decode everything before mutating the currently open project.
  const result={};for(const key of viewKeys){
-  const v=data.views[key]||{},photo=v.photo?await photoBlob(v.photo):null,img=photo?await decodeImage(photo):null;
+  const v=data.views[key]||{};let photo=null,img=null;if(v.photo){try{photo=await blobDataUrl(v.photo);img=await decodeImage(photo);}catch(e){if(typeof v.photo==='string')throw e;img=await decodeImage(v.photo);const c=make('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);photo=c.toDataURL('image/jpeg',.93);c.width=c.height=1;}}
   if(img&&(img.naturalWidth>2400||img.naturalHeight>2400))throw Error('Embedded photo is larger than the supported working image');
   const point=p=>{const q=normalizePoint(p);return img&&q&&q.x>=0&&q.y>=0&&q.x<=img.width&&q.y<=img.height?q:null;};
   const marksOut={};for(const [k] of marks){const q=point(v.marks?.[k]);if(q)marksOut[k]=q;}
@@ -1173,7 +1191,7 @@ async function restoreWorkspace(data,prepared){
 async function openProject(file){
  if(!file||!loaded||busy)return;setBusy(true);status('Opening project…');restoring=true;
  try{const parsed=parseProject(JSON.parse(await file.text()));
-  if(parsed.workspace){const prepared=await prepareViews(parsed.data);await restoreWorkspace(parsed.data,prepared);status('Workspace opened · photos, poses and alignment restored');}
+  if(parsed.workspace){const prepared=await prepareViews(parsed.data);await restoreWorkspace(parsed.data,prepared);if(workspaceDownloadURL){URL.revokeObjectURL(workspaceDownloadURL);workspaceDownloadURL=null;workspaceDownloadName=null;}status('Workspace opened · photos, poses and alignment restored');}
   else{if(sharedLocks.shape||sharedLocks.scale){status('Unlock Shape and Scale before importing a replacement shape');return;}if(parsed.shape.proxies?.length&&!confirm('Only the body shape will be imported, not clothing or attachments. Continue?'))return;const count=applyCharacter(parsed.shape);status('Shape opened · '+count+' modifiers; existing reference views retained');setTab('fit');}
   recoveryStatus(parsed.workspace?'Workspace opened':'Shape opened');
  }catch(e){console.error(e);status('Open failed: '+e.message);recoveryStatus('Open failed: '+e.message);}
