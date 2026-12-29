@@ -221,3 +221,57 @@ for(const s of ['l','r']){
 }
 assert(Math.abs(Math.min(standing['l-ankle'][1],standing['r-ankle'][1])-Math.min(neutral['l-ankle'][1],neutral['r-ankle'][1]))<1e-8);
 console.log('Standing preset and straight elbow/knee range passed.');
+
+// Guarded pose controls are consistent in angle editing, mirrored IK and fit.
+{
+const {editPoseAngle,poseAnatomy,symmetricPose,constrainPoseChange}=await import('./pose-fit.js');
+const standingPose=relaxedStandingPose(rig),leftArm=rig.params.findIndex(p=>p.joint==='upperarm01.L'&&p.label.startsWith('Z')),m=rig.mirrors[leftArm];
+const mirrored=editPoseAngle(rig,standingPose,leftArm,standingPose[leftArm]+20,{symmetry:true,anatomical:true});
+assert(Math.abs((mirrored[leftArm]-standingPose[leftArm])*m.sign-(mirrored[m.i]-standingPose[m.i]))<1e-9);
+assert(Math.abs(mirrored[leftArm]-standingPose[leftArm])>5);
+const exact=symmetricPose(rig,mirrored,'L');
+for(const [i,p] of rig.params.entries())if(p.joint.endsWith('.L'))assert(Math.abs(exact[rig.mirrors[i].i]-exact[i]*rig.mirrors[i].sign)<1e-8);
+const mirrorDrag=beginLandmarkDrag(rig,'l-wrist','front',frame,defaultCamera(),standingPose,[],{symmetry:true,anatomical:true});
+const moved=dragLandmark(mirrorDrag,{x:mirrorDrag.origin.x+22,y:mirrorDrag.origin.y-12});
+for(const [i,p] of rig.params.entries())if(p.joint.endsWith('.L'))assert(Math.abs((moved.pose[rig.mirrors[i].i]-standingPose[rig.mirrors[i].i])-(moved.pose[i]-standingPose[i])*rig.mirrors[i].sign)<1e-7);
+assert(moved.error<15);
+const neck=rig.params.findIndex(p=>p.joint==='neck01'&&p.label.startsWith('Y')),head=rig.params.findIndex(p=>p.joint==='head'&&p.label.startsWith('Y'));
+const neckTurn=editPoseAngle(rig,zeroPose(rig),neck,40,{anatomical:true}),headTurn=editPoseAngle(rig,neckTurn,head,65,{anatomical:true});
+assert(headTurn[head]<60,'combined neck rotation must cap head turn');
+assert(editPoseAngle(rig,neckTurn,head,65,{anatomical:false})[head]===65);
+// Find an unrestricted wrist-to-torso collision in the actual rig; guarded
+// motion must prevent deep penetration and still permit leaving the pose.
+const torso=rig.anatomy.torso[2].center,goal={x:torso.x,y:torso.y,z:torso.z};
+const target=[goal.x,goal.y,goal.z];
+const freeSession=beginLandmarkPosition(rig,'l-wrist',frame,standingPose);
+const freePose=moveLandmarkPosition(freeSession,target).pose;
+const maxCollision=p=>Math.max(...poseAnatomy(rig,p).collision);
+const blockedPose=constrainPoseChange(rig,standingPose,freePose,true);
+console.log('Collision penalty free / guarded:',maxCollision(freePose),maxCollision(blockedPose));
+assert(maxCollision(freePose)>.2);
+assert(maxCollision(blockedPose)<maxCollision(freePose)*.6);
+assert(maxCollision(blockedPose)<=Math.max(.14*rig.anatomy.scale,maxCollision(standingPose))+.001);
+const guardedSession=beginLandmarkPosition(rig,'l-wrist',frame,standingPose,{anatomical:true});
+const guarded=moveLandmarkPosition(guardedSession,target);
+assert(maxCollision(guarded.pose)<maxCollision(freePose)*.6);
+// Repeat with actual body-weighted sections, not fallback dimensions.
+const {getBodyIndices}=await import('../measurements.js');
+const fullRig=createPoseRig(mesh,0,landmarks,getBodyIndices(mesh.geometry)),fullStanding=relaxedStandingPose(fullRig);
+const fullTarget=fullRig.anatomy.torso[2].center.toArray();
+const fullFree=moveLandmarkPosition(beginLandmarkPosition(fullRig,'l-wrist',frame,fullStanding),fullTarget).pose;
+const fullGuard=constrainPoseChange(fullRig,fullStanding,fullFree);
+const fullDepth=p=>Math.max(...poseAnatomy(fullRig,p).collision);
+console.log('Body-fitted collision free / guarded:',fullDepth(fullFree),fullDepth(fullGuard));
+assert(fullDepth(fullFree)>.2);assert(fullDepth(fullGuard)<fullDepth(fullFree)*.7);
+console.log('Mirrored angles, IK, combined neck limits, and torso collision guard passed.');
+}
+
+{
+ const {supportEstimate}=await import('./scene-fit.js');
+ const points={...standing,'l-heel':[-1,0,-.4],'l-toe':[-1,0,1.4],'r-heel':[1,0,-.4],'r-toe':[1,0,1.4]};
+ assert.equal(supportEstimate(points,{}),null);
+ const okay=supportEstimate(points,{left:true,right:true});assert.ok(okay&&!okay.outside);
+ const shifted=Object.fromEntries(Object.entries(points).map(([k,p])=>[k,/heel|toe/.test(k)?p:[p[0]+4,p[1],p[2]]]));
+ assert.ok(supportEstimate(shifted,{left:true,right:true}).outside);
+ console.log('Static support diagnostic passed.');
+}

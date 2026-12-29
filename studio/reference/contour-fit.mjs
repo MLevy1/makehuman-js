@@ -1,5 +1,6 @@
 import {basis,projectPoint,cameraLimits,perspectiveDistance} from './camera-fit.js';
-import {posedPoints} from './pose-fit.js';
+import {posedPoints,anatomyCost,constrainPoseChange} from './pose-fit.js';
+import {setPoseParameter,symmetricIndices} from './pose-anatomy.mjs';
 import {contactState,sceneCost} from './scene-fit.js';
 export const regions=Object.fromEntries([['head','Head & neck'],['chest','Upper torso'],['waist','Waist / lower torso'],['pelvis','Pelvis / hips'],...['l','r'].flatMap(s=>[['shoulder','Shoulder'],['arm','Upper arm'],['forearm','Forearm'],['hand','Hand'],['thigh','Thigh'],['knee','Knee'],['calf','Lower leg'],['foot','Foot']].map(([k,l])=>[s+'-'+k,(s==='l'?'Left ':'Right ')+l]))]);
 export const edges={left:'Left edge',right:'Right edge',top:'Top edge',bottom:'Bottom edge'};
@@ -41,15 +42,15 @@ export function refineContours(rig,groups,observations,landmarks,which,frame,sta
  for(const m of rows){cost+=m.weight*(Number.isFinite(m.error)?m.error**2:frame.ppm**2*25);w+=m.weight;}
  for(const l of landmarks){const q=pts[l.key];if(!q)continue;const v=projectPoint(q,which,c,frame),weight=2*(l.weight||1);cost+=weight*(visiblePoint(q,which,c)?Math.hypot(v.x-l.photo.x,v.y-l.photo.y)**2:frame.ppm**2*25);w+=weight;}
  const g=contactState(pts,ground,floor);cost/=Math.max(w,1);cost+=g.max**2*frame.ppm**2*4;cost+=(sceneCost(options.evidence,which,c,frame)||0)*frame.ppm**2*2;
- cost+=p.reduce((sum,v,i)=>sum+(v-start[i])**2,0)*.018;
+ cost+=p.reduce((sum,v,i)=>sum+(v-start[i])**2,0)*.018+(options.anatomical?anatomyCost(rig,p)*frame.ppm**2:0);
  return {cost,rms};};
  let p=pose,c=base,best=evalFit(p,c),before=best.rms;
  if(before===null)throw Error('No marked region has a visible projected outline');
  // Limit pose edits to the ancestors of the marked surface samples.
  const relevant=new Set();for(const obs of active)for(const k of groups[obs.region]||[]){const pt=rig.points[k];if(!pt)continue;for(let j0 of (pt.samples.length?pt.samples.map(s=>s.joint):[pt.joint]))for(let j=j0;j>=0;j=rig.joints[j].parent)for(const i of rig.joints[j].params)if(rig.params[i].kind!=='translation'&&rig.params[i].joint!=='root')relevant.add(i);}
  for(const step of [8,4,2,1]){
-  if(options.fitPose)for(const i of relevant){const origin=p[i],param=rig.params[i];for(const sign of [-1,1]){const trial=p.slice();trial[i]=clamp(origin+sign*step,param.min,param.max);const v=evalFit(trial,c);if(v.cost+1e-6<best.cost){p=trial;best=v;}}}
+  if(options.fitPose)for(const i of symmetricIndices(rig,[...relevant],options.symmetry)){const origin=p[i],param=rig.params[i];for(const sign of [-1,1]){const trial=p.slice();setPoseParameter(rig,trial,i,origin+sign*step,options.symmetry);const v=evalFit(trial,c);if(v.cost+1e-6<best.cost){p=trial;best=v;}}}
   if(options.fitCamera)for(const k of ['yaw','pitch','roll',...(options.fitScale?['zoom','distance']:[]),'shiftX','shiftY','dx','dy']){if(k==='distance'&&c.projection!=='perspective'||['shiftX','shiftY'].includes(k)&&!c.physical||['dx','dy'].includes(k)&&c.physical)continue;const origin=c[k]??(k==='distance'?perspectiveDistance(c):0),delta=k==='zoom'?step*.012:k==='distance'?step*.25:k.startsWith('shift')?step*.07:k==='dx'||k==='dy'?step:step*.5;for(const sign of [-1,1]){const trial={...c,[k]:clamp(origin+sign*delta,...(cameraLimits[k]||[-2000,2000]))},v=evalFit(p,trial);if(v.cost+1e-6<best.cost){c=trial;best=v;}}}
  }
- return {pose:p,camera:c,before,after:best.rms};
+ if(options.fitPose&&options.anatomical){p=constrainPoseChange(rig,start,p);best=evalFit(p,c);}return {pose:p,camera:c,before,after:best.rms};
 }

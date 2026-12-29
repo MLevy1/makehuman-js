@@ -39,3 +39,23 @@ export function contactState(points,ground,neutralFloor){
  const keys=contactKeys(ground).filter(k=>points[k]);const y=ground?.auto!==false&&keys.length?keys.reduce((s,k)=>s+points[k][1],0)/keys.length:neutralFloor+(ground?.offset||0)/10;
  return {keys,y,errors:keys.map(k=>points[k][1]-y),max:keys.length?Math.max(...keys.map(k=>Math.abs(points[k][1]-y))):0};
 }
+
+
+// Approximate static support check, not a dynamic balance simulation.
+// Fixed segment weights are only a rough visual cue; no inferred body mass.
+export function supportEstimate(points,ground){
+ const keys=contactKeys(ground).filter(k=>points[k]);if(keys.length<2)return null;
+ const mid=(a,b)=>a&&b?a.map((v,i)=>(v+b[i])/2):null;
+ const hips=mid(points['l-hip'],points['r-hip']),shoulders=mid(points['l-shoulder'],points['r-shoulder']);
+ if(!hips||!shoulders)return null;
+ const terms=[[mid(hips,shoulders),.49],[points.crown&&mid(points.crown,shoulders),.08]];
+ for(const s of ['l','r'])terms.push([mid(points[s+'-shoulder'],points[s+'-wrist']),.05],[mid(points[s+'-hip'],points[s+'-knee']),.115],[mid(points[s+'-knee'],points[s+'-ankle']),.05]);
+ let x=0,z=0,w=0;for(const [p,m] of terms)if(p){x+=p[0]*m;z+=p[2]*m;w+=m;}if(!w)return null;x/=w;z/=w;
+ const pts=keys.map(k=>[points[k][0],points[k][2]]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+ const turn=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ const half=arr=>{const out=[];for(const p of arr){while(out.length>=2&&turn(out[out.length-2],out[out.length-1],p)<=0)out.pop();out.push(p);}return out.slice(0,-1);};
+ const hull=[...half(pts),...half(pts.slice().reverse())],q=[x,z];if(!hull.length)return null;
+ let d=Infinity;for(let i=0;i<hull.length;i++){const a=hull[i],b=hull[(i+1)%hull.length],dx=b[0]-a[0],dz=b[1]-a[1],t=clamp(((x-a[0])*dx+(z-a[1])*dz)/Math.max(1e-8,dx*dx+dz*dz),0,1);d=Math.min(d,Math.hypot(x-a[0]-t*dx,z-a[1]-t*dz));}
+ if(hull.length>=3&&hull.every((p,i)=>turn(p,hull[(i+1)%hull.length],q)>=-1e-8))d=0;
+ return {center:q,offset:Math.max(0,d-.35),outside:d>.35};
+}

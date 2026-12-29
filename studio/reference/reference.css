@@ -271,3 +271,5 @@ aside[data-section="placement"] .scale-box,aside[data-section="placement"] .scal
 .contour-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line,#39434c)}
 .contour-row select{min-width:0;width:100%}
 .workflow-card label>select{display:block;width:100%;margin:4px 0 8px}
+
+.pose-options{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 8px}.pose-options label{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}.pose-options input{accent-color:var(--accent,#80d0bf)}#inspect-pose-options{border-bottom:1px solid var(--line)}#joint-options .pose-options{grid-column:1/-1}
