@@ -67,3 +67,12 @@ export function mergeRecovery(base,journal){
  }
  return {...journal,views};
 }
+
+// Independent slots: passing a character must not overwrite reference recovery.
+const HANDOFF='character-handoff',COMPARISON='character-comparison';
+export const writeCharacterHandoff=(db,data)=>transaction(db,'readwrite',s=>s.put(data,HANDOFF));
+export const readCharacterHandoff=db=>transaction(db,'readonly',s=>s.get(HANDOFF));
+export const clearCharacterHandoff=db=>transaction(db,'readwrite',s=>s.delete(HANDOFF));
+export const writeComparison=(db,data)=>transaction(db,'readwrite',s=>s.put(data,COMPARISON));
+export const readComparison=db=>transaction(db,'readonly',s=>s.get(COMPARISON));
+export const clearComparison=db=>transaction(db,'readwrite',s=>s.delete(COMPARISON));

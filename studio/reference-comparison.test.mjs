@@ -14,3 +14,15 @@ test('reject character-only JSON and missing or remote photographs',async()=>{
  await assert.rejects(workspacePhotos({format:'reference-studio-1',views:{}}));
  await assert.rejects(workspacePhotos({format:'reference-studio-1',views:{front:{photo:'https://example.com/image.jpg'}}}));
 });
+
+test('portable character photos retain order, view, image bytes, rotation and flip',async()=>{
+ const {portablePhotos,exportPortablePhotos}=await import('./reference-comparison.js');
+ // Browser FileReader equivalent for this Node test only.
+ globalThis.FileReader=class {async readAsDataURL(blob){this.result='data:'+blob.type+';base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64');this.onload();}};
+ const items=[{name:'Front',key:'front',blob:jpeg,flip:true,angle:12},{name:'Back',key:'back',blob:jpeg,flip:false,angle:0}];
+ const encoded=await exportPortablePhotos(items),decoded=await portablePhotos(encoded);
+ assert.deepEqual(decoded.map(p=>[p.name,p.key,p.angle,p.flip]),[['Front','front',12,true],['Back','back',0,false]]);
+ for(const pic of decoded)assert.deepEqual(await pic.blob.arrayBuffer(),await jpeg.arrayBuffer());
+ assert.deepEqual(await portablePhotos([]),[]);
+ await assert.rejects(portablePhotos([{name:'Bad',photo:'https://example.com/image.jpg'}]));
+});

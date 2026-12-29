@@ -17,7 +17,7 @@ import {W,H,FLOOR,HEAD,pixelsPerDM,calibratedPhoto,toPhoto,toCanvas,validHeightP
 import {defaultCamera,baseYaw,basis,projectPoint,fitCamera,rmsError,residuals,cameraLimits,perspectiveDistance} from './camera-fit.js';
 import {createPoseRig,zeroPose,posedPoints,landmarkAxes,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition,isDraggable,twistParameter,fitGroundPose} from './pose-fit.js';
 import {sceneKeys,defaultGround,normalizeGround,sceneEvidence,sceneCost,fitSceneCamera,contactState} from './scene-fit.js';
-import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys,photoIdentity,newPhotoIdentity,writeJournal,readJournal,clearJournal,mergeRecovery} from './workspace-storage.js';
+import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys,photoIdentity,newPhotoIdentity,writeJournal,readJournal,clearJournal,mergeRecovery,writeCharacterHandoff} from './workspace-storage.js';
 import {defaultViewport,viewportPoint,unviewportPoint,panViewport,zoomViewport,MIN_ZOOM,MAX_ZOOM} from './viewport-navigation.js';
 
 const $=id=>document.getElementById(id);
@@ -984,9 +984,9 @@ function renderExport(panel){
  check(local,'Automatically recover this workspace after reload',recoveryEnabled,setRecoveryEnabled);
  button(local,'Forget saved local workspace',forgetRecovery);panel.append(local);
  panel.append(make('h3','','Export character'),make('p','note','Shape-only exports intentionally exclude photographs, reference poses and camera alignment.'));
- const row=make('div','export-actions');button(row,'Save Character Studio shape',saveProject);button(row,'Export base mesh OBJ',()=>{flush();download('reference-base.obj',human.io.toObj(false),'text/plain');status('OBJ saved');});button(row,'Export six-view orthographic sheet',exportSheet);panel.append(row);
- panel.append(make('p','note','The shape JSON opens in Character Studio. The orthographic sheet uses the exact same scale in all six views.'));
- const a=make('a','','Open Character Studio');a.href='../';panel.append(a);
+ const row=make('div','export-actions');button(row,'Send to Character Studio',sendToCharacterStudio,'primary');button(row,'Save Character Studio project + photos',saveCharacterWithPhotos);button(row,'Save shape only (no photos)',saveProject);button(row,'Export base mesh OBJ',()=>{flush();download('reference-base.obj',human.io.toObj(false),'text/plain');status('OBJ saved');});button(row,'Export six-view orthographic sheet',exportSheet);panel.append(row);
+ panel.append(make('p','note','Send transfers the character and photos directly. The project + photos JSON opens in Character Studio using Open. Reference pose and camera fitting stay in Reference Studio; save the full workspace to preserve them.'));
+ 
 }
 function setTab(t){if(t!==tab&&expanded)setDockOpen(true);if(t!=='calibrate')cancelHeight(refs[active]);if(t!=='camera'&&refs[active].stage&&!(t==='calibrate'&&['head','floor'].includes(refs[active].stage))){refs[active].stage=null;updateView(refs[active]);}if(t!=='pose'&&refs[active].dragMode){finishMeshDrag(refs[active]);refs[active].dragMode=false;updateView(refs[active]);}tab=t;updateDock();document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===t));renderPanel();updateExpanded();queue();}
 let renderedTab=null;
@@ -1016,6 +1016,20 @@ function renderWorkflowGuide(panel){
 function renderPanel(){const p=$('panel'),aside=document.querySelector('aside'),ay=renderedTab===tab?aside.scrollTop:0,y=renderedTab===tab?p.scrollTop:0,opened=renderedTab===tab?new Set([...p.querySelectorAll('details[open] summary')].map(x=>x.textContent)):new Set();renderedTab=tab;aside.dataset.section=tab;p.replaceChildren();controlCache=[];renderWorkflowLocks();if(!loaded){p.append(make('p','note','Loading shared mesh…'));return;}renderWorkflowGuide(p);if(tab==='calibrate')renderCalibration(p);else if(tab==='scale')renderScalePanel(p);else if(tab==='camera')renderCamera(p);else if(tab==='placement')renderPlacementPanel(p);else if(tab==='pose')renderPosePanel(p);else if(tab==='fit')renderFit(p);else if(tab==='measure')renderMeasurements(p);else renderExport(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;}
 function characterData(){return {format:'character-studio-1',symmetry:linked,skin,pose:'',hairColor:null,bodyHair:defaultBodyHair(),proxies:[],layers:[],modifiers:human.modifiers.exportConfig()};}
 function saveProject(){if(!loaded||busy)return;try{flush();download('reference-character.json',JSON.stringify(characterData(),null,2),'application/json');status('Character shape saved · reference poses and photos excluded');}catch(e){status('Save failed: '+e.message);}}
+async function saveCharacterWithPhotos(){
+ if(!loaded||busy)return;setBusy(true);
+ try{flush();const data=characterData();data.referencePhotos=[];for(const r of Object.values(refs))if(r.photo)data.referencePhotos.push({name:titles[r.key]+(r.name?' · '+r.name:''),key:r.key,photo:await blobDataUrl(r.photo),angle:r.angle,flip:r.flip});
+ download('reference-character-with-photos.json',JSON.stringify(data),'application/json');status('Character and reference photos saved');}
+ catch(e){status('Save failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
+}
+async function sendToCharacterStudio(){
+ if(!loaded||busy)return;
+ setBusy(true);status('Transferring character and reference photos…');
+ try{flush();const db=await openRecovery();try{await writeCharacterHandoff(db,snapshotWorkspace());}finally{db.close();}
+  // Save the reference workspace too, without depending on autosave for transfer.
+  recoveryDirty=true;await saveRecovery(true);location.href='../?reference=1';
+ }catch(e){status('Transfer unavailable: '+e.message+' · use Export → Save Character Studio project + photos');setBusy(false);}
+}
 function snapshotWorkspace(){
  const views=Object.fromEntries(Object.values(refs).map(r=>[r.key,{
   photo:r.photo,photoId:photoIdentity(r),locks:{...r.locks},name:r.name,head:r.head,floor:r.floor,draftHead:r.draftHead,stage:r.stage,dx:r.dx,dy:r.dy,zoom:r.zoom,angle:r.angle,flip:r.flip,marks:{...r.marks},contours:r.contours,showContours:r.showContours,contourSelection:r.contourSelection,sceneMarks:{...r.sceneMarks},ground:normalizeGround(r.ground),camera:{...r.camera},placement:{...r.placement},previousPlacement:r.previousPlacement,viewport:{...r.viewport},pose:encodePose(poseRig,r.pose),previousPose:r.previousPose?encodePose(poseRig,r.previousPose):null,previousCamera:r.previousCamera,includeCrown:r.includeCrown,fitScale:r.fitScale,showMarkers:r.showMarkers,dragMode:r.dragMode,jointKey:r.jointKey
@@ -1196,7 +1210,7 @@ async function matchHeight(){
  }catch(e){console.error(e);status('Height fitting failed');}finally{setBusy(false);queue();}}
 const phoneWorkspace=()=>matchMedia('(max-width:600px) and (orientation:portrait)').matches;
 function initUI(){
- makeViews();
+ makeViews();$('send-character').onclick=e=>{e.preventDefault();sendToCharacterStudio();};
  $('dock-stage').onchange=()=>{const t=$('dock-stage').value;setDockOpen(true);if(t==='camera'&&tab!=='camera')setCameraMode('setup');else setTab(t);};
  $('dock-lock').onclick=()=>{const key=dockStages.find(x=>x[0]===tab)?.[2];if(key)toggleWorkflowLock(key);};
  $('dock-next').onclick=()=>{const i=dockStages.findIndex(x=>x[0]===tab),next=dockStages[i+1];if(next){setDockOpen(true);if(next[0]==='camera')setCameraMode('setup');else setTab(next[0]);}};

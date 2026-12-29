@@ -1,4 +1,5 @@
 import {setupReferenceComparison} from './reference-comparison.js';
+import {FORMAT as REFERENCE_FORMAT,openRecovery as openReferenceRecovery,readCharacterHandoff,clearCharacterHandoff} from './reference/workspace-storage.js';
 import {readReferenceProfiles} from './reference-material.mjs';
 import faceData from './face-pose-units.json';
 import {FaceExpressionRig,presets as expressionPresets,weights as faceWeights,scaledPreset,setWeight,expressionGroup,rotations as faceRotations} from './face-expressions.mjs';
@@ -127,6 +128,7 @@ function refreshLayers(force=false){
 }
 function scheduleLayerFit(){if(layerDirty||lastLayerBake===human.targets.lastmorphTargetInfluences||layerTimer)return;layerTimer=setTimeout(()=>{layerTimer=0;refreshLayers();},160);}
 
+let referenceComparison=null;
 let currentProjectName='character',recoveryReady=false,recoveryBlocked=false,recoveryTimer=0,lastRecoveredJSON='';
 const viewport=$('viewport');
 let hairPick=null,hairAreaFocus=null,phoneLayout=null;
@@ -927,12 +929,13 @@ async function exportCharacter(name,rigged,keepCovered,includeExpressions){
   status('GLB exported · '+result.meshCount+' meshes'+(result.jointCount?' · '+result.jointCount+' joints':'')+(result.expressionCount?' · '+result.expressionCount+' face clips':''));
  }finally{setPreviewPose(savedPose);scene.updateMatrixWorld(true);}
 }
-function projectSnapshot(){return {format:'character-studio-1',name:currentProjectName,symmetry:symmetryEnabled,skin,pose,expressions:expressionState,expressionLinked,hairColor,bodyHair,skinTone,materials:Object.fromEntries(materialSettings),hairFit:Object.fromEntries(hairSettings),parametricHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig()};}
-async function restoreProject(j){if(!j||j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(recordId(j.skin)&&!isImportedSkin(j.skin))missing.push(j.skin);const incomingMaterials=new Map(Object.entries(j.materials||{}).filter(([k])=>k==='body'||validAsset(k)).map(([k,v])=>[k,normalizeMaterial(v)]));for(const v of incomingMaterials.values())if(v.materialId&&library.records.get(v.materialId)?.kind!=='material')missing.push(v.materialId);if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');clearMaterialSettings();parametricHair=null;disposeHair(human.parametricHairMesh);human.parametricHairMesh=null;generatedRecipe=null;symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);skinTone=normalizeSkinTone(j.skinTone);await changeSkin(validSkin(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);hairSettings=normalizeHairSettings(j.hairFit,k=>validAsset(k)&&isHair(k));layerEntries=[];materialSettings=incomingMaterials;await refreshBodyReference();applySkinFinish();for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';expressionState=faceWeights(j.expressions,faceUnits);expressionLinked=j.expressionLinked!==false;expressionPreset=Object.keys(expressionState).length?'Custom':'Neutral';expressionStrength=1;parametricHair=normalizeParametricHair(j.parametricHair);setPreviewPose(pose);flush();}
+function projectSnapshot(){return {format:'character-studio-1',name:currentProjectName,referenceSetId:referenceComparison?.snapshotId()||null,symmetry:symmetryEnabled,skin,pose,expressions:expressionState,expressionLinked,hairColor,bodyHair,skinTone,materials:Object.fromEntries(materialSettings),hairFit:Object.fromEntries(hairSettings),parametricHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig()};}
+async function restoreProject(j){if(!j||j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(recordId(j.skin)&&!isImportedSkin(j.skin))missing.push(j.skin);const incomingMaterials=new Map(Object.entries(j.materials||{}).filter(([k])=>k==='body'||validAsset(k)).map(([k,v])=>[k,normalizeMaterial(v)]));for(const v of incomingMaterials.values())if(v.materialId&&library.records.get(v.materialId)?.kind!=='material')missing.push(v.materialId);if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');clearMaterialSettings();parametricHair=null;disposeHair(human.parametricHairMesh);human.parametricHairMesh=null;generatedRecipe=null;symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();for(const [k,v] of Object.entries(j.modifiers)){const m=human.modifiers.children[k];if(m&&typeof v==='number'&&Number.isFinite(v))m.setValue(Math.max(m.min,Math.min(m.max,v)));}bodyHair=normalizeBodyHair(j.bodyHair);skinTone=normalizeSkinTone(j.skinTone);await changeSkin(validSkin(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);hairSettings=normalizeHairSettings(j.hairFit,k=>validAsset(k)&&isHair(k));layerEntries=[];materialSettings=incomingMaterials;await refreshBodyReference();applySkinFinish();for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';expressionState=faceWeights(j.expressions,faceUnits);expressionLinked=j.expressionLinked!==false;expressionPreset=Object.keys(expressionState).length?'Custom':'Neutral';expressionStrength=1;parametricHair=normalizeParametricHair(j.parametricHair);setPreviewPose(pose);flush();await referenceComparison?.restoreProject(j);}
+async function openAnyProject(j){if(j?.format===REFERENCE_FORMAT){await restoreProject(j.character);await referenceComparison.openWorkspace(j);return;}await restoreProject(j);}
 function updateRecoveryUI(message,detail=''){$('recovery-status').textContent=message;$('recovery-status').title=detail;$('retry-recovery').hidden=$('replace-recovery').hidden=!recoveryBlocked;}
 function saveRecovery(){
  clearTimeout(recoveryTimer);recoveryTimer=0;if(!recoveryReady||!loaded||recoveryBlocked||busy)return;
- try{const state=projectSnapshot(),raw=JSON.stringify(state);if(raw===lastRecoveredJSON)return;writeRecovery(localStorage,state);lastRecoveredJSON=raw;updateRecoveryUI('Autosaved locally · '+currentProjectName);}
+ try{const state=projectSnapshot(),raw=JSON.stringify(state);if(raw===lastRecoveredJSON)return true;writeRecovery(localStorage,state);lastRecoveredJSON=raw;updateRecoveryUI('Autosaved locally · '+currentProjectName);return true;}
  catch(e){updateRecoveryUI('Local autosave unavailable',e.message);}
 }
 function scheduleRecovery(){if(recoveryReady&&!recoveryBlocked&&!recoveryTimer)recoveryTimer=setTimeout(saveRecovery,350);}
@@ -943,15 +946,15 @@ async function recoverPrevious(){
 function setupUI(){
  for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
  phoneLayout=setupPhoneLayout({showCategory:showTab,searchAll:()=>showTab('all'),onResize:resize});
- setupReferenceComparison({onVisible:open=>{if(open)phoneLayout?.revealPreview();requestAnimationFrame(()=>{resize();if(open&&loaded)fit(focus);});},onView:key=>{document.querySelector('[data-view='+key+']')?.click();}});
+ referenceComparison=setupReferenceComparison({onChange:scheduleRecovery,onVisible:open=>{if(open)phoneLayout?.revealPreview();requestAnimationFrame(()=>{resize();if(open&&loaded)fit(focus);});},onView:key=>{document.querySelector('[data-view='+key+']')?.click();}});
  syncSymmetryUI();$('symmetry').onclick=()=>{symmetryEnabled=!symmetryEnabled;syncSymmetryUI();status(symmetryEnabled?'Symmetric adjustments enabled':'Independent adjustments enabled');};
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
  $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
  $('save').onclick=()=>{ $('project-name').value=currentProjectName;$('save-dialog').showModal();$('project-name').focus();$('project-name').select(); };
  $('cancel-save').onclick=()=>$('save-dialog').close();
- $('save-form').onsubmit=e=>{e.preventDefault();currentProjectName=cleanProjectName($('project-name').value);$('save-dialog').close();download(projectFilename(currentProjectName),JSON.stringify(projectSnapshot(),null,2),'application/json');saveRecovery();status('Project saved');};
+ $('save-form').onsubmit=async e=>{e.preventDefault();if(busy)return;currentProjectName=cleanProjectName($('project-name').value);$('save-dialog').close();await action(async()=>{const data=projectSnapshot();data.referencePhotos=await referenceComparison.exportPhotos();download(projectFilename(currentProjectName),JSON.stringify(data),'application/json');},'Project saved · reference photos included');};
  $('load').onclick=()=>$('file').click();
- $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());await restoreProject(j);currentProjectName=cleanProjectName(f.name);recoveryBlocked=false;updateRecoveryUI('Project opened · saving locally');},'Project opened');};
+ $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());await openAnyProject(j);currentProjectName=cleanProjectName(f.name);recoveryBlocked=false;updateRecoveryUI('Project opened · saving locally');},'Project opened');};
  $('retry-recovery').onclick=()=>action(async()=>{const j=readRecovery(localStorage);if(!j)throw Error('No local character found');await restoreProject(j);currentProjectName=cleanProjectName(j.name);recoveryBlocked=false;lastRecoveredJSON='';updateRecoveryUI('Previous character restored');},'Previous character restored');
  $('replace-recovery').onclick=()=>{if(confirm('Replace the previous local recovery copy with this character?')){try{clearRecovery(localStorage);recoveryBlocked=false;lastRecoveredJSON='';saveRecovery();}catch(e){updateRecoveryUI('Local storage unavailable',e.message);}}};
  window.addEventListener('pagehide',saveRecovery);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveRecovery();});
@@ -971,7 +974,14 @@ async function start(){
  dimensions();fit('body');renderer.render(scene,camera);
  stage('Loading morph library','About 145 MB on the first visit. Please keep this tab open.');
  await human.loadTargets();human.modifiers.reset();modifierCatalog=buildModifierCatalog(human.modifiers.children);symmetryPairs=buildSymmetryPairs(human.modifiers.children);if(modifierCatalog.some(d=>d.category==='other')){const button=make('button','','Other');button.dataset.key='other';button.onclick=()=>showTab('other');$('tabs').insertBefore(button,$('tabs').querySelector('[data-key=appearance]'));}flush();setupLiveDock();
- let recovered=await recoverPrevious();
+ let recovered=await recoverPrevious(),referenceTransferred=false;
+ if(new URLSearchParams(location.search).has('reference')){
+  try{const db=await openReferenceRecovery();try{const incoming=await readCharacterHandoff(db);if(!incoming)throw Error('No pending Reference Studio transfer. Return to Reference Studio and choose Send to Character Studio.');
+   await openAnyProject(incoming);currentProjectName='reference-character';recoveryBlocked=false;recovered=true;current='build';
+   referenceTransferred=true;
+  }finally{db.close();}}catch(e){console.error(e);updateRecoveryUI('Reference transfer failed',e.message);recoveryBlocked=true;}
+ }
+
  if(new URLSearchParams(location.search).has('hair')){
   try{
    const raw=sessionStorage.getItem(HAIR_HANDOFF);if(raw){const {project,recipe}=JSON.parse(raw);
@@ -982,7 +992,11 @@ async function start(){
    }
   }catch(e){console.error(e);status('Hair Studio transfer failed: '+e.message,'error');recoveryBlocked=true;}
  }
- loaded=true;$('loading').hidden=true;setBusy(false);showTab(current);fit();status(recovered?'Previous character restored':'Ready');recoveryReady=true;scheduleRecovery();
+ loaded=true;$('loading').hidden=true;setBusy(false);showTab(current);fit();status(recoveryBlocked?'Recovery or transfer needs attention':recovered?'Character restored':'Ready',recoveryBlocked?'error':'ready');recoveryReady=true;
+ if(referenceTransferred){
+  if(saveRecovery()){try{const db=await openReferenceRecovery();try{await clearCharacterHandoff(db);}finally{db.close();}history.replaceState(null,'',location.pathname);}catch(e){console.error(e);}}
+  else updateRecoveryUI('Reference transfer loaded · save project to retain it');
+ }else scheduleRecovery();
  function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){hairSelectionView.frame(pose);renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
 }
 start().catch(fail);
