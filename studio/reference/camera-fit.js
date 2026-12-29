@@ -5,7 +5,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 export const baseYaw={front:0,side:90,back:180,right:-90};
 export const defaultCamera=()=>({yaw:0,pitch:0,roll:0,dx:0,dy:0,zoom:1});
-export const cameraLimits={yaw:[-180,180],pitch:[-85,85],roll:[-180,180],zoom:[.1,12],distance:[8,300],shiftX:[-30,30],shiftY:[-30,30]};
+export const cameraLimits={yaw:[-180,180],pitch:[-85,85],roll:[-180,180],zoom:[.1,12],distance:[1.5,300],shiftX:[-30,30],shiftY:[-30,30]};
 export function basis(which,{yaw=0,pitch=0,roll=0}={}){
  const t=((baseYaw[which]||0)+yaw)*D,p=pitch*D,r=roll*D;
  const st=Math.sin(t),ct=Math.cos(t),sp=Math.sin(p),cp=Math.cos(p),sr=Math.sin(r),cr=Math.cos(r);
@@ -99,3 +99,4 @@ export function fitCamera(pairs,which,frame,initial=defaultCamera(),fitScale=fal
  const scaleAtLimit=fitScale&&(best.state.zoom<cameraLimits.zoom[0]+.005||best.state.zoom>cameraLimits.zoom[1]-.005);
  return {...best,ambiguous,nearLimit,scaleAtLimit,before:rmsError(pairs,which,initial,frame)};
 }
+

@@ -267,3 +267,7 @@ aside[data-section="placement"] .scale-box,aside[data-section="placement"] .scal
  .workspace.expanded[data-focus="split"] .work-footer{grid-row:5}
  .workspace.expanded[data-focus="controls"],.workspace.expanded[data-focus="preview"]{display:flex;flex-direction:column}
 }
+.contour-switch{grid-template-columns:1fr 1fr 1fr}
+.contour-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line,#39434c)}
+.contour-row select{min-width:0;width:100%}
+.workflow-card label>select{display:block;width:100%;margin:4px 0 8px}
