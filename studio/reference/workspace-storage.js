@@ -38,3 +38,32 @@ export async function photoBlob(value){
  if(typeof value==='string'&&/^data:image\/(jpeg|png|webp);base64,/.test(value)&&value.length<23*1024*1024)return (await fetch(value)).blob();
  throw Error('Invalid embedded reference photo');
 }
+
+
+// A synchronous, photo-free journal protects edits made just before a reload.
+// Photos remain in IndexedDB; only join the journal to matching photo identities.
+export const JOURNAL_KEY='makehuman-reference-journal-v1';
+export const photoIdentity=v=>!v?.photo?'':typeof v.photoId==='string'&&v.photoId?v.photoId:'legacy:'+JSON.stringify([v.name||'',v.photo.size??v.photo.length,v.photo.type||'']);
+export const newPhotoIdentity=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+export function writeJournal(storage,data){
+ const views=Object.fromEntries(viewKeys.map(k=>{const v=data.views[k]||{};return [k,{...v,photo:null,photoId:photoIdentity(v)}];}));
+ storage.setItem(JOURNAL_KEY,JSON.stringify({...data,views}));
+}
+export function readJournal(storage){
+ const raw=storage.getItem(JOURNAL_KEY);if(!raw)return null;
+ const data=JSON.parse(raw);if(!parseProject(data).workspace||!Number.isFinite(data.recoveryRevision)||!viewKeys.every(k=>data.views[k]&&typeof data.views[k].photoId==='string'&&data.views[k].photo===null))throw Error('Invalid recovery journal');
+ return data;
+}
+export function clearJournal(storage){storage.removeItem(JOURNAL_KEY);}
+export function mergeRecovery(base,journal){
+ if(!journal||journal.recoveryRevision<(base?.recoveryRevision||0))return base;
+ const views={};
+ for(const k of viewKeys){
+  const v=journal.views[k]||{},saved=base?.views?.[k];
+  // Never attach an old photograph to a new image's landmarks. If a photo
+  // import did not finish persisting, keep the last complete workspace.
+  if(v.photoId&&(!saved?.photo||v.photoId!==photoIdentity(saved)))return base;
+  views[k]={...v,photo:v.photoId?saved.photo:null};
+ }
+ return {...journal,views};
+}

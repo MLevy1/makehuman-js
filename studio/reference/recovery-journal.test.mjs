@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import {writeJournal,readJournal,clearJournal,mergeRecovery,photoIdentity} from './workspace-storage.js';
+const map=new Map(),storage={setItem:(k,v)=>map.set(k,v),getItem:k=>map.get(k),removeItem:k=>map.delete(k)};
+const photo=new Blob(['mock photo'],{type:'image/jpeg'});
+const data={format:'reference-studio-1',recoveryRevision:100,character:{format:'character-studio-1',modifiers:{Weight:0}},views:{front:{photo,photoId:'photo-A',name:'front.jpg',camera:{distance:8},marks:{},pose:{}},side:{photo:null},back:{photo:null}},settings:{tab:'camera'}};
+const edited={...data,recoveryRevision:101,character:{...data.character,modifiers:{Weight:.42}},views:{...data.views,front:{...data.views.front,camera:{distance:3},marks:{crown:{x:5,y:7}},contours:[{point:{x:1,y:2}}],pose:{'root|X':17}}},settings:{tab:'pose'}};
+writeJournal(storage,edited);
+const journal=readJournal(storage);
+assert.equal(journal.views.front.photo,null);
+assert.equal(journal.views.front.photoId,'photo-A');
+const restored=mergeRecovery(data,journal);
+assert.equal(restored.views.front.photo,photo);
+assert.equal(restored.views.front.camera.distance,3);
+assert.deepEqual(restored.views.front.marks,edited.views.front.marks);
+assert.deepEqual(restored.views.front.contours,edited.views.front.contours);
+assert.deepEqual(restored.views.front.pose,edited.views.front.pose);
+assert.equal(restored.character.modifiers.Weight,.42);
+assert.equal(restored.settings.tab,'pose');
+assert.equal(mergeRecovery({...data,recoveryRevision:102},journal).recoveryRevision,102);
+const replacement={...edited,views:{...edited.views,front:{...edited.views.front,photoId:'photo-B',photo:new Blob(['another'],{type:'image/jpeg'})}}};
+writeJournal(storage,replacement);
+assert.equal(mergeRecovery(data,readJournal(storage)),data,'never attach photo A to photo B marks');
+const deleted={...edited,views:{...edited.views,front:{photo:null,photoId:null}}};
+writeJournal(storage,deleted);
+assert.equal(mergeRecovery(data,readJournal(storage)).views.front.photo,null);
+assert.equal(mergeRecovery(null,readJournal(storage)).character.modifiers.Weight,.42);
+const legacy={...data,views:{...data.views,front:{photo,name:'old.jpg'}}};
+assert(photoIdentity(legacy.views.front).startsWith('legacy:'));
+writeJournal(storage,{...legacy,recoveryRevision:103});
+assert.equal(mergeRecovery(legacy,readJournal(storage)).views.front.photo,photo);
+clearJournal(storage);assert.equal(readJournal(storage),null);
+console.log('Immediate refresh journal, full edit restoration, legacy photo identity, newer checkpoint, replacement mismatch and deletion passed.');
+
+// Exercise the actual scheduling functions with a deliberately slow IDB write.
+// The synchronous journal must survive a refresh before that commit finishes.
+import fs from 'node:fs';
+import vm from 'node:vm';
+const source=fs.readFileSync(new URL('./reference-source.js',import.meta.url),'utf8');
+let latest=data,baseSaved=data,resolveWrite,notices=[];
+const c={loaded:true,restoring:false,recoveryEnabled:true,busy:false,recoveryDB:{},recoveryWriting:null,recoveryDirty:false,recoveryFirst:0,recoveryTimer:null,recoveryRevision:100,recoveryPhotoKeys:JSON.stringify(['photo-A','','']),recoveryJournalPending:false,dirtyMesh:false,contextLost:false,sharedLocks:{scale:false},refs:data.views,inspectorDrag:null,viewKeys:['front','side','back'],photoIdentity,writeJournal,localStorage:storage,snapshotWorkspace:()=>structuredClone(latest),clearTimeout:()=>{},setTimeout:()=>1,applyInspectorDrag:()=>{},applyMeshDrag:()=>{},writeRecovery:(_db,snapshot)=>new Promise(resolve=>{resolveWrite=()=>{baseSaved=snapshot;resolve();};}),$:()=>({set textContent(v){notices.push(v);}}),console};
+vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function recoveryStatus('),source.indexOf('async function setRecoveryEnabled(')),c);
+latest=edited;c.scheduleRecovery();
+assert.equal(mergeRecovery(baseSaved,readJournal(storage)).views.front.camera.distance,3);
+const write=c.saveRecovery();
+latest={...edited,views:{...edited.views,front:{...edited.views.front,camera:{distance:1.5}}}};
+c.scheduleRecovery();
+assert.equal(mergeRecovery(baseSaved,readJournal(storage)).views.front.camera.distance,1.5);
+c.checkpointOnExit();assert.equal(mergeRecovery(baseSaved,readJournal(storage)).views.front.camera.distance,1.5);
+resolveWrite();await write;
+// A second write may be underway; the journal must still win over old IDB.
+assert.equal(mergeRecovery(baseSaved,readJournal(storage)).views.front.camera.distance,1.5);
+if(resolveWrite)resolveWrite();
+console.log('Refresh during delayed IndexedDB writes preserves the newest camera edit.');
