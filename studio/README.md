@@ -680,3 +680,34 @@ Adult waist evidence: https://doi.org/10.1038/s41598-018-29362-1 .
 Start with Subject samples. Choose an anatomical sampling point to fill its broad region and link label. Repeat the same physical patch across photos (or edit the link label for distinct patches); then add regional coverage. Environmental references may link the same matte material across photos/light groups without a known absolute color. Ocean, sky and vegetation are not fixed-reflectance links. The circle displays an actually sampled, trimmed median of the original image; the link solver estimates log-RGB gains jointly using robust relative constraints and conservative environmental priors. Without an absolute reference, tone remains approximate. Shade-only skin regions without a useful connection to calibrated/non-shade observations are pulled toward the shared complexion rather than treated as dark pigmentation. The previous v1 workspace files still open; old samples remain unlinked until new explicit linked samples are added.
 
 Create a unified skin shows observed/inferred regional targets with individual color overrides. Select one stock MakeHuman texture for anatomical detail, generate a 2048px skin diffuse map via the existing hm08 anatomical UV masks (built from the rest topology), and preview the atlas. The generator preserves native texture variation, applies smooth bounded per-region color gains, and leaves unobserved fine pigment to the base. It does not stitch photos or unrelated anatomy together. Export PNG or MakeHuman skin ZIP, install to the local asset catalog, or open Surface Studio using the installed result as its base. Existing Surface Studio projects ask before replacing their base and retain editable layers. For use in Character Studio, select the installed skin and reset any preexisting tone/body hair overlays as needed. Source textures may be lower resolution; estimated colors, region masks and lighting corrections are approximate and this does not recover normal/roughness maps. Detailed material recipes remain in Advanced material analysis.
+
+
+### v0.28.0 — Chest & bust workspace
+
+The dedicated Character Studio category groups existing frame, composition,
+breast fullness, shape and detail morphs in an editable sequence. The
+original category controls, ranges, symmetry, and saved modifier keys are
+unchanged. Build's regional refinement step and the related categories
+provide shortcuts. Front/side chest close-up and toggleable rest-mesh
+guides help inspect the same geometry measured by the UI. The guides
+are preview-only scene objects, not character attachments or exports.
+
+The direct-underbust primary US bra estimate is unchanged; nominal
+sister sizes use the corresponding cup ladder and are also displayed
+in Reference Studio. Sister sizes are not equivalent band fits. The
+panel displays bust minus underbust, front chest width, horizontal
+apex-landmark separation, left/right vertical apex-to-underbust distance
+and anterior projection relative to the underbust tape at the same X.
+The latter is a geometric proxy, not anatomical projection from an
+inferred chest wall. Total breast extent and tissue volume cannot be
+reliably measured from these surface landmarks. Circumference fallback
+can differ from the tape contour if a section fails; no guide is drawn
+for an unavailable contour.
+
+Per-slider impact updates follow the current neutral surface. Measure
+range samples the minimum, quartiles, maximum and current position
+with other values fixed (also respecting linked symmetry), shows
+sampled measurement extrema, and restores the original modifier values
+and final mesh before rendering or saving. This is an on-demand probe,
+not a global or continuous optimization; extrema between samples
+may be missed. Readouts are invalidated after shape or symmetry changes.

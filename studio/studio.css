@@ -375,3 +375,19 @@
  .compare-photo-nav button{min-height:34px;padding:4px 6px}
  main.reference-comparison[data-phone-layout=split] .live-dock{display:none}
 }
+
+
+/* Chest workspace: full-width touch targets and conditional range results. */
+.chest-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}
+.chest-tools .layer-check{grid-column:1/-1}
+.chest-head .chest-watch{grid-template-columns:repeat(2,minmax(0,1fr))}
+.chest-watch .build-measure{min-width:0}
+.chest-watch small{overflow-wrap:anywhere}
+.chest-range-button{margin-top:6px;font-size:12px;min-height:34px;width:100%}
+.chest-range-result{display:flex;flex-direction:column;gap:4px;margin:6px 0 0;padding:7px 8px;background:#19262c;border-radius:6px;color:#b6e6d9;font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+.chest-range-result[hidden]{display:none}
+.chest-sticky{position:sticky;top:0;z-index:3;display:flex;gap:5px;background:#20252c;border:1px solid var(--line);border-radius:8px;padding:6px;margin-bottom:8px;box-shadow:0 3px 6px #0003}
+.chest-sticky>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.chest-sticky>div[hidden]{display:none}
+.chest-sticky small{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.chest-sticky strong{font-size:12px;color:#c7ece3;overflow-wrap:anywhere}

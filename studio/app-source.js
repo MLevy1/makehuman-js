@@ -21,7 +21,8 @@ import {HairSelectionView} from './hair-selection-view.js';
 import {topology,normalizeStructure} from './hair-selection.mjs';
 import {HAIR_HANDOFF,HAIR_SOURCE,normalizeParametricHair,normalizeHairRecipe,createScalp,createHairMesh,disposeHair} from './parametric-hair.js';
 import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,newHairEdit,hairRegionVertex} from './hair-fit.js';
-import {estimateBraSize} from './bra-sizing.js';
+import {estimateBraSize,sisterSizes} from './bra-sizing.js';
+import {chestMetrics,chestGeometry,chestStages,chestEntries,sampleSliderRange,rangeKeys} from './chest-workspace.mjs';
 import {AssetLibrary,readAssetFiles,inspectFiles,inspectMaterialFiles,libraryKey,recordId,LocalProxy,localSkinMaterial} from './asset-library.js';
 import {catalogName,sortedAssets,loadCatalogPrefs,CATALOG_PREFS} from './asset-catalog.js';
 import {importedThumbnail} from './asset-thumbnails.js';
@@ -37,7 +38,7 @@ import {BodyHairPainter,hairRegions,defaultBodyHair,normalizeBodyHair} from './b
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
 const title = s => String(s).replace(/\.json$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
-const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['expressions','Expressions'],['Torso','Torso'],['Back','Back & shoulders'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['materials','Materials'],['library','Assets'],['layers','Layers'],['pose','Pose'],['measurements','Measure']];
+const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['expressions','Expressions'],['Torso','Torso'],['chest','Chest & bust'],['Back','Back & shoulders'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['materials','Materials'],['library','Assets'],['layers','Layers'],['pose','Pose'],['measurements','Measure']];
 let modifierCatalog=[],symmetryPairs=new Map(),symmetryEnabled=true;
 let navigationMode='orbit';
 const skinChoices=[alignedFemaleSkin,...resources.skins.filter(p=>p!==alignedFemaleSkin)];
@@ -118,7 +119,8 @@ function generatedHairControls(parent){
 function hairSetting(key){if(!hairSettings.has(key))hairSettings.set(key,hairDefaults());return hairSettings.get(key);}
 function hairStat(key){const r=hairFitter.results.get(key);return !hairSetting(key).fit?'Automatic clearance off':r?r.adjusted.toLocaleString()+' vertices corrected · max '+r.maxMM.toFixed(1)+' mm'+(r.remaining?' · '+r.remaining+' sampled auto-fit contacts remain; inspect fit':''):'Not fitted';}
 function updateHairStats(){for(const el of document.querySelectorAll('[data-hair-stat]'))el.textContent=hairStat(el.dataset.hairStat);}
-const measureNames=Object.fromEntries([['height','Height'],...measureGroups.flatMap(g=>g[1])]);
+const measureNames=Object.fromEntries([['height','Height'],...chestMetrics,...measureGroups.flatMap(g=>g[1])]);
+let chestGuides=true,chestGuideGroup=null,chestData=null,activeChestImpact=null;
 function syncLayers(){layerEntries=normalizeLayerState(layerEntries,human.proxies.children.filter(p=>p.visible).map(p=>p.key),validAsset);}
 function updateLayerStats(){for(const el of document.querySelectorAll('[data-layer-stat]')){const e=layerEntries.find(x=>x.key===el.dataset.layerStat),r=layerFitter.results.get(el.dataset.layerStat);el.textContent=!proxy(e?.key)?.visible?'Hidden · not fitted':!e?.fit?'Auto fit off':r?r.adjusted.toLocaleString()+' vertices adjusted · max '+r.maxMM.toFixed(1)+' mm'+(r.remaining?' · '+r.remaining+' sampled contacts remain; inspect fit':''):'Not fitted';}}
 function refreshLayers(force=false){
@@ -230,6 +232,14 @@ function refreshMeasurements(force=false){
  if(!force&&lastMeasurementBake===bake)return;
  lastMeasurementBake=bake;
  measurements=measureMesh(human.mesh.geometry.vertices,bodyIndices,human.mesh.geometry);
+ if(current==='chest'){
+  chestData=chestGeometry(human.mesh.geometry.vertices,human.mesh.geometry);
+  for(const [k,v] of Object.entries(chestData.values))if(Number.isFinite(v)||!Object.hasOwn(measurements,k))measurements[k]=v;
+  measurements['bust-difference']=measurements['bust-circ']-measurements['underbust-circ'];
+  // A range is conditional on the whole shape; invalidate on any fresh bake.
+  for(const e of document.querySelectorAll('[data-chest-range]')){if(!e.hidden)e.textContent='Shape changed; measure range again.';}
+  updateChestGuides();activeChestImpact?.();
+ }
  profile=estimateProfile(human.factors,measurements,human.modifiers);
  clothing=estimateClothing(measurements,profile.age,human.factors.getGender());
  const height=$('height-readout');height.hidden=false;height.textContent=metric(measurements.height)+' · '+heightImperial(measurements.height);
@@ -243,6 +253,8 @@ function updateMeasurementLabels(){
  const femaleAdult=human?.factors?.getGender()<.5&&human.factors.getAgeYears()>=18;
  const bra=femaleAdult?estimateBraSize(measurements['bust-circ'],measurements['underbust-circ']):null;
  document.querySelectorAll('[data-bra-size]').forEach(e=>{e.textContent=bra||'—';e.closest('.bra-sizing').hidden=!femaleAdult;});
+ for(const e of document.querySelectorAll('[data-chest-bra]')){e.textContent=bra||'—';e.parentElement.hidden=!femaleAdult;}
+ for(const e of document.querySelectorAll('[data-bra-sisters]')){const sizes=sisterSizes(bra,4).filter(size=>parseInt(size,10)>=28);e.textContent=sizes.length?'Nominal sister sizes: '+sizes.join(' · '):'No nearby sister size in chart';}
  document.querySelectorAll('[data-profile]').forEach(e=>{e.textContent=profileDisplay(e.dataset.profile,profile,e.dataset.alt==='true');});
  for(const notice of document.querySelectorAll('[data-profile-note]'))notice.textContent=profileNote(profile);
  for(const model of document.querySelectorAll('[data-profile-model]'))model.textContent=Number.isFinite(profile.density)&&Number.isFinite(profile.volume)?'Volume '+profile.volume.toFixed(1)+' L · modeled density '+profile.density.toFixed(3)+' kg/L':'';
@@ -251,7 +263,7 @@ function updateMeasurementLabels(){
 function braReadout(parent){
  const row=make('div','bra-sizing');
  const label=make('span','metric-label','Est. bra size (US)');const val=make('strong','bra-value');val.dataset.braSize='true';
- const inline=make('div','bra-size-line');inline.append(label,val);row.append(inline,make('small','metric-alt','Approximate garment size; varies by brand.'));
+ const inline=make('div','bra-size-line');inline.append(label,val);const sisters=make('small','metric-alt');sisters.dataset.braSisters='true';row.append(inline,sisters,make('small','metric-alt','Approximate direct-underbust US size. Sister sizes have similar nominal cup volume, not equivalent band fit.'));
  parent.append(row);
 }
 function profileCards(parent,full=false){
@@ -336,7 +348,8 @@ function dimensions(){
 function fit(which=focus){
  focus=which;if(!human?.mesh)return;dimensions();
  cx=cz=0;cy=focus==='head'?centerY+bodyHeight*.34:focus==='back'?centerY+bodyHeight*.20:centerY;
- const h=focus==='head'?bodyHeight*.42:focus==='back'?bodyHeight*Math.max(.50,.27/camera.aspect):bodyHeight*(viewport.clientHeight<450?1.42:1.23);
+ if(focus==='chest'){human.updateMatrixWorld(true);const v=human.mesh.geometry.vertices[8471].clone();human.mesh.localToWorld(v);cy=v.y;cz=0;}
+ const h=focus==='chest'?bodyHeight*.43:focus==='head'?bodyHeight*.42:focus==='back'?bodyHeight*Math.max(.50,.27/camera.aspect):bodyHeight*(viewport.clientHeight<450?1.42:1.23);
  radius=h/(2*Math.tan(camera.fov*Math.PI/360))/(focus==='back'?1:Math.min(1,camera.aspect));
  phi=0;cameraUpdate();
  document.querySelectorAll('[data-focus]').forEach(b=>b.classList.toggle('selected',b.dataset.focus===focus));
@@ -390,16 +403,17 @@ function slider(parent,def){
  top.append(label,out,reset);row.append(top,input);
  if(def.endpoints){const ends=make('div','slider-ends');ends.append(make('span','',def.endpoints[0]),make('span','',def.endpoints[1]));row.append(ends);}
  let impact=null,baseline=null;
- if(current==='build'){
+ if(current==='build'||current==='chest'){
   impact=make('p','slider-impact');impact.hidden=true;row.append(impact);
   if(lastImpact?.mod===def.mod)showImpact(lastImpact.changes);
  }
- function showImpact(changes){if(!impact)return;impact.hidden=false;impact.textContent=changes.length?'Last adjustment: '+changes.slice(0,3).map(d=>(measureNames[d.key]||d.key)+' '+(d.delta>0?'+':'')+d.delta.toFixed(1)+' cm').join(' · '):'Last adjustment: no measured change ≥ 0.05 cm';}
- function measureImpact(){if(!impact||!baseline)return;const changes=measurementDelta(baseline,measurements);lastImpact={mod:def.mod,changes};document.querySelectorAll('.slider-impact').forEach(e=>e.hidden=true);showImpact(changes);baseline=null;}
+ function showImpact(changes){if(!impact)return;impact.hidden=false;const chest=current==='chest';if(chest)changes=changes.filter(d=>rangeKeys.includes(d.key));impact.textContent=changes.length?(chest?'Chest change: ':'Last adjustment: ')+changes.slice(0,chest?5:3).map(d=>(measureNames[d.key]||d.key)+' '+(d.delta>0?'+':'')+d.delta.toFixed(1)+' cm').join(' · '):'Last adjustment: no measured change ≥ 0.05 cm';}
+ function measureImpact(){if(!impact||!baseline)return;const changes=measurementDelta(baseline,measurements);activeChestImpact=null;lastImpact={mod:def.mod,changes};document.querySelectorAll('.slider-impact').forEach(e=>e.hidden=true);showImpact(changes);baseline=null;}
+ if(current==='chest'){const probe=make('button','subtle chest-range-button','Measure range'),range=make('div','chest-range-result');range.dataset.chestRange='true';range.hidden=true;probe.onclick=()=>probeChestRange(def,m,range);row.append(probe,range);}
  parent.append(row);activeControls.push({m,input,out});
  // Commit the selected modifier and its optional peer per frame.
  let raf=0;function apply(v,reset=false){applySymmetricModifier(human.modifiers.children,symmetryPairs,def.mod,v,symmetryEnabled,reset);sync();status('Shape modified');}
- input.oninput=()=>{if(impact&&!baseline)baseline={...measurements};out.textContent=Number(input.value).toFixed(3);if(!raf)raf=requestAnimationFrame(()=>{raf=0;apply(Number(input.value));});};
+ input.oninput=()=>{if(impact&&!baseline)baseline={...measurements};if(current==='chest')activeChestImpact=()=>{if(baseline)showImpact(measurementDelta(baseline,measurements));};out.textContent=Number(input.value).toFixed(3);if(!raf)raf=requestAnimationFrame(()=>{raf=0;apply(Number(input.value));});};
  input.onchange=()=>{if(impact&&!baseline)baseline={...measurements};if(raf){cancelAnimationFrame(raf);raf=0;}apply(Number(input.value));flush();measureImpact();};
  reset.onclick=()=>{if(impact)baseline={...measurements};if(raf)cancelAnimationFrame(raf);raf=0;apply(m.defaultValue,true);flush();measureImpact();};
 }
@@ -801,6 +815,74 @@ function renderLibrary(){
  }
  search.oninput=()=>{libraryFilter=search.value;updateList();};updateList();
 }
+function clearChestGuides(){
+ if(!chestGuideGroup)return;
+ for(const line of chestGuideGroup.children){line.geometry.dispose();line.material.dispose();}
+ scene.remove(chestGuideGroup);chestGuideGroup=null;
+}
+function updateChestGuides(){
+ clearChestGuides();
+ if(current!=='chest'||!chestGuides||pose||!chestData||!human?.mesh)return;
+ human.updateMatrixWorld(true);
+ const group=new THREE.Group();
+ for(const path of chestData.lines){
+  const geom=new THREE.Geometry();
+  geom.vertices=path.points.map(p=>human.mesh.localToWorld(new THREE.Vector3(...p)));
+  const line=new THREE.Line(geom,new THREE.LineBasicMaterial({color:path.color,depthTest:false,transparent:true,opacity:.88}));
+  line.renderOrder=200;group.add(line);
+ }
+ chestGuideGroup=group;scene.add(group);
+}
+function probeChestRange(def,m,out){
+ if(busy)return;
+ const mods=human.modifiers.children,peer=symmetryEnabled?mods[symmetryPairs.get(def.mod)]:null;
+ const starting=m.getValue(),peerStart=peer?.getValue();
+ if(!Number.isFinite(starting)||(peer&&!Number.isFinite(peerStart))){out.hidden=false;out.textContent='Current slider value unavailable; range not measured.';return;}
+ // Entire probe runs synchronously: no intermediate frame, project save,
+ // layer fit, or user event can see a temporary sample.
+ out.hidden=false;out.textContent='Measuring…';
+ const rebake=()=>{human.targets.lastBake=0;human.onBeforeRender();};
+ try{
+  const bounds=sampleSliderRange({min:m.min,max:m.max,current:starting,
+   apply:v=>{applySymmetricModifier(mods,symmetryPairs,def.mod,v,symmetryEnabled);rebake();},
+   read:()=>chestGeometry(human.mesh.geometry.vertices,human.mesh.geometry).values,
+   restore:()=>{m.setValue(starting);if(peer&&Number.isFinite(peerStart))peer.setValue(peerStart);rebake();}
+  });
+  flush();sync();const parts=rangeKeys.filter(k=>bounds[k]&&Math.abs(bounds[k][1]-bounds[k][0])>=.05).map(k=>{const [lo,hi]=bounds[k];return (measureNames[k]||k)+': '+imperial(lo)+' – '+imperial(hi);});
+  out.replaceChildren(make('strong','','Sampled range · current shape'));
+  if(parts.length)for(const part of parts)out.append(make('span','',part));else out.append(make('span','','No measured chest change ≥ 0.05 cm.'));
+ }catch(e){console.error(e);out.textContent='Could not measure range; original slider value restored.';flush();sync();}
+}
+function renderChest(){
+ const panel=$('panel'),head=make('section','build-heading chest-head');
+ head.append(make('h2','','Chest & bust'),make('p','preview-note','Adjust frame, composition, fullness and shape together. All controls edit the same underlying morphs; no size constraints are imposed.'));
+ const tools=make('div','chest-tools');
+ for(const [view,label] of [['front','Front close-up'],['side','Side close-up']]){
+  const b=make('button','subtle',label);b.onclick=()=>{phoneLayout?.revealPreview();document.querySelector('[data-view='+view+']').click();fit('chest');};tools.append(b);
+ }
+ const check=make('input');check.type='checkbox';check.checked=chestGuides;check.onchange=()=>{chestGuides=check.checked;updateChestGuides();};
+ const guide=make('label','layer-check');guide.append(check,make('span','','Measurement guides'));tools.append(guide);
+ if(pose){const rest=make('button','subtle','Return preview to rest pose');rest.onclick=()=>{setPreviewPose('');pose='';updateChestGuides();renderPanel();};tools.append(rest);}
+ head.append(tools);
+ if(pose)head.append(make('p','preview-note','Guides are hidden in posed previews. Measurements remain neutral-body values.'));
+ const watch=make('div','build-watch chest-watch');
+ for(const [key,label] of chestMetrics){
+  const cell=make('div','build-measure'),value=make('strong'),alt=make('small');value.dataset.measure=key;value.dataset.units='decimal-in';alt.dataset.measure=key;cell.append(make('small','',label),value,alt);watch.append(cell);
+ }
+ head.append(watch);braReadout(head);
+ head.append(make('p','preview-note','Teal: bust tape. Amber: underbust tape. Blue: landmark separation and height. Violet: forward projection relative to the underbust contour, not true breast thickness. Apex-to-underbust height is not total breast height.'));
+ head.append(make('p','preview-note','Drag a slider for live measurement changes. “Measure range” samples five positions plus the current value with the other morphs held fixed, then restores your shape. Results are invalidated when the shape changes.'));
+ const summary=make('div','chest-sticky');
+ for(const [key,label] of [['bust-circ','Bust'],['underbust-circ','Underbust'],['bust-difference','Difference']]){const item=make('div',''),v=make('strong');v.dataset.measure=key;v.dataset.units='decimal-in';item.append(make('small','',label),v);summary.append(item);}
+ const braItem=make('div',''),braVal=make('strong');braVal.dataset.chestBra='true';braItem.append(make('small','','US bra'),braVal);summary.append(braItem);
+ panel.append(summary,head);
+ for(const stage of chestStages){
+  const entries=chestEntries(modifierCatalog,stage);if(!entries.length)continue;
+  const rows=details(stage.name,true);rows.append(make('p','preview-note',stage.description));
+  entries.forEach(d=>slider(rows,d));
+ }
+ sync();
+}
 function renderBuild(){
  const panel=$('panel'),nav=make('section','build-guide'),header=make('div','section-heading');
  header.append(make('h2','','Build sequence'),make('span','step-count',(buildStep+1)+' / '+buildSteps.length));nav.append(header);
@@ -811,7 +893,7 @@ function renderBuild(){
  if(buildStep===0)renderSummary();
  if(step.watch.length){
   const watch=make('div','build-watch');for(const k of step.watch){const cell=make('div','build-measure');const val=make('strong','');val.dataset.measure=k;val.dataset.units='imperial';cell.append(make('small','',measureNames[k]||k),val);watch.append(cell);}heading.append(watch);
-  if(buildStep===3){braReadout(heading);renderClothingReadout(heading,make);}if(buildStep===2)profileCards(heading);
+  if(buildStep===3){braReadout(heading);renderClothingReadout(heading,make);const chest=make('button','subtle','Open Chest & bust workspace');chest.onclick=()=>showTab('chest');heading.append(chest);}if(buildStep===2)profileCards(heading);
  }
  if(buildStep<5){
   const defs=stepEntries(modifierCatalog,buildStep),groups=groupModifiers(defs);for(const [i,g] of groups.entries()){const rows=details(g.label,i<2);if(buildStep===1&&g.label==='Rib cage & torso')rows.append(make('p','preview-note','Adjust torso width and depth first, then fine-check underbust and front chest width. These morphs can affect other dimensions.'));if(buildStep===3&&g.label==='Breast fullness & shape')rows.append(make('p','preview-note','Set fullness before shape and position; if the underbust is off, return to Body frame.'));g.entries.forEach(d=>slider(rows,d));}sync();
@@ -880,13 +962,14 @@ function renderExpressions(){
  }
 }
 
-function renderPanel(){stopHairPick();hairSelectionView.clearTarget();hairAreaFocus=null;stopThumbnailObserver();
+function renderPanel(){activeChestImpact=null;stopHairPick();hairSelectionView.clearTarget();hairAreaFocus=null;stopThumbnailObserver();
  if(!loaded)return;const y=$('panel').scrollTop;$('panel').replaceChildren();activeControls=[];
  const q=$('search').value.trim().toLowerCase();
  if(!q&&current==='Macro modelling')renderSummary();
  if(!q&&current==='Face'){const link=make('button','primary','Edit facial expressions');link.onclick=()=>showTab('expressions');$('panel').append(link);}
  if(!q&&current==='Back'){const head=make('section','build-heading');head.append(make('p','preview-note','Set muscle volume and shoulder shape first, then refine definition. These are symmetric surface morphs independent of overall muscle mass.'));const inspect=make('button','subtle','Inspect back');inspect.onclick=()=>{phoneLayout?.revealPreview();document.querySelector('[data-view=back]').click();fit('back');};const reset=make('button','subtle','Reset back');reset.onclick=()=>{for(const d of modifierCatalog.filter(d=>d.category==='Back'))human.modifiers.children[d.mod].resetValue();flush();sync();status('Back adjustments reset');};const tools=make('div','body-hair-actions');tools.append(inspect,reset);head.append(tools);$('panel').append(head);}
- const modelTab=!['build','layers','appearance','materials','library','expressions','pose','measurements'].includes(current);
+ if(!q&&['Torso','Gender','dimensions'].includes(current)){const chest=make('button','subtle','Open Chest & bust workspace');chest.onclick=()=>showTab('chest');$('panel').append(chest);}
+ const modelTab=!['build','chest','layers','appearance','materials','library','expressions','pose','measurements'].includes(current);
  if(modelTab||q){
   const words=q.split(/\s+/).filter(Boolean);
   const matches=modifierCatalog.filter(d=>{
@@ -905,6 +988,7 @@ function renderPanel(){stopHairPick();hairSelectionView.clearTarget();hairAreaFo
   }
   if(!matches.length)$('panel').append(make('p','empty','No matching modifiers.'));sync();
  }else if(current==='build')renderBuild();
+ else if(current==='chest')renderChest();
  else if(current==='layers')renderLayers();
  else if(current==='appearance')renderAppearance();
  else if(current==='materials')renderMaterials();
@@ -914,7 +998,7 @@ function renderPanel(){stopHairPick();hairSelectionView.clearTarget();hairAreaFo
  else{const r=details('Pose');select(r,'Preview pose',[['','Rest pose'],...Object.keys(human.poses).map(k=>[k,title(k)])],pose,v=>{setPreviewPose(v);pose=v;status('Pose updated');});r.append(make('p','preview-note','Pose is for preview only. GLB and base OBJ export the neutral rest pose.'));}
  updateMeasurementLabels();$('panel').scrollTop=y;
 }
-function showTab(key){const previous=current;current=key;$('search').parentElement.hidden=['build','layers','appearance','materials','library','expressions','pose','measurements'].includes(key);$('search').value='';$('search').placeholder='Search all sliders…';document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.key===key));phoneLayout?.syncCategory(key);$('panel').scrollTop=0;renderPanel();if(loaded&&key==='expressions'&&previous!==key){phoneLayout?.revealPreview();document.querySelector('[data-view=front]').click();fit('head');}}
+function showTab(key){const previous=current;current=key;$('search').parentElement.hidden=['build','chest','layers','appearance','materials','library','expressions','pose','measurements'].includes(key);$('search').value='';$('search').placeholder='Search all sliders…';document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.key===key));phoneLayout?.syncCategory(key);$('panel').scrollTop=0;renderPanel();if(loaded&&key==='chest'){refreshMeasurements(true);if(previous!==key){phoneLayout?.revealPreview();fit('chest');}}else clearChestGuides();if(loaded&&key==='expressions'&&previous!==key){phoneLayout?.revealPreview();document.querySelector('[data-view=front]').click();fit('head');}}
 function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type}));const a=make('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),15000);}
 function flush(){human.targets.lastBake=0;human.onBeforeRender();refreshMeasurements(true);refreshLayers(true);}
 function exportBaseOBJ(){try{flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}}
@@ -947,7 +1031,7 @@ function setupUI(){
  for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
  phoneLayout=setupPhoneLayout({showCategory:showTab,searchAll:()=>showTab('all'),onResize:resize});
  referenceComparison=setupReferenceComparison({onChange:scheduleRecovery,onVisible:open=>{if(open)phoneLayout?.revealPreview();requestAnimationFrame(()=>{resize();if(open&&loaded)fit(focus);});},onView:key=>{document.querySelector('[data-view='+key+']')?.click();}});
- syncSymmetryUI();$('symmetry').onclick=()=>{symmetryEnabled=!symmetryEnabled;syncSymmetryUI();status(symmetryEnabled?'Symmetric adjustments enabled':'Independent adjustments enabled');};
+ syncSymmetryUI();$('symmetry').onclick=()=>{symmetryEnabled=!symmetryEnabled;syncSymmetryUI();for(const e of document.querySelectorAll('[data-chest-range]'))if(!e.hidden)e.textContent='Symmetry changed; measure range again.';status(symmetryEnabled?'Symmetric adjustments enabled':'Independent adjustments enabled');};
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
  $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
  $('save').onclick=()=>{ $('project-name').value=currentProjectName;$('save-dialog').showModal();$('project-name').focus();$('project-name').select(); };
@@ -1000,6 +1084,7 @@ async function start(){
  function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){hairSelectionView.frame(pose);renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
 }
 start().catch(fail);
+
 
 
 

@@ -12,7 +12,7 @@ export function chestSection(geometry){
  }));
  const result={indices,edges,triangles};cache.set(geometry,result);return result;
 }
-export function tapeLength(section,key,coord){
+export function tapeContour(section,key,coord){
  const y=(key==='bust-circ'?(coord(8471,1)+coord(1799,1))/2:(coord(10724,1)+coord(4072,1))/2)+1e-7;
  const points=new Array(section.edges.length),adj=new Array(section.edges.length);
  for(let i=0;i<section.edges.length;i++){
@@ -32,10 +32,18 @@ export function tapeLength(section,key,coord){
   while(queue.length){const j=queue.pop(),p=points[j];pts.push(p);lo=Math.min(lo,p[0]);hi=Math.max(hi,p[0]);for(const k of adj[j]||[])if(!seen.has(k)){seen.add(k);queue.push(k);}}
   if(lo<=0&&hi>=0&&hi-lo>width){width=hi-lo;best=pts;}
  }
- if(!best||best.length<3)return NaN;
+ if(!best||best.length<3)return null;
  const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
  best.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
  const half=pts=>{const h=[];for(const p of pts){while(h.length>=2&&cross(h.at(-2),h.at(-1),p)<=0)h.pop();h.push(p);}return h.slice(0,-1);};
  const hull=half(best).concat(half(best.reverse()));
- return hull.reduce((s,p,i)=>s+Math.hypot(p[0]-hull[(i+1)%hull.length][0],p[1]-hull[(i+1)%hull.length][1]),0);
+ return {y,points:hull};
 }
+
+
+export function contourLength(contour){
+ if(!contour)return NaN;
+ const h=contour.points;
+ return h.reduce((s,p,i)=>s+Math.hypot(p[0]-h[(i+1)%h.length][0],p[1]-h[(i+1)%h.length][1]),0);
+}
+export function tapeLength(section,key,coord){return contourLength(tapeContour(section,key,coord));}

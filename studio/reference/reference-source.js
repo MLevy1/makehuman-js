@@ -10,7 +10,7 @@ import {groups as measureGroups,getBodyIndices,measureMesh,metric,imperial} from
 import {estimateProfile,profileDisplay,profileNote} from '../character-profile.js';
 import {estimateClothing} from '../clothing-sizes.mjs';
 import {renderClothingReadout,updateClothingReadouts} from '../clothing-readout.js';
-import {estimateBraSize} from '../bra-sizing.js';
+import {estimateBraSize,sisterSizes} from '../bra-sizing.js';
 import {ALIGNED_SKIN} from '../skin-alignment.mjs';
 import {defaultBodyHair} from '../body-hair.js';
 import {W,H,FLOOR,HEAD,pixelsPerDM,calibratedPhoto,toPhoto,toCanvas,validHeightPoints} from './calibration.js';
@@ -303,6 +303,7 @@ function updateMeasurementLabels(){
  const femaleAdult=human?.factors?.getGender()<.5&&human.factors.getAgeYears()>=18;
  const bra=femaleAdult?estimateBraSize(measurements['bust-circ'],measurements['underbust-circ']):null;
  for(const e of document.querySelectorAll('[data-bra-size]')){e.textContent=bra||'—';e.closest('.ref-bra').hidden=!femaleAdult;}
+ for(const e of document.querySelectorAll('[data-bra-sisters]')){const sizes=sisterSizes(bra,4).filter(size=>parseInt(size,10)>=28);e.textContent=sizes.length?'Nominal sister sizes: '+sizes.join(' · '):'No nearby sister size in chart';}
  for(const e of document.querySelectorAll('[data-profile]'))e.textContent=profileDisplay(e.dataset.profile,profile,e.dataset.alt==='true');
  for(const notice of document.querySelectorAll('[data-profile-note]'))notice.textContent=profileNote(profile);
  updateClothingReadouts(clothing,profile);
@@ -324,7 +325,7 @@ function renderMeasurementSheet(parent){
  measurementTable(section,'Stature',[['height','Height']]);
  for(const [label,rows] of measureGroups)measurementTable(section,label,rows);
  const bra=make('div','ref-bra card'),braValue=make('strong','');braValue.dataset.braSize='true';
- const braRow=make('div','row');braRow.append(make('span','','Est. bra size (US)'),braValue);bra.append(braRow,make('p','note','Approximate garment size; varies by brand.'));section.append(bra);
+ const braRow=make('div','row');braRow.append(make('span','','Est. bra size (US)'),braValue);const sisters=make('p','note');sisters.dataset.braSisters='true';bra.append(braRow,sisters,make('p','note','Direct-underbust US estimate; sister sizes have similar nominal cup volume, not equivalent band fit.'));section.append(bra);
  section.append(make('h3','ref-measure-heading','Projected character profile'));
  const grid=make('div','metric-grid ref-profile-grid');
  for(const [key,label] of [['age','Age'],['weight','Est. weight'],['bodyFat','Est. body fat']]){
@@ -1280,5 +1281,6 @@ async function start(){
  $('loading-title').textContent='Loading morph library';await human.loadTargets('../data/targets/targets.runs.bin');human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);catalog=buildModifierCatalog(human.modifiers.children);pairs=buildSymmetryPairs(human.modifiers.children);loaded=true;dirtyMesh=true;setBusy(true);status('Ready');flush();$('loading-title').textContent='Checking local recovery';await initRecovery();if(phoneWorkspace()&&!expanded)toggleExpanded(refs[active]);restoring=false;$('loading').hidden=true;setBusy(false);for(const r of Object.values(refs))updateView(r);renderPanel();updateExpanded();queue(false,false);
 }
 start().catch(e=>{console.error(e);$('loading-title').textContent='Unable to start: '+e.message;$('loading').querySelector('.spinner').hidden=true;$('retry').hidden=false;status('Loading failed');});
+
 
 
