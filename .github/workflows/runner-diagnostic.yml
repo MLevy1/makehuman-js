@@ -1,0 +1,14 @@
+name: Runner allocation diagnostic
+on:
+  push:
+    branches:
+      - diagnostics/actions-runner-20261230
+permissions:
+  contents: read
+jobs:
+  independent:
+    name: Independent Ubuntu runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Independent GitHub-hosted runner successfully assigned"
