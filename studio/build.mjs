@@ -61,6 +61,14 @@ const masks=createSkinMasks(maskGeom);
 if(!masks.masks[0].some(v=>v>100)||!masks.masks[2].some(v=>v>100))throw Error('Missing body skin mask');
 await writeFile(join(colorDir,'skin-masks-v14.bin'),Buffer.concat(masks.masks.map(m=>Buffer.from(m))));
 await writeFile(join(colorDir,'skin-masks-v14.json'),JSON.stringify({size:masks.size,regions:skinRegions.map(([k])=>k)}));
+const cineDir=join(dist,'cinematic');await mkdir(cineDir,{recursive:true});
+await build({entryPoints:[join(dir,'cinematic','cinematic-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(cineDir,'cinematic.js'),minify:true});
+const cineName='cinematic-'+hash(await readFile(join(cineDir,'cinematic.js')))+'.js';
+await rename(join(cineDir,'cinematic.js'),join(cineDir,cineName));
+const cineStyle=await readFile(join(dir,'cinematic','cinematic.css'));
+const cineStyleName='cinematic-'+hash(cineStyle)+'.css';await writeFile(join(cineDir,cineStyleName),cineStyle);
+const cineHTML=await readFile(join(dir,'cinematic','index.html'),'utf8');
+await writeFile(join(cineDir,'index.html'),cineHTML.replace('./cinematic.js','./'+cineName).replace('./cinematic.css','./'+cineStyleName));
 await writeFile(join(dist,'.nojekyll'),'');
 console.log('Character Studio ready in studio/dist:',appName,styleName);
 
