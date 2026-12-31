@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {buildEnvironments} from './environment.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {DURATION,FPS,defaults,settings,dimensions,chooseClips,timeline,cameraJitter,codecCandidates,clamp,validateGLB} from './benchmark.mjs';
 
@@ -15,32 +16,12 @@ const scene=new THREE.Scene();scene.background=new THREE.Color(0xb5c6ce);scene.f
 const cam=new THREE.PerspectiveCamera(38,4/3,.05,100),root=new THREE.Group();scene.add(root);
 const lighting=new THREE.HemisphereLight(0xeaf3ff,0x6d705e,2.1);scene.add(lighting);
 const sun=new THREE.DirectionalLight(0xffe6ca,2.8);sun.position.set(-4,8,5);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-8;sun.shadow.camera.right=8;sun.shadow.camera.top=8;sun.shadow.camera.bottom=-8;sun.shadow.camera.near=.5;sun.shadow.camera.far=30;sun.shadow.normalBias=.025;sun.shadow.bias=-.0001;sun.shadow.radius=3;scene.add(sun,sun.target);
-const pmrem=new THREE.PMREMGenerator(renderer),room=new RoomEnvironment();const env=pmrem.fromScene(room,.07);scene.environment=env.texture;scene.environmentIntensity=.35;room.dispose();pmrem.dispose();
+const pmrem=new THREE.PMREMGenerator(renderer),room=new RoomEnvironment(),env=pmrem.fromScene(room,.07);
+const environments=buildEnvironments(scene,renderer,pmrem,env.texture);room.dispose();pmrem.dispose();
+const fill=new THREE.DirectionalLight(0xc4d5e7,.5);fill.position.set(5,3,-4);scene.add(fill);
+const contactCanvas=document.createElement('canvas');contactCanvas.width=contactCanvas.height=128;const cg=contactCanvas.getContext('2d'),gradient=cg.createRadialGradient(64,64,0,64,64,60);gradient.addColorStop(0,'rgba(0,0,0,.48)');gradient.addColorStop(.35,'rgba(0,0,0,.26)');gradient.addColorStop(1,'rgba(0,0,0,0)');cg.fillStyle=gradient;cg.fillRect(0,0,128,128);
+const contact=new THREE.Mesh(new THREE.PlaneGeometry(1.1,.78),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(contactCanvas),transparent:true,depthWrite:false,opacity:.6,polygonOffset:true,polygonOffsetFactor:-1}));contact.rotation.x=-Math.PI/2;contact.position.y=.005;contact.visible=false;scene.add(contact);
 function random(seed=7){return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};}
-function texture(kind){
- const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d'),r=random(kind==='path'?19:23),im=g.createImageData(512,512);
- for(let i=0;i<512*512;i++){const x=i%512,y=Math.floor(i/512),grain=(r()-.5)*35,low=8*Math.sin(x*.035)*Math.cos(y*.029)+7*Math.sin((x+y)*.012),v=grain+low,base=kind==='path'?[151,148,137]:[76,91,54];for(let k=0;k<3;k++)im.data[i*4+k]=clamp(base[k]+v,0,255);im.data[i*4+3]=255;}
- g.putImageData(im,0,0);
- for(let i=0;i<3000;i++){const x=r()*512,y=r()*512,n=r();g.fillStyle=kind==='path'?(n>.6?'#c3c0b280':'#575b5570'):(n>.5?'#a3a46d55':'#37442c65');g.fillRect(x,y,1+r()*2,1+r()*2);}
- const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());return t;
-}
-const groundTex=texture('grass');groundTex.repeat.set(30,30);
-const lawn=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.MeshStandardMaterial({map:groundTex,roughness:1}));lawn.rotation.x=-Math.PI/2;lawn.position.y=-.018;lawn.receiveShadow=true;scene.add(lawn);
-const pathTex=texture('path');pathTex.repeat.set(3,22);
-const path=new THREE.Mesh(new THREE.PlaneGeometry(11,65),new THREE.MeshStandardMaterial({map:pathTex,roughness:.92,metalness:0}));path.rotation.x=-Math.PI/2;path.position.set(0,0,4);path.receiveShadow=true;scene.add(path);
-// A restrained park backdrop, an original procedural environment. Sparse trees
-// stay well behind the performance area; keep lighting/shadows the focus.
-const rng=random(143),dummy=new THREE.Object3D(),trunkGeo=new THREE.CylinderGeometry(.075,.15,1,7),leafGeo=new THREE.IcosahedronGeometry(1,2);
-const trunkMaterial=new THREE.MeshStandardMaterial({color:0x6a6250,roughness:1});
-const leavesMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1});
-const trunks=new THREE.InstancedMesh(trunkGeo,trunkMaterial,38),leaves=new THREE.InstancedMesh(leafGeo,leavesMaterial,38*9);
-let ti=0,li=0;for(const side of [-1,1])for(let i=0;i<19;i++){
- const x=side*(7+rng()*7),z=-20+i*2.7+rng()*2,h=2.3+rng()*2.6;
- dummy.position.set(x,h/2,z);dummy.rotation.set((rng()-.5)*.05,0,(rng()-.5)*.08);dummy.scale.set(1,h,1);dummy.updateMatrix();trunks.setMatrixAt(ti++,dummy.matrix);
- for(let j=0;j<9;j++){const a=rng()*Math.PI*2,r=rng()*1.3;dummy.position.set(x+Math.cos(a)*r,h+(rng()-.3)*1.35,z+Math.sin(a)*r);dummy.rotation.set(rng(),rng(),rng());dummy.scale.set(.75+rng()*.9,.85+rng()*.85,.8+rng()*.8);dummy.updateMatrix();leaves.setMatrixAt(li,dummy.matrix);leaves.setColorAt(li++,new THREE.Color().setHSL(.20+rng()*.08,.22+rng()*.18,.22+rng()*.12));}
-}
-trunks.castShadow=true;trunks.receiveShadow=true;leaves.castShadow=true;leaves.receiveShadow=true;scene.add(trunks,leaves);
-const curb=new THREE.Mesh(new THREE.BoxGeometry(.12,.12,65),new THREE.MeshStandardMaterial({color:0xa7a396,roughness:1}));curb.position.set(5.5,.035,4);curb.receiveShadow=true;scene.add(curb);const other=curb.clone();other.position.x=-5.5;scene.add(other);
 const noise=document.createElement('canvas');noise.width=noise.height=128;const ng=noise.getContext('2d'),noisePattern=ng.createImageData(128,128);
 function paintNoise(frame){
  const r=random(1234+frame*123);for(let i=0;i<noisePattern.data.length;i+=4){const v=r()<.5?0:255;noisePattern.data[i]=noisePattern.data[i+1]=noisePattern.data[i+2]=v;noisePattern.data[i+3]=4+r()*9;}ng.putImageData(noisePattern,0,0);
@@ -50,18 +31,27 @@ function persist(){try{localStorage.setItem(KEY,JSON.stringify(s));}catch{}}
 function db(){return new Promise((resolve,reject)=>{const req=indexedDB.open(DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('assets');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function assetStore(mode,value){const d=await db();try{return await new Promise((resolve,reject)=>{const tx=d.transaction('assets',mode==='get'?'readonly':'readwrite'),st=tx.objectStore('assets');const q=mode==='get'?st.get('current'):mode==='put'?st.put(value,'current'):st.delete('current');let result;q.onsuccess=()=>result=q.result;tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}finally{d.close();}}
 function updateSettings(){
- for(const k of ['height','heading','offset','speed','rate','shot','angle','light','shake','exposure','notes'])$(k).value=s[k];
+ for(const k of ['height','heading','offset','speed','rate','shot','angle','shake','exposure','notes'])$(k).value=s[k];
  for(const [k,value] of [['heading',s.heading+'°'],['offset',s.offset+' cm'],['speed',s.speed.toFixed(2)+' m/s'],['rate',s.rate.toFixed(2)+'×'],['shake',s.shake+'%'],['exposure',s.exposure.toFixed(2)+'×']])$(k+'-out').textContent=value;
  document.querySelectorAll('[data-quality]').forEach(b=>{const on=b.dataset.quality===s.quality;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!!recording;});
  for(const c of document.querySelectorAll('[data-review]'))c.checked=!!s.review[c.dataset.review];
  const [w,h]=dimensions(s.quality);if(out.width!==w||out.height!==h){out.width=w;out.height=h;renderer.setSize(w,h,false);} $('format').textContent=w+' × '+h+' · 30 fps';
- renderer.toneMappingExposure=s.exposure;sun.intensity=s.light==='sun'?3.5:1.65;lighting.intensity=s.light==='sun'?1.15:2.35;scene.environmentIntensity=s.light==='sun'?.22:.4;
+ renderer.toneMappingExposure=s.exposure;applyEnvironment(s.light);
+ document.querySelectorAll('[data-light]').forEach(b=>{const on=b.dataset.light===s.light;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!!recording;});
  if(model){root.scale.setScalar(s.height/100/size);model.position.y=baseY;root.position.y=s.offset/100;}
  frameNeeded=true;
 }
+function applyEnvironment(mode){
+ environments.set(mode);const studio=mode==='studio',direct=mode==='sun';
+ sun.color.set(direct?0xffe5bb:studio?0xffffff:0xe4ebf2);sun.intensity=direct?3.45:studio?1.25:.75;
+ lighting.color.set(studio?0xf0f0f0:direct?0xbad7ff:0xdbe5ee);lighting.groundColor.set(studio?0x9d9d9d:0x85845e);
+ lighting.intensity=direct?1.25:studio?1.45:1.9;fill.color.set(studio?0xffffff:0xd6e4ef);fill.intensity=studio?.65:direct?.16:.65;
+ scene.environmentIntensity=studio?.5:direct?.45:.65;contact.material.opacity=studio?.53:direct?.4:.7;
+ sun.shadow.normalBias=.018;sun.shadow.bias=-.00015;
+}
 function disposeModel(){if(!model)return;mixer?.stopAllAction();mixer?.uncacheRoot(model);root.remove(model);const disposed=new Set();model.traverse(o=>{for(const m of Array.isArray(o.material)?o.material:[o.material])if(m&&!disposed.has(m)){for(const v of Object.values(m))if(v?.isTexture&&!disposed.has(v)){v.dispose();disposed.add(v);}m.dispose();disposed.add(m);}if(o.geometry&&!disposed.has(o.geometry)){o.geometry.dispose();disposed.add(o.geometry);}});model=null;mixer=null;clips=[];actions={};}
 function transport(){
- const on=!!model&&!busy;$('play').disabled=!on||!!recording;$('restart').disabled=!on||!!recording;$('time').disabled=!on||!!recording;$('record').disabled=!on;$('still').disabled=!on||!!recording;$('clear').disabled=!on||!!recording;$('idle').disabled=!model||!clips.length||!!recording;$('walk').disabled=!model||!clips.length||!!recording;$('play').textContent=playing?'Pause':'Play';$('record').textContent=recording?'Stop recording':'Record 10-second clip';document.body.classList.toggle('recording',!!recording);
+ const on=!!model&&!busy;$('play').disabled=!on||!!recording;$('restart').disabled=!on||!!recording;$('time').disabled=!on||!!recording;$('record').disabled=!on;$('still').disabled=!on||!!recording;$('clear').disabled=!on||!!recording;$('idle').disabled=!model||!clips.length||!!recording;$('walk').disabled=!model||!clips.length||!!recording;$('play').textContent=playing?'Pause':'Play';$('record').textContent=recording?'Stop recording':'Record 10-second clip';document.body.classList.toggle('recording',!!recording);$('compare').disabled=!on||!!recording;document.querySelectorAll('[data-light]').forEach(b=>b.disabled=!!recording);
 }
 function normalizeClip(clip,height){
  // Remove net horizontal root drift only, preserving hip sway and vertical motion.
@@ -108,7 +98,8 @@ function poseAt(t){
  const follow=s.shot!=='fixed',portrait=s.shot==='portrait',mid=timeline(5,s,!!actions.walk),origin=follow?path:mid;
  const a=angle+(follow?path.yaw:mid.yaw),distance=portrait?2.55:s.shot==='fixed'?(actions.walk?8.2:3.7):3.8;
  const j=cameraJitter(t,s.shake);cam.position.set(origin.x+Math.sin(a)*distance+j.x,portrait?h*.87+j.y:h*.64+j.y,origin.z+Math.cos(a)*distance);cam.lookAt(origin.x,portrait?h*.78:h*.51,origin.z);cam.rotateZ(j.roll);
- sun.position.set(origin.x-5,8,origin.z+4);sun.target.position.set(origin.x,0,origin.z);sun.target.updateMatrixWorld();
+ contact.visible=!!model;contact.position.set(path.x,.004,path.z);contact.rotation.z=path.yaw+THREE.MathUtils.degToRad(s.heading);contact.scale.setScalar(h/1.62);contact.material.opacity=(s.light==='studio'?.53:s.light==='sun'?.4:.7)*Math.max(0,1-Math.max(0,s.offset)/20);
+ sun.position.set(origin.x-(s.light==='sun'?5:s.light==='studio'?3:2),s.light==='sun'?8:11,origin.z+(s.light==='sun'?4:2));sun.target.position.set(origin.x,0,origin.z);sun.target.updateMatrixWorld();
 }
 function draw(t){
  poseAt(t);renderer.render(scene,cam);ctx.clearRect(0,0,out.width,out.height);ctx.imageSmoothingEnabled=true;
@@ -129,11 +120,11 @@ function stopRecord(){
 function finishRecord(rr){
  const blob=new Blob(rr.chunks,{type:rr.rec.mimeType||rr.type});rr.stream.getTracks().forEach(t=>t.stop());recording=null;transport();updateSettings();
  if(!blob.size){status('The browser did not return video data. Try saving a frame instead.');return;}
- if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL=URL.createObjectURL(blob);const link=$('download');link.href=downloadURL;link.download='benchmark-'+rr.quality+'.'+(blob.type.includes('mp4')?'mp4':'webm');link.hidden=false;link.textContent='Download '+(blob.type.includes('mp4')?'MP4':'WebM')+' · '+(blob.size/1048576).toFixed(1)+' MB';status('Recording ready'+(rr.frames<270?' · fewer than 270 frames rendered; device may be too slow for 30 fps.':'.'));
+ if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL=URL.createObjectURL(blob);const link=$('download');link.href=downloadURL;link.download='benchmark-'+rr.light+'-'+rr.quality+'.'+(blob.type.includes('mp4')?'mp4':'webm');link.hidden=false;link.textContent='Download '+(blob.type.includes('mp4')?'MP4':'WebM')+' · '+(blob.size/1048576).toFixed(1)+' MB';status('Recording ready'+(rr.frames<270?' · fewer than 270 frames rendered; device may be too slow for 30 fps.':'.'));
 }
 function record(){
  if(recording){stopRecord();return;}if(!model||busy)return;if(!out.captureStream||typeof MediaRecorder==='undefined'){status('Video capture is unavailable in this browser. Save still frames or use a browser with MediaRecorder.');return;}
- try{stopPlay();time=0;draw(time);const stream=out.captureStream(FPS),type=codecCandidates().find(x=>MediaRecorder.isTypeSupported(x))||'',rec=new MediaRecorder(stream,{...(type?{mimeType:type}:{}),videoBitsPerSecond:s.quality==='sd'?2500000:8000000}),rr={rec,stream,type,quality:s.quality,chunks:[],frames:0,stopping:false};
+ try{stopPlay();time=0;draw(time);const stream=out.captureStream(FPS),type=codecCandidates().find(x=>MediaRecorder.isTypeSupported(x))||'',rec=new MediaRecorder(stream,{...(type?{mimeType:type}:{}),videoBitsPerSecond:s.quality==='sd'?2500000:8000000}),rr={rec,stream,type,quality:s.quality,light:s.light,chunks:[],frames:0,stopping:false};
  recording=rr;rec.ondataavailable=e=>{if(e.data.size)rr.chunks.push(e.data);};rec.onstop=()=>finishRecord(rr);rec.onerror=e=>{status('Recording failed: '+(e.error?.message||'encoder error'));stopRecord();};$('download').hidden=true;rec.start(250);startPlay();status('Recording · keep this screen open for 10 seconds.');transport();
  }catch(e){recording?.stream.getTracks().forEach(t=>t.stop());recording=null;transport();status('Could not record: '+e.message);}
 }
@@ -142,13 +133,22 @@ let prevFrame=-1;function loop(now){
  if(playing){time=Math.min(DURATION,(now-epoch)/1000);const frame=Math.floor(time*FPS);if(frame!==prevFrame||frameNeeded){prevFrame=frame;draw(frame/FPS);if(recording)recording.frames++;}if(time>=DURATION){if(recording)stopRecord();else stopPlay();}}
  else if(frameNeeded&&!recording)draw(time);
 }
-for(const id of ['height','heading','offset','speed','rate','shot','angle','light','shake','exposure','notes'])$(id).addEventListener('input',()=>{if(recording)return;const num=['height','heading','offset','speed','rate','shake','exposure'].includes(id);s=settings({...s,[id]:num?Number($(id).value):$(id).value});updateSettings();persist();});
+for(const id of ['height','heading','offset','speed','rate','shot','angle','shake','exposure','notes'])$(id).addEventListener('input',()=>{if(recording)return;const num=['height','heading','offset','speed','rate','shake','exposure'].includes(id);s=settings({...s,[id]:num?Number($(id).value):$(id).value});updateSettings();persist();});
 for(const key of ['idle','walk'])$(key).onchange=()=>{s[key]=$(key).value;chooseActions();persist();};
 document.querySelectorAll('[data-quality]').forEach(b=>b.onclick=()=>{if(recording)return;s.quality=b.dataset.quality;updateSettings();persist();});
+document.querySelectorAll('[data-light]').forEach(b=>b.onclick=()=>{if(recording)return;s.light=b.dataset.light;updateSettings();persist();});
+$('compare').onclick=()=>{
+ if(!model||recording)return;stopPlay();const previous=s.light,t=time,labels={studio:'Studio',soft:'Overcast',sun:'Sunlight'};
+ const sheet=document.createElement('canvas');sheet.width=out.width*3;sheet.height=out.height+42;const g=sheet.getContext('2d');g.fillStyle='#171b21';g.fillRect(0,0,sheet.width,sheet.height);g.font='22px system-ui';g.fillStyle='#ffffff';
+ try{for(const [i,mode] of ['studio','soft','sun'].entries()){s.light=mode;applyEnvironment(mode);draw(t);g.drawImage(out,i*out.width,42);g.fillText(labels[mode]+' · '+t.toFixed(2)+'s',i*out.width+14,28);}}
+ finally{s.light=previous;updateSettings();draw(t);}
+ $('comparison').hidden=false;$('comparison-image').src=sheet.toDataURL('image/png');$('comparison-link').href=$('comparison-image').src;$('comparison-link').download='benchmark-comparison-'+t.toFixed(2)+'s.png';$('comparison-title').textContent='Same frame · '+t.toFixed(2)+' seconds';
+};
+$('close-comparison').onclick=()=>$('comparison').hidden=true;
 for(const c of document.querySelectorAll('[data-review]'))c.onchange=()=>{s.review[c.dataset.review]=c.checked;persist();};
 for(const id of ['file','empty-file'])$(id).onchange=()=>{loadFile($(id).files[0]);$(id).value='';};
 $('play').onclick=()=>playing?stopPlay():startPlay();$('restart').onclick=()=>{time=0;epoch=performance.now();frameNeeded=true;};$('time').oninput=()=>{stopPlay();time=Number($('time').value);frameNeeded=true;};
-$('record').onclick=record;$('still').onclick=()=>{draw(time);out.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='benchmark-'+s.quality+'-'+time.toFixed(2)+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);},'image/png');};
+$('record').onclick=record;$('still').onclick=()=>{draw(time);out.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='benchmark-'+s.light+'-'+s.quality+'-'+time.toFixed(2)+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);},'image/png');};
 $('clear').onclick=async()=>{if(recording)return;loadToken++;stopPlay();disposeModel();assetName='';$('empty').hidden=false;$('model-name').textContent='No model imported';time=0;try{await assetStore('delete');}catch{}transport();frameNeeded=true;status('Model removed.');};
 $('remember').onchange=async()=>{if(!$('remember').checked){try{await assetStore('delete');status('Local import copy removed. Your open model is unchanged.');}catch{status('Could not remove local copy.');}}};
 $('reset').onclick=()=>{if(recording)return;s=settings({...defaults,idle:s.idle,walk:s.walk});updateSettings();persist();time=0;stopPlay();};

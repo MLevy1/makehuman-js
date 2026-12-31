@@ -6,6 +6,8 @@ assert.equal(timeline(0,defaults).distance,0);assert.equal(timeline(10,defaults)
 assert.equal(timeline(7,defaults,false).distance,0);assert.equal(timeline(10,defaults).distance,timeline(9,defaults).distance);
 for(let i=1;i<=300;i++){const a=timeline((i-1)/30,defaults),b=timeline(i/30,defaults);assert(b.distance>=a.distance);assert(b.distance-a.distance<=defaults.speed/30+.00001);}
 assert.equal(settings({height:1000}).height,230);assert.equal(settings({quality:'x'}).quality,'sd');assert.equal(DURATION,10);
+for(const light of ['studio','soft','sun']){assert.equal(settings({light}).light,light);assert.deepEqual(timeline(5,settings({light})),timeline(5,defaults));}
+assert.equal(settings({light:'bad'}).light,'soft');
 assert(Object.values(cameraJitter(2,0)).every(v=>v===0));
 console.log('Benchmark duration, motion curve, clip selection, quality and settings passed.');
 

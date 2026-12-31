@@ -3,7 +3,7 @@ export const defaults=Object.freeze({quality:'sd',height:162,heading:0,offset:0,
 export const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 export const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x);};
 export function settings(input={}){
- const s={...defaults};for(const [key,values] of Object.entries({quality:['clean','sd'],shot:['follow','fixed','portrait'],angle:['front','side','back'],light:['soft','sun']}))if(values.includes(input[key]))s[key]=input[key];
+ const s={...defaults};for(const [key,values] of Object.entries({quality:['clean','sd'],shot:['follow','fixed','portrait'],angle:['front','side','back'],light:['studio','soft','sun']}))if(values.includes(input[key]))s[key]=input[key];
  for(const [key,[min,max]] of Object.entries({height:[100,230],heading:[-180,180],offset:[-25,25],speed:[.3,1.8],rate:[.6,1.5],shake:[0,100],exposure:[.6,1.5]}))if(Number.isFinite(input[key]))s[key]=clamp(input[key],min,max);
  for(const k of ['idle','walk','notes'])if(typeof input[k]==='string')s[k]=input[k].slice(0,k==='notes'?2000:250);
  s.review=input.review&&typeof input.review==='object'?{...input.review}:{};
