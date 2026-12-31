@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createMaterialOverrides} from './materials.js';
 import {buildEnvironments} from './environment.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {DURATION,FPS,defaults,settings,dimensions,chooseClips,timeline,cameraJitter,codecCandidates,clamp,validateGLB} from './benchmark.mjs';
 
 const $=id=>document.getElementById(id),out=$('output'),ctx=out.getContext('2d',{alpha:false}),loader=new GLTFLoader();
 const KEY='cinematic-benchmark-settings-v1',DB='cinematic-benchmark-v1';
+let materialOverrides=null;
 let s=settings(), model=null,mixer=null,clips=[],actions={},assetName='',size=1,baseY=0,time=0,playing=false,epoch=0,recording=null,downloadURL=null,loadToken=0,busy=false,frameNeeded=true;
 try{s=settings(JSON.parse(localStorage.getItem(KEY)||'{}'));}catch{}
 let renderer;
@@ -30,6 +32,7 @@ function status(msg){$('status').textContent=msg;}
 function persist(){try{localStorage.setItem(KEY,JSON.stringify(s));}catch{}}
 function db(){return new Promise((resolve,reject)=>{const req=indexedDB.open(DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('assets');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function assetStore(mode,value){const d=await db();try{return await new Promise((resolve,reject)=>{const tx=d.transaction('assets',mode==='get'?'readonly':'readwrite'),st=tx.objectStore('assets');const q=mode==='get'?st.get('current'):mode==='put'?st.put(value,'current'):st.delete('current');let result;q.onsuccess=()=>result=q.result;tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}finally{d.close();}}
+const materialControls=['skinRoughness','hairRoughness','skinScatter','skinVariation','hairAnisotropy','hairDirection'];
 function updateSettings(){
  for(const k of ['height','heading','offset','speed','rate','shot','angle','shake','exposure','notes'])$(k).value=s[k];
  for(const [k,value] of [['heading',s.heading+'°'],['offset',s.offset+' cm'],['speed',s.speed.toFixed(2)+' m/s'],['rate',s.rate.toFixed(2)+'×'],['shake',s.shake+'%'],['exposure',s.exposure.toFixed(2)+'×']])$(k+'-out').textContent=value;
@@ -38,6 +41,9 @@ function updateSettings(){
  const [w,h]=dimensions(s.quality);if(out.width!==w||out.height!==h){out.width=w;out.height=h;renderer.setSize(w,h,false);} $('format').textContent=w+' × '+h+' · 30 fps';
  renderer.toneMappingExposure=s.exposure;applyEnvironment(s.light);
  document.querySelectorAll('[data-light]').forEach(b=>{const on=b.dataset.light===s.light;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!!recording;});
+ for(const key of materialControls){$(key).value=s[key];$(key+'-out').textContent=key==='hairDirection'?s[key]+'°':s[key].toFixed(2);}
+ for(const b of document.querySelectorAll('[data-material-mode]')){const on=b.dataset.materialMode===s.materialMode;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!!recording;}
+ materialOverrides?.apply(s.materialMode,s);updateMaterialStatus();
  if(model){root.scale.setScalar(s.height/100/size);model.position.y=baseY;root.position.y=s.offset/100;}
  frameNeeded=true;
 }
@@ -49,9 +55,9 @@ function applyEnvironment(mode){
  scene.environmentIntensity=studio?.5:direct?.45:.65;contact.material.opacity=studio?.53:direct?.4:.7;
  sun.shadow.normalBias=.018;sun.shadow.bias=-.00015;
 }
-function disposeModel(){if(!model)return;mixer?.stopAllAction();mixer?.uncacheRoot(model);root.remove(model);const disposed=new Set();model.traverse(o=>{for(const m of Array.isArray(o.material)?o.material:[o.material])if(m&&!disposed.has(m)){for(const v of Object.values(m))if(v?.isTexture&&!disposed.has(v)){v.dispose();disposed.add(v);}m.dispose();disposed.add(m);}if(o.geometry&&!disposed.has(o.geometry)){o.geometry.dispose();disposed.add(o.geometry);}});model=null;mixer=null;clips=[];actions={};}
+function disposeModel(){if(!model)return;materialOverrides?.dispose();materialOverrides=null;renderMaterialList();mixer?.stopAllAction();mixer?.uncacheRoot(model);root.remove(model);const disposed=new Set();model.traverse(o=>{for(const m of Array.isArray(o.material)?o.material:[o.material])if(m&&!disposed.has(m)){for(const v of Object.values(m))if(v?.isTexture&&!disposed.has(v)){v.dispose();disposed.add(v);}m.dispose();disposed.add(m);}if(o.geometry&&!disposed.has(o.geometry)){o.geometry.dispose();disposed.add(o.geometry);}});model=null;mixer=null;clips=[];actions={};}
 function transport(){
- const on=!!model&&!busy;$('play').disabled=!on||!!recording;$('restart').disabled=!on||!!recording;$('time').disabled=!on||!!recording;$('record').disabled=!on;$('still').disabled=!on||!!recording;$('clear').disabled=!on||!!recording;$('idle').disabled=!model||!clips.length||!!recording;$('walk').disabled=!model||!clips.length||!!recording;$('play').textContent=playing?'Pause':'Play';$('record').textContent=recording?'Stop recording':'Record 10-second clip';document.body.classList.toggle('recording',!!recording);$('compare').disabled=!on||!!recording;document.querySelectorAll('[data-light]').forEach(b=>b.disabled=!!recording);
+ const on=!!model&&!busy;$('play').disabled=!on||!!recording;$('restart').disabled=!on||!!recording;$('time').disabled=!on||!!recording;$('record').disabled=!on;$('still').disabled=!on||!!recording;$('clear').disabled=!on||!!recording;$('idle').disabled=!model||!clips.length||!!recording;$('walk').disabled=!model||!clips.length||!!recording;$('play').textContent=playing?'Pause':'Play';$('record').textContent=recording?'Stop recording':'Record 10-second clip';document.body.classList.toggle('recording',!!recording);$('compare').disabled=!on||!!recording;$('compare-materials').disabled=!on||!!recording;document.querySelectorAll('[data-material-mode]').forEach(b=>b.disabled=!!recording);document.querySelectorAll('[data-light]').forEach(b=>b.disabled=!!recording);
 }
 function normalizeClip(clip,height){
  // Remove net horizontal root drift only, preserving hip sway and vertical motion.
@@ -76,6 +82,7 @@ async function loadFile(file,save=true){
   const gltf=await loader.parseAsync(buffer,'');if(token!==loadToken)return;
   const next=gltf.scene;next.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(next);const h=box.max.y-box.min.y;if(!(h>1e-5)||!Number.isFinite(h))throw Error('The model has no usable geometry.');
   disposeModel();size=h;const center=box.getCenter(new THREE.Vector3());baseY=-box.min.y;model=new THREE.Group();next.position.x-=center.x;next.position.z-=center.z;model.add(next);root.add(model);model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;if(o.isSkinnedMesh)o.frustumCulled=false;}});
+  materialOverrides=createMaterialOverrides(model,file.name+'|'+file.size,s.materialRoles);renderMaterialList();
   mixer=new THREE.AnimationMixer(next);clips=gltf.animations.map((c,i)=>{const x=normalizeClip(c,size);x.name=c.name?c.name+' ['+(i+1)+']':'Animation '+(i+1);return x;});
   assetName=file.name;$('model-name').textContent=assetName+' · '+clips.length+' animation'+(clips.length===1?'':'s');
   for(const key of ['idle','walk']){const selected=s[key],el=$(key);el.replaceChildren(new Option(key==='idle'?'None (rest pose)':'None (no travel)',''));for(const c of clips)el.add(new Option(c.name,c.name));s[key]=clips.some(c=>c.name===selected)?selected:chooseClips(clips.map(c=>c.name))[key];el.value=s[key];}
@@ -95,9 +102,9 @@ function poseAt(t){
   }mixer.update(0);}
  }
  const h=s.height/100,angle=s.angle==='front'?Math.PI*.22:s.angle==='side'?Math.PI*.5:Math.PI*.8;
- const follow=s.shot!=='fixed',portrait=s.shot==='portrait',mid=timeline(5,s,!!actions.walk),origin=follow?path:mid;
- const a=angle+(follow?path.yaw:mid.yaw),distance=portrait?2.55:s.shot==='fixed'?(actions.walk?8.2:3.7):3.8;
- const j=cameraJitter(t,s.shake);cam.position.set(origin.x+Math.sin(a)*distance+j.x,portrait?h*.87+j.y:h*.64+j.y,origin.z+Math.cos(a)*distance);cam.lookAt(origin.x,portrait?h*.78:h*.51,origin.z);cam.rotateZ(j.roll);
+ const follow=s.shot!=='fixed',portrait=s.shot==='portrait',detail=s.shot==='detail',mid=timeline(5,s,!!actions.walk),origin=follow?path:mid;
+ const a=angle+(follow?path.yaw:mid.yaw),distance=detail?1.12*h/1.62:portrait?2.55:s.shot==='fixed'?(actions.walk?8.2:3.7):3.8;
+ const j=cameraJitter(t,s.shake);cam.position.set(origin.x+Math.sin(a)*distance+j.x,detail?h*.91+j.y:portrait?h*.87+j.y:h*.64+j.y,origin.z+Math.cos(a)*distance);cam.lookAt(origin.x,detail?h*.90:portrait?h*.78:h*.51,origin.z);cam.rotateZ(j.roll);
  contact.visible=!!model;contact.position.set(path.x,.004,path.z);contact.rotation.z=path.yaw+THREE.MathUtils.degToRad(s.heading);contact.scale.setScalar(h/1.62);contact.material.opacity=(s.light==='studio'?.53:s.light==='sun'?.4:.7)*Math.max(0,1-Math.max(0,s.offset)/20);
  sun.position.set(origin.x-(s.light==='sun'?5:s.light==='studio'?3:2),s.light==='sun'?8:11,origin.z+(s.light==='sun'?4:2));sun.target.position.set(origin.x,0,origin.z);sun.target.updateMatrixWorld();
 }
@@ -120,11 +127,11 @@ function stopRecord(){
 function finishRecord(rr){
  const blob=new Blob(rr.chunks,{type:rr.rec.mimeType||rr.type});rr.stream.getTracks().forEach(t=>t.stop());recording=null;transport();updateSettings();
  if(!blob.size){status('The browser did not return video data. Try saving a frame instead.');return;}
- if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL=URL.createObjectURL(blob);const link=$('download');link.href=downloadURL;link.download='benchmark-'+rr.light+'-'+rr.quality+'.'+(blob.type.includes('mp4')?'mp4':'webm');link.hidden=false;link.textContent='Download '+(blob.type.includes('mp4')?'MP4':'WebM')+' · '+(blob.size/1048576).toFixed(1)+' MB';status('Recording ready'+(rr.frames<270?' · fewer than 270 frames rendered; device may be too slow for 30 fps.':'.'));
+ if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL=URL.createObjectURL(blob);const link=$('download');link.href=downloadURL;link.download='benchmark-'+rr.light+'-'+rr.materialMode+'-'+rr.quality+'.'+(blob.type.includes('mp4')?'mp4':'webm');link.hidden=false;link.textContent='Download '+(blob.type.includes('mp4')?'MP4':'WebM')+' · '+(blob.size/1048576).toFixed(1)+' MB';status('Recording ready'+(rr.frames<270?' · fewer than 270 frames rendered; device may be too slow for 30 fps.':'.'));
 }
 function record(){
  if(recording){stopRecord();return;}if(!model||busy)return;if(!out.captureStream||typeof MediaRecorder==='undefined'){status('Video capture is unavailable in this browser. Save still frames or use a browser with MediaRecorder.');return;}
- try{stopPlay();time=0;draw(time);const stream=out.captureStream(FPS),type=codecCandidates().find(x=>MediaRecorder.isTypeSupported(x))||'',rec=new MediaRecorder(stream,{...(type?{mimeType:type}:{}),videoBitsPerSecond:s.quality==='sd'?2500000:8000000}),rr={rec,stream,type,quality:s.quality,light:s.light,chunks:[],frames:0,stopping:false};
+ try{stopPlay();time=0;draw(time);const stream=out.captureStream(FPS),type=codecCandidates().find(x=>MediaRecorder.isTypeSupported(x))||'',rec=new MediaRecorder(stream,{...(type?{mimeType:type}:{}),videoBitsPerSecond:s.quality==='sd'?2500000:8000000}),rr={rec,stream,type,quality:s.quality,light:s.light,materialMode:s.materialMode,chunks:[],frames:0,stopping:false};
  recording=rr;rec.ondataavailable=e=>{if(e.data.size)rr.chunks.push(e.data);};rec.onstop=()=>finishRecord(rr);rec.onerror=e=>{status('Recording failed: '+(e.error?.message||'encoder error'));stopRecord();};$('download').hidden=true;rec.start(250);startPlay();status('Recording · keep this screen open for 10 seconds.');transport();
  }catch(e){recording?.stream.getTracks().forEach(t=>t.stop());recording=null;transport();status('Could not record: '+e.message);}
 }
@@ -137,21 +144,43 @@ for(const id of ['height','heading','offset','speed','rate','shot','angle','shak
 for(const key of ['idle','walk'])$(key).onchange=()=>{s[key]=$(key).value;chooseActions();persist();};
 document.querySelectorAll('[data-quality]').forEach(b=>b.onclick=()=>{if(recording)return;s.quality=b.dataset.quality;updateSettings();persist();});
 document.querySelectorAll('[data-light]').forEach(b=>b.onclick=()=>{if(recording)return;s.light=b.dataset.light;updateSettings();persist();});
-$('compare').onclick=()=>{
- if(!model||recording)return;stopPlay();const previous=s.light,t=time,labels={studio:'Studio',soft:'Overcast',sun:'Sunlight'};
+function updateMaterialStatus(){
+ const e=materialOverrides?.entries||[],skin=e.filter(x=>x.role==='skin').length,hair=e.filter(x=>x.role==='hair').length;
+ $('material-status').textContent=!e.length?'Load a model to detect skin and hair.':skin+' skin · '+hair+' hair · '+(e.length-skin-hair)+' unchanged'+(!skin&&!hair?' — assign roles below.':'.');
+ $('material-note').textContent=s.materialMode==='original'?'Imported materials, unmodified.':s.materialMode==='corrected'?'Adjusted roughness and dielectric highlights.': 'Corrected materials plus simulated skin scattering, surface variation and directional hair reflection.';
+}
+function renderMaterialList(){
+ const list=$('material-list');list.replaceChildren();
+ for(const e of materialOverrides?.entries||[]){
+  const row=document.createElement('label');row.className='material-row';const title=document.createElement('span');title.textContent=e.name;const small=document.createElement('small');small.textContent=Number.isFinite(e.original.roughness)?'Original roughness '+e.original.roughness.toFixed(2):'Unsupported shader';title.append(small);
+  const select=document.createElement('select');select.setAttribute('aria-label','Material role: '+e.name);for(const [v,l] of [['keep','Unchanged'],['skin','Skin'],['hair','Hair']])select.add(new Option(l,v));select.value=e.role;select.disabled=!e.original.isMeshStandardMaterial;
+  select.onchange=()=>{if(recording)return;materialOverrides.setRole(e,select.value);s.materialRoles[e.key]=e.role;updateSettings();persist();};row.append(title,select);list.append(row);
+ }
+ updateMaterialStatus();
+}
+document.querySelectorAll('[data-material-mode]').forEach(b=>b.onclick=()=>{if(recording)return;s.materialMode=b.dataset.materialMode;updateSettings();persist();});
+for(const key of materialControls)$(key).oninput=()=>{if(recording)return;s=settings({...s,[key]:Number($(key).value)});updateSettings();persist();};
+$('reset-materials').onclick=()=>{if(recording)return;for(const key of materialControls)s[key]=defaults[key];for(const e of materialOverrides?.entries||[]){materialOverrides.setRole(e,e.auto);delete s.materialRoles[e.key];}renderMaterialList();updateSettings();persist();};
+function compareFrames(type){
+ if(!model||recording)return;stopPlay();
+ const previousLight=s.light,previousMaterial=s.materialMode,t=time,materials=type==='materials',modes=materials?['original','corrected','enhanced']:['studio','soft','sun'],labels={studio:'Studio',soft:'Overcast',sun:'Sunlight',original:'Original',corrected:'Corrected',enhanced:'Organic'};
  const sheet=document.createElement('canvas');sheet.width=out.width*3;sheet.height=out.height+42;const g=sheet.getContext('2d');g.fillStyle='#171b21';g.fillRect(0,0,sheet.width,sheet.height);g.font='22px system-ui';g.fillStyle='#ffffff';
- try{for(const [i,mode] of ['studio','soft','sun'].entries()){s.light=mode;applyEnvironment(mode);draw(t);g.drawImage(out,i*out.width,42);g.fillText(labels[mode]+' · '+t.toFixed(2)+'s',i*out.width+14,28);}}
- finally{s.light=previous;updateSettings();draw(t);}
- $('comparison').hidden=false;$('comparison-image').src=sheet.toDataURL('image/png');$('comparison-link').href=$('comparison-image').src;$('comparison-link').download='benchmark-comparison-'+t.toFixed(2)+'s.png';$('comparison-title').textContent='Same frame · '+t.toFixed(2)+' seconds';
-};
+ try{for(const [i,mode] of modes.entries()){
+  if(materials){s.materialMode=mode;materialOverrides?.apply(mode,s);}else{s.light=mode;applyEnvironment(mode);}
+  draw(t);g.drawImage(out,i*out.width,42);g.fillText(labels[mode]+' · '+t.toFixed(2)+'s',i*out.width+14,28);
+ }}
+ finally{s.light=previousLight;s.materialMode=previousMaterial;updateSettings();draw(t);}
+ $('comparison').hidden=false;$('comparison-image').src=sheet.toDataURL('image/png');$('comparison-image').alt=materials?'Original, corrected and organic materials at the same frame':'Studio, overcast and sunlight at the same frame';$('comparison-link').href=$('comparison-image').src;$('comparison-link').download='benchmark-'+type+'-'+t.toFixed(2)+'s.png';$('comparison-title').textContent=(materials?'Material comparison':'Lighting comparison')+' · '+t.toFixed(2)+' seconds';
+}
+$('compare').onclick=()=>compareFrames('lighting');$('compare-materials').onclick=()=>compareFrames('materials');
 $('close-comparison').onclick=()=>$('comparison').hidden=true;
 for(const c of document.querySelectorAll('[data-review]'))c.onchange=()=>{s.review[c.dataset.review]=c.checked;persist();};
 for(const id of ['file','empty-file'])$(id).onchange=()=>{loadFile($(id).files[0]);$(id).value='';};
 $('play').onclick=()=>playing?stopPlay():startPlay();$('restart').onclick=()=>{time=0;epoch=performance.now();frameNeeded=true;};$('time').oninput=()=>{stopPlay();time=Number($('time').value);frameNeeded=true;};
-$('record').onclick=record;$('still').onclick=()=>{draw(time);out.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='benchmark-'+s.light+'-'+s.quality+'-'+time.toFixed(2)+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);},'image/png');};
+$('record').onclick=record;$('still').onclick=()=>{draw(time);out.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='benchmark-'+s.light+'-'+s.materialMode+'-'+s.quality+'-'+time.toFixed(2)+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);},'image/png');};
 $('clear').onclick=async()=>{if(recording)return;loadToken++;stopPlay();disposeModel();assetName='';$('empty').hidden=false;$('model-name').textContent='No model imported';time=0;try{await assetStore('delete');}catch{}transport();frameNeeded=true;status('Model removed.');};
 $('remember').onchange=async()=>{if(!$('remember').checked){try{await assetStore('delete');status('Local import copy removed. Your open model is unchanged.');}catch{status('Could not remove local copy.');}}};
-$('reset').onclick=()=>{if(recording)return;s=settings({...defaults,idle:s.idle,walk:s.walk});updateSettings();persist();time=0;stopPlay();};
+$('reset').onclick=()=>{if(recording)return;s=settings({...defaults,idle:s.idle,walk:s.walk});for(const e of materialOverrides?.entries||[])materialOverrides.setRole(e,e.auto);renderMaterialList();updateSettings();persist();time=0;stopPlay();};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing){if(recording){stopRecord();status('Recording stopped because the page was hidden.');}else stopPlay();}});
 updateSettings();transport();requestAnimationFrame(loop);
 (async()=>{try{const cached=await assetStore('get');if(cached?.blob&&!model&&loadToken===0){const file=new File([cached.blob],cached.name,{type:'model/gltf-binary'});await loadFile(file,false);}}catch{}})();

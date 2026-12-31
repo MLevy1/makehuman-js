@@ -1,11 +1,12 @@
 export const DURATION=10,FPS=30;
-export const defaults=Object.freeze({quality:'sd',height:162,heading:0,offset:0,speed:1.05,rate:1,shot:'follow',angle:'front',light:'soft',shake:24,exposure:1,idle:'',walk:'',notes:'',review:{}});
+export const defaults=Object.freeze({quality:'sd',height:162,heading:0,offset:0,speed:1.05,rate:1,shot:'follow',angle:'front',light:'soft',materialMode:'original',skinRoughness:.58,hairRoughness:.52,skinScatter:.6,skinVariation:1,hairAnisotropy:.5,hairDirection:0,materialRoles:{},shake:24,exposure:1,idle:'',walk:'',notes:'',review:{}});
 export const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 export const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x);};
 export function settings(input={}){
- const s={...defaults};for(const [key,values] of Object.entries({quality:['clean','sd'],shot:['follow','fixed','portrait'],angle:['front','side','back'],light:['studio','soft','sun']}))if(values.includes(input[key]))s[key]=input[key];
- for(const [key,[min,max]] of Object.entries({height:[100,230],heading:[-180,180],offset:[-25,25],speed:[.3,1.8],rate:[.6,1.5],shake:[0,100],exposure:[.6,1.5]}))if(Number.isFinite(input[key]))s[key]=clamp(input[key],min,max);
+ const s={...defaults};for(const [key,values] of Object.entries({quality:['clean','sd'],shot:['follow','fixed','portrait','detail'],angle:['front','side','back'],light:['studio','soft','sun'],materialMode:['original','corrected','enhanced']}))if(values.includes(input[key]))s[key]=input[key];
+ for(const [key,[min,max]] of Object.entries({height:[100,230],heading:[-180,180],offset:[-25,25],speed:[.3,1.8],rate:[.6,1.5],shake:[0,100],exposure:[.6,1.5],skinRoughness:[.25,.95],hairRoughness:[.25,.95],skinScatter:[0,1.5],skinVariation:[0,1.5],hairAnisotropy:[0,.9],hairDirection:[0,180]}))if(Number.isFinite(input[key]))s[key]=clamp(input[key],min,max);
  for(const k of ['idle','walk','notes'])if(typeof input[k]==='string')s[k]=input[k].slice(0,k==='notes'?2000:250);
+ s.materialRoles=Object.fromEntries(Object.entries(input.materialRoles&&typeof input.materialRoles==='object'?input.materialRoles:{}).filter(([k,v])=>k.length<=1000&&['skin','hair','keep'].includes(v)).slice(-400));
  s.review=input.review&&typeof input.review==='object'?{...input.review}:{};
  return s;
 }
