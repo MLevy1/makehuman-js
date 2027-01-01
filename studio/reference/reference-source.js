@@ -1,4 +1,6 @@
 import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
+import {buildMirrorMap} from './texture-bake.mjs';
+let textureMirrorMap=null;
 import * as THREE from 'three';
 import {regions,edges,confidence,parseContourStage,normalizeContours,regionVertices,contourMatches,contourRms,refineContours,visiblePoint} from './contour-fit.mjs';
 import {defaultPlacement,normalizePlacement,placementLimits,objectPlacement,placePoints} from './character-placement.mjs';
@@ -23,7 +25,7 @@ import {defaultViewport,viewportPoint,unviewportPoint,panViewport,zoomViewport,M
 
 const $=id=>document.getElementById(id);
 const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el;};
-const titles={front:'Front',side:'Side',back:'Back'};
+const titles={front:'Front',side:'Side (left-facing)',back:'Back',right:'Other side (right-facing)'};
 const cameraViews={front:[0,0,1],side:[1,0,0],back:[0,0,-1],right:[-1,0,0],top:[0,1,0],bottom:[0,-1,0]};
 // Joint centers are sampled from the engine's own joint helper vertex mapping.
 // L/R refer to the subject, not the viewer. Nose tip is a fixed surface vertex.
@@ -1004,12 +1006,12 @@ function launchTextureProjection(){
   openTextureProjection({
    references:()=>Object.values(refs).filter(r=>r.img),
    faces:()=>nativeFaces(human.mesh),
-   capture:(r,faces)=>{
+   capture:(r,faces,mirror=false)=>{
     const origin=human.position.clone(),rotation=human.quaternion.clone(),frame=cameraFrame();
     try{
      const t=objectPlacement(r.placement,neutralFloor(),frame.midY,origin);
      human.position.copy(t.position);human.quaternion.copy(t.q);applyPose(poseRig,r.pose);human.updateMatrixWorld(true);
-     return viewProjection(posedVertices(human.mesh,origin,frame.midY),faces,r,frame,transform(r));
+     return viewProjection(posedVertices(human.mesh,origin,frame.midY),faces,r,frame,transform(r),mirror?textureMirrorMap:null);
     }finally{resetPose(poseRig);human.position.copy(origin);human.quaternion.copy(rotation);human.updateMatrixWorld(true);}
    },
    preview:(atlas,r)=>{
@@ -1307,7 +1309,7 @@ async function start(){
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});renderer.setSize(W,H,false);renderer.setClearColor(0x000000,0);
  renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();contextLost=true;recoveryStatus('Graphics paused · workspace retained');saveRecovery();});
  renderer.domElement.addEventListener('webglcontextrestored',()=>{contextLost=false;meshRevision++;for(const r of Object.values(refs))r.meshCacheKey=null;recoveryStatus('Graphics restored');queue(false,false);});
- human=new Human({...resources,baseUrl:'../data/'});scene.add(human);await human.loadModel();const old=human.mesh.material.materials[0];human.mesh.material.materials[0]=new THREE.MeshPhongMaterial({color:0xb5c8ce,shininess:12,skinning:true,side:THREE.DoubleSide});human.mesh.material.materials[0].name=old.name;human.setPose();body=getBodyIndices(human.mesh.geometry);human.mesh.geometry.computeBoundingBox();calcBounds(false);meshRender('front');
+ human=new Human({...resources,baseUrl:'../data/'});scene.add(human);await human.loadModel();textureMirrorMap=buildMirrorMap(human.mesh.geometry.vertices,nativeFaces(human.mesh));const old=human.mesh.material.materials[0];human.mesh.material.materials[0]=new THREE.MeshPhongMaterial({color:0xb5c8ce,shininess:12,skinning:true,side:THREE.DoubleSide});human.mesh.material.materials[0].name=old.name;human.setPose();body=getBodyIndices(human.mesh.geometry);human.mesh.geometry.computeBoundingBox();calcBounds(false);meshRender('front');
  $('loading-title').textContent='Loading morph library';await human.loadTargets('../data/targets/targets.runs.bin');human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);catalog=buildModifierCatalog(human.modifiers.children);pairs=buildSymmetryPairs(human.modifiers.children);loaded=true;dirtyMesh=true;setBusy(true);status('Ready');flush();$('loading-title').textContent='Checking local recovery';await initRecovery();if(phoneWorkspace()&&!expanded)toggleExpanded(refs[active]);restoring=false;$('loading').hidden=true;setBusy(false);for(const r of Object.values(refs))updateView(r);renderPanel();updateExpanded();queue(false,false);
 }
 start().catch(e=>{console.error(e);$('loading-title').textContent='Unable to start: '+e.message;$('loading').querySelector('.spinner').hidden=true;$('retry').hidden=false;status('Loading failed');});
