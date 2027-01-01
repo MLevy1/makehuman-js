@@ -9,6 +9,8 @@ import {generateExemplars} from './reference/colors/generate-exemplars.mjs';
 import THREE from 'three';
 import {createSkinMasks,skinRegions} from './skin-tone.js';
 import {generateAlignedSkin} from './generate-aligned-skin.mjs';
+// Check the real joint hierarchy before publishing a reference build.
+await import('./reference/reference-preset.test.mjs');
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex').slice(0,16);
