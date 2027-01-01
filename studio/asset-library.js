@@ -1,3 +1,4 @@
+import {normalizeAssetAlpha} from './material-alpha.mjs';
 /* Local MakeHuman attachment library. No asset files are uploaded. */
 import {Zip,ZipPassThrough,strFromU8} from 'fflate';
 import {zipEntries,looseEntry} from './archive-files.js';
@@ -200,7 +201,8 @@ export class LocalProxy extends Proxy{
   g.vertices=r.obj.vertices.map(a=>new THREE.Vector3(...a));g.faces=r.obj.faces.map(f=>new THREE.Face3(...f.map(c=>c[0])));g.faceVertexUvs[0]=r.obj.faces.map(f=>f.map(c=>new THREE.Vector2(...(r.obj.uvs[c[1]]||[0,0]))));
   for(let i=0;i<g.vertices.length;i++){const [ix,w]=weightTransfer(base,r.meta.refs[i],r.meta.weights[i]);g.skinIndices.push(ix);g.skinWeights.push(w);}
   const m=new THREE.MeshPhongMaterial({color:new THREE.Color(...r.material.color),specular:new THREE.Color(...r.material.specular),shininess:r.material.shininess,opacity:r.material.opacity,transparent:r.material.transparent||r.material.opacity<1,side:THREE.DoubleSide,skinning:true});
-  if(r.texture){const b=new Map(r.files).get(r.texture),url=URL.createObjectURL(new Blob([b],{type:'image/'+(ext(r.texture)==='jpg'?'jpeg':ext(r.texture))}));try{m.map=await new Promise((resolve,reject)=>new THREE.TextureLoader().load(url,resolve,undefined,()=>reject(Error('Unable to decode texture'))));}finally{URL.revokeObjectURL(url);}m.transparent=true;}
+  if(r.texture){const b=new Map(r.files).get(r.texture),url=URL.createObjectURL(new Blob([b],{type:'image/'+(ext(r.texture)==='jpg'?'jpeg':ext(r.texture))}));try{m.map=await new Promise((resolve,reject)=>new THREE.TextureLoader().load(url,resolve,undefined,()=>reject(Error('Unable to decode texture'))));}finally{URL.revokeObjectURL(url);}m.transparent=r.material.transparent;}
+  normalizeAssetAlpha(m,/Clothing|Footwear/i.test(r.category||category(r.source||r.name,{tags:r.meta?.tags||[]})));
   g.bones=[];g.computeFaceNormals();g.computeVertexNormals();const mesh=new THREE.SkinnedMesh(g,new THREE.MultiMaterial([m]));mesh.skeleton=this.human.skeleton;mesh.frustumCulled=false;mesh.renderOrder=r.meta.z_depth;this.mesh=mesh;this.add(mesh);this.updatePositions();return mesh;
  }
  updatePositions(){if(!this.visible||!this.mesh)return;const base=this.human.mesh.geometry.vertices,scale={x:1,y:1,z:1};for(const [axis,a,b,d] of this.record.meta.scales)scale[axis]=Math.abs(base[a][axis]-base[b][axis])/d;const o=this.record.meta.offsets;this.metadata.offsets=o.map(v=>[v[0]*scale.x,v[1]*scale.y,v[2]*scale.z]);return super.updatePositions();}

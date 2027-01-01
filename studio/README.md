@@ -711,3 +711,12 @@ sampled measurement extrema, and restores the original modifier values
 and final mesh before rendering or saving. This is an on-demand probe,
 not a global or continuous optimization; extrema between samples
 may be missed. Readouts are invalidated after shape or symmetry changes.
+
+### v0.28.1 — animation-safe material export
+
+Imported opaque textures now use depth-writing opaque materials; textured garments
+with alpha use a low-cutoff mask instead of alpha blending, unless explicit
+translucency is requested. Existing cutout hair settings and deliberate opacity
+are preserved. The assembled export now defaults to keeping covered body faces
+so the animation does not expose pre-cut holes; disable this option when retaining
+the clothing mask is preferable. Rest-pose clearance fitting is unchanged.

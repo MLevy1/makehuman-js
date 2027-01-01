@@ -1008,7 +1008,7 @@ async function exportCharacter(name,rigged,keepCovered,includeExpressions){
   clearTimeout(bodyHairTimer);bodyHairTimer=0;bodyHairRevision++;await bodyHairQueue.catch(()=>{});await bodyHairPainter.apply(skinMaterial(),normalizeBodyHair(bodyHair),false,normalizeSkinTone(skinTone),bodyReference());
   flush();expressionRig?.clear();human.setPose();scene.updateMatrixWorld(true);
   const faceClips=rigged&&includeExpressions?[...Object.entries(expressionPresets).filter(([k])=>k!=='Neutral').map(([name,state])=>({name:'Face · '+name,rotations:faceRotations(state,faceUnits)})),...(Object.keys(expressionState).length?[{name:'Face · Custom',rotations:faceRotations(expressionState,faceUnits)}]:[])]:[];
-  const result=await exportAssembledGLB(human,{name,rigged,keepCovered,faceClips,assetName:p=>assetName(p.key),onProgress:t=>status(t,'')});
+  const result=await exportAssembledGLB(human,{name,rigged,keepCovered,faceClips,assetName:p=>assetName(p.key),isClothing,onProgress:t=>status(t,'')});
   download(name+'.glb',result.blob,'model/gltf-binary');
   status('GLB exported · '+result.meshCount+' meshes'+(result.jointCount?' · '+result.jointCount+' joints':'')+(result.expressionCount?' · '+result.expressionCount+' face clips':''));
  }finally{setPreviewPose(savedPose);scene.updateMatrixWorld(true);}

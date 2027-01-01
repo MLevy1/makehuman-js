@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {alphaPolicy,hasTransparency} from './material-alpha.mjs';
+assert.equal(alphaPolicy({transparent:true,solidTexture:true}).mode,'OPAQUE');
+assert.equal(alphaPolicy({transparent:true,hasAlpha:true,garment:true}).mode,'MASK');
+assert.equal(alphaPolicy({transparent:true,hasAlpha:true}).mode,'BLEND');
+assert.equal(alphaPolicy({opacity:.5,garment:true}).mode,'BLEND');
+assert.equal(alphaPolicy({cutoff:.3,solidTexture:true}).mode,'MASK');
+assert(!hasTransparency([255,1,2,255]));
+assert(hasTransparency([255,1,2,254]));
+console.log('Material alpha policy tests passed');

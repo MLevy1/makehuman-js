@@ -1,3 +1,4 @@
+import {alphaPolicy,textureHasAlpha} from './material-alpha.mjs';
 import {multiplyQuaternion} from './face-expressions.mjs';
 /* GLB 2.0 writer for the legacy Three.js Geometry used by MakeHuman.
  * All coordinates are baked in meters relative to the character's floor.
@@ -46,13 +47,14 @@ export class GLBWriter{
   const sampler=this.j.samplers.push({wrapS:wrap(key.wrapS),wrapT:wrap(key.wrapT),magFilter:9729,minFilter:9987})-1;
   const id=this.j.textures.push({source,sampler})-1;variants.set(alpha,id);return id;
  }
- async material(m,name){
+ async material(m,name,garment=false){
   if(this.materialMap.has(m))return this.materialMap.get(m);
   const map=await this.texture(m.map,m.alphaMap),alpha=clamp(m.opacity??1,0,1);
   const pbr={baseColorFactor:[...color(m),alpha],metallicFactor:clamp(m.userData?.studioMetallic??0,0,1),roughnessFactor:clamp(m.userData?.studioRoughness??clamp(Math.sqrt(2/((m.shininess??20)+2)),.2,1),0,1)};
   if(map!==undefined)pbr.baseColorTexture={index:map};
   const out={name:m.name||name,pbrMetallicRoughness:pbr,doubleSided:m.side===THREE.DoubleSide||m.side===THREE.BackSide};
-  if(alpha<1){out.alphaMode='BLEND';}else if(m.alphaTest>0){out.alphaMode='MASK';out.alphaCutoff=clamp(m.alphaTest,0,1);}else if(m.transparent||alpha<1||m.alphaMap)out.alphaMode='BLEND';
+  const detected=textureHasAlpha(m.map),policy=alphaPolicy({opacity:alpha,cutoff:m.alphaTest,transparent:m.transparent||!!m.alphaMap,hasAlpha:!!m.alphaMap||detected===true,solidTexture:detected===false&&!m.alphaMap,garment});
+  if(policy.mode!=='OPAQUE')out.alphaMode=policy.mode;if(policy.mode==='MASK')out.alphaCutoff=clamp(policy.cutoff,0,1);
   // Normal maps use the same UV set on MakeHuman assets.
   if(m.normalMap){out.normalTexture={index:await this.texture(m.normalMap),scale:m.normalScale?.x??1};}
   const idx=this.j.materials.push(out)-1;this.materialMap.set(m,idx);return idx;
@@ -109,7 +111,7 @@ export function writeFaceClips(writer,clips){
  return animations.length;
 }
 function positionBounds(arr){const low=[Infinity,Infinity,Infinity],high=[-Infinity,-Infinity,-Infinity];for(let i=0;i<arr.length;i++){const k=i%3;low[k]=Math.min(low[k],arr[i]);high[k]=Math.max(high[k],arr[i]);}return {min:low,max:high};}
-async function writeMesh(writer,mesh,name,convert,body,rigCount,keepCovered){
+async function writeMesh(writer,mesh,name,convert,body,rigCount,keepCovered,garment=false){
  const g=mesh.geometry,materials=mats(mesh),groups=new Map();
  for(let i=0;i<g.faces.length;i++){
   const f=g.faces[i],mi=f.materialIndex??0;
@@ -137,14 +139,14 @@ async function writeMesh(writer,mesh,name,convert,body,rigCount,keepCovered){
   const p=new Float32Array(pos),n=pos.length/3,ia=n>65535?new Uint32Array(indices):new Uint16Array(indices);
   const attributes={POSITION:writer.accessor(p,'VEC3',5126,n,34962,positionBounds(p)),NORMAL:writer.accessor(new Float32Array(normal),'VEC3',5126,n,34962),TEXCOORD_0:writer.accessor(new Float32Array(uv),'VEC2',5126,n,34962)};
   if(rigCount){attributes.JOINTS_0=writer.accessor(new Uint16Array(joints),'VEC4',5123,n,34962);attributes.WEIGHTS_0=writer.accessor(new Float32Array(weights),'VEC4',5126,n,34962);}
-  primitives.push({attributes,indices:writer.accessor(ia,'SCALAR',n>65535?5125:5123,ia.length,34963),material:await writer.material(material,name),mode:4});
+  primitives.push({attributes,indices:writer.accessor(ia,'SCALAR',n>65535?5125:5123,ia.length,34963),material:await writer.material(material,name,garment),mode:4});
  }
  if(primitives.length){const m=writer.j.meshes.push({name,primitives})-1;const node={name,mesh:m};if(rigCount)node.skin=0;writer.j.scenes[0].nodes.push(writer.j.nodes.push(node)-1);}
  return primitives.length;
 }
 // Caller flushes the current morph/layer geometry and supplies rest skeleton
 // matrices if rigged. Body helpers and hidden proxies are never exported.
-export async function exportAssembledGLB(human,{name='Character',rigged=false,keepCovered=false,faceClips=[],assetName=p=>p.name||p.key,onProgress=()=>{},writer=new GLBWriter()}={}){
+export async function exportAssembledGLB(human,{name='Character',rigged=false,keepCovered=false,faceClips=[],assetName=p=>p.name||p.key,isClothing=()=>false,onProgress=()=>{},writer=new GLBWriter()}={}){
  human.updateMatrixWorld(true);
  const body=human.mesh,geom=body.geometry,used=new Set();
  for(const f of geom.faces)if((f.oldMaterialIndex??f.materialIndex)===0){used.add(f.a);used.add(f.b);used.add(f.c);}
@@ -155,7 +157,7 @@ export async function exportAssembledGLB(human,{name='Character',rigged=false,ke
  const rigCount=rigged?addRig(writer,human,convert):0;
  onProgress('Baking body…');await writeMesh(writer,body,name+' body',convert,true,rigCount,keepCovered);
  const worn=human.proxies.children.filter(p=>p.visible&&p.mesh);
- for(const p of worn){const label=assetName(p);onProgress('Baking '+label+'…');await writeMesh(writer,p.mesh,label,convert,false,rigCount,false);}
+ for(const p of worn){const label=assetName(p);onProgress('Baking '+label+'…');await writeMesh(writer,p.mesh,label,convert,false,rigCount,false,isClothing(p.key));}
  if(human.parametricHairMesh?.visible){const mesh=human.parametricHairMesh;onProgress('Baking generated hair…');await writeMesh(writer,mesh,mesh.name||'Generated hair',convert,false,rigCount,false);}
  if(!writer.j.meshes.length)throw Error('No visible meshes to export');
  const expressionCount=rigCount&&faceClips.length?writeFaceClips(writer,faceClips):0;
