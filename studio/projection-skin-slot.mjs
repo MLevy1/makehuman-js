@@ -1,3 +1,4 @@
+import {checkedProjectionMesh} from './projection-mesh.mjs';
 import {checkedDirectFit} from './projection-geometry.mjs';
 // Generated reference skins keep a stable asset identity across rebakes.
 // Other imported materials and unrelated skin names are never replaced.
@@ -18,12 +19,12 @@ export function versionedSkinName(name,records){
 const idPattern=/^[a-f0-9]{24}$/;
 export function restoreProjectionManifest(record,manifest,stableId){
  if(record.kind!=='skin'||manifest?.format!=='character-studio-projection-1'||manifest.id!==stableId||!idPattern.test(stableId)||manifest.contentId!==record.id||typeof manifest.projectionSlot!=='string'||!manifest.projectionSlot||manifest.projectionSlot.length>100)return false;
- let directFit;try{directFit=checkedDirectFit(manifest.referenceDirectFit);}catch{return false;}
+ let directFit,mesh;try{directFit=checkedDirectFit(manifest.referenceDirectFit);mesh=checkedProjectionMesh(manifest.referenceMesh);}catch{return false;}
  if(directFit&&(!manifest.referenceShape||typeof manifest.referenceShape!=='object'||Array.isArray(manifest.referenceShape)||Object.keys(manifest.referenceShape).length>1500))return false;
  record.contentId=record.id;record.id=stableId;record.projectionSlot=manifest.projectionSlot;record.updatedAt=Number.isFinite(manifest.updatedAt)?manifest.updatedAt:0;
  if(typeof manifest.name==='string'&&manifest.name.trim())record.name=manifest.name.trim().slice(0,120);
  if(typeof manifest.originalName==='string'&&manifest.originalName.trim())record.originalName=manifest.originalName.trim().slice(0,120);
  if(manifest.referenceShape&&typeof manifest.referenceShape==='object'&&!Array.isArray(manifest.referenceShape)&&Object.keys(manifest.referenceShape).length<=1500)record.referenceShape=Object.fromEntries(Object.entries(manifest.referenceShape).filter(([k,v])=>k.length<200&&Number.isFinite(v)));
- if(directFit)record.referenceDirectFit=directFit;
+ if(directFit)record.referenceDirectFit=directFit;if(mesh)record.referenceMesh=mesh;
  return true;
 }

@@ -1,6 +1,7 @@
 // Direct-fitting metadata travels alongside the legacy numeric modifier map.
 // Missing metadata is the legacy (unmodified) geometry. Malformed direct
 // geometry is rejected instead of silently loading a mismatched texture.
+import {checkedProjectionMesh} from './projection-mesh.mjs';
 import {normalizeDirectFit} from '../src/js/human/direct-fit.mjs';
 export function checkedDirectFit(value){
  if(value==null)return null;
@@ -15,5 +16,5 @@ export function projectionGeometry(modifiers,directFit=null){
 }
 export function geometryFromSkin(record){
  if(!record?.referenceShape)throw Error('The installed texture has no bake-time geometry.');
- return projectionGeometry(record.referenceShape,record.referenceDirectFit);
+ return {...projectionGeometry(record.referenceShape,record.referenceDirectFit),...(record.referenceMesh?{mesh:checkedProjectionMesh(record.referenceMesh)}:{})};
 }

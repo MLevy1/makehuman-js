@@ -3,7 +3,19 @@
 // Distances here are in the engine's native decimetres.
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+const maxCorrectionVertices=40000;
+function decodeCorrection(value,count){
+ if(!Number.isInteger(count)||count<1||count>maxCorrectionVertices||typeof value!=='string'||value.length!==count*8)return null;
+ try{const raw=atob(value);if(raw.length!==count*6)return null;const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),view=new DataView(bytes.buffer),out=new Float32Array(count*3);for(let i=0;i<out.length;i++)out[i]=view.getInt16(i*2,true)*.001;return out;}catch{return null;}
+}
+const correctionCache=new WeakMap();
 export function normalizeDirectFit(value){
+ if(value?.version===2){
+  const base=value.base==null?null:value.base?.version===1?normalizeDirectFit(value.base):null;
+  if(value.base!=null&&!base)return null;
+  const deltas=decodeCorrection(value.offsets,value.count);if(!deltas)return null;
+  const fit={version:2,base,count:value.count,offsets:value.offsets};correctionCache.set(fit,deltas);return fit;
+ }
  if(!value||value.version!==1||!Number.isFinite(value.minY)||!Number.isFinite(value.maxY)||value.maxY-value.minY<5||value.maxY-value.minY>25||!Number.isFinite(value.scale)||value.scale<.55||value.scale>1.8)return null;
  const normalize=rows=>{
   if(!Array.isArray(rows)||rows.length>30)return null;
@@ -22,6 +34,13 @@ function interpolation(rows,t){
 }
 export function applyDirectFit(vertices,fit){
  if(!fit)return vertices;
+ if(fit.version===2){
+  if(fit.count!==vertices.length)throw Error('Fitted mesh correction vertex count mismatch');
+  let deltas=correctionCache.get(fit);if(!deltas){deltas=decodeCorrection(fit.offsets,fit.count);if(!deltas)throw Error('Invalid fitted mesh correction');correctionCache.set(fit,deltas);}
+  applyDirectFit(vertices,fit.base);
+  for(let i=0;i<vertices.length;i++){const j=i*3,v=vertices[i];v.x+=deltas[j];v.y+=deltas[j+1];v.z+=deltas[j+2];}
+  return vertices;
+ }
  const height=fit.maxY-fit.minY;
  for(const v of vertices){
   const t=clamp((fit.maxY-v.y)/height,0,1),x=v.x,z=v.z;

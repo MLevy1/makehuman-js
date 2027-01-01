@@ -1,3 +1,4 @@
+import {captureProjectionMesh} from '../projection-mesh.mjs';
 import {zipSync,unzipSync} from 'fflate';
 import {pipelineStages,manualStages,isPipelineStage,restoreStage,nextStage} from './reconstruction-workflow.mjs';
 import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,normalizedAnchor,generationBrief} from './reference-pack.mjs';
@@ -1273,6 +1274,7 @@ function launchTextureProjection(){
    references:()=>Object.values(refs).filter(r=>r.img),
    shape:()=>characterData().modifiers,
    directFit:()=>human.targets.experimentalDirectFit||null,
+   meshSnapshot:()=>captureProjectionMesh(human.mesh.geometry),
    sendProjection:record=>sendProjectionToCharacter(record),
    faces:()=>nativeFaces(human.mesh),
    capture:(r,faces,mirror=false)=>{
@@ -1487,7 +1489,7 @@ async function sendProjectionToCharacter(record){
  if(!loaded||busy)throw Error('Reference Studio is busy.');
  if(autoShapeProposal)throw Error('Apply or discard the pending shape proposal first.');
  setBusy(true);status('Preparing character update…');
- try{flush();const data={format:'projection-handoff-1',savedAt:new Date().toISOString(),kind:record?'skin-shape':'shape',skin:record?.skin||null,revision:record?.revision||null,modifiers:record?null:characterData().modifiers,experimentalDirectFit:record?null:(human.targets.experimentalDirectFit||null)};const db=await openRecovery();try{await writeProjectionHandoff(db,data);}finally{db.close();}
+ try{flush();const data={format:'projection-handoff-1',savedAt:new Date().toISOString(),kind:record?'skin-shape':'shape',skin:record?.skin||null,revision:record?.revision||null,modifiers:record?null:characterData().modifiers,experimentalDirectFit:record?null:(human.targets.experimentalDirectFit||null),mesh:record?null:captureProjectionMesh(human.mesh.geometry)};const db=await openRecovery();try{await writeProjectionHandoff(db,data);}finally{db.close();}
   recoveryDirty=true;await saveRecovery(true);location.href='../?projection=1';
  }catch(e){setBusy(false);status('Transfer unavailable: '+e.message);throw e;}
 }
