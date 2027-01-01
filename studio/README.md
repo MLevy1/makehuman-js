@@ -732,3 +732,7 @@ Rasterizer regression test: `node studio/reference/texture-bake.test.mjs`.
 
 
 The classic photographic projection is restored on the main branch. The experimental material reconstruction v4 remains available in the `texture-reconstruction-v4` branch. Use independently aligned references and a side T-pose to avoid arm occlusions; no material synthesis is applied.
+
+### Classic projection: neutral backdrop and narrow gaps
+
+The original photo projection now has two independent controls: Studio background (reject border-connected neutral light studio backgrounds, or keep all pixels) and Fill gaps (off, narrow, standard, wide). Gap fill is applied only to combined projections. It extends nearby observed RGB within the UV domain for a bounded distance, leaves photographed RGB unchanged, and does not classify hair, clothing or skin. Unobserved disconnected islands and larger holes remain transparent or use the selected base. Blue in the confidence map denotes reconstructed gaps; observed and filled proportions are separately reported. Disable both controls to reproduce the classic projection algorithm. Neutral background detection is heuristic: turn it off for colored backdrops or pale clothing in contact with the backdrop.
