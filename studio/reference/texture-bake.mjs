@@ -13,6 +13,24 @@ export function raster(a,b,c,w,h,visit){
   const t=1-u-v;if(u>=-1e-7&&v>=-1e-7&&t>=-1e-7)visit(y*w+x,u,v,t);
  }
 }
+// Pair neutral mesh vertices across the actual sagittal plane. UV positions
+// are deliberately not reflected: their layout is unrelated to anatomy.
+export function buildMirrorMap(vertices,faces){
+ const ids=[...new Set(faces.flatMap(f=>f.ids))],map=new Int32Array(vertices.length);map.fill(-1);if(!ids.length)return map;
+ let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+ for(const i of ids){const v=vertices[i];minX=Math.min(minX,v.x);maxX=Math.max(maxX,v.x);minY=Math.min(minY,v.y);maxY=Math.max(maxY,v.y);}
+ const center=(minX+maxX)/2,cell=Math.max(1e-6,(maxY-minY)*.003),cells=new Map(),key=(x,y,z)=>x+','+y+','+z;
+ for(const i of ids){const v=vertices[i],k=key(Math.floor(v.x/cell),Math.floor(v.y/cell),Math.floor(v.z/cell));let a=cells.get(k);if(!a)cells.set(k,a=[]);a.push(i);}
+ for(const i of ids){const v=vertices[i],x=2*center-v.x,y=v.y,z=v.z,a=Math.floor(x/cell),b=Math.floor(y/cell),c=Math.floor(z/cell);let best=-1,d=cell*cell;
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(let dz=-1;dz<=1;dz++)for(const j of cells.get(key(a+dx,b+dy,c+dz))||[]){const p=vertices[j],dd=(p.x-x)**2+(p.y-y)**2+(p.z-z)**2;if(dd<d){best=j;d=dd;}}
+  map[i]=best;
+ }
+ const result=map.slice();for(const i of ids)if(map[i]<0||map[map[i]]!==i)result[i]=-1;return result;
+}
+export function singleSideReference(all,selected,enabled=true){
+ if(!enabled||all.filter(r=>r.key==='side'||r.key==='right').length!==1)return null;
+ return selected.find(r=>r.key==='side'||r.key==='right')||null;
+}
 export function createBake(size,faces){
  const n=size*size,domain=new Uint8Array(n);
  for(const f of faces){const q=f.uv.map(p=>[p[0]*size,(1-p[1])*size]);raster(...q,size,size,i=>domain[i]=1);}
@@ -64,7 +82,8 @@ export function addView(bake,faces,view,opts={}){
  const scale=Math.min(1,1400/Math.max(photo.width,photo.height)),dw=Math.max(1,Math.ceil(photo.width*scale)),dh=Math.max(1,Math.ceil(photo.height*scale));
  const depth=new Float32Array(dw*dh);depth.fill(Infinity);
  const owner=new Int32Array(dw*dh);owner.fill(-1);
- const projected=points.map(p=>[p.x*scale,p.y*scale,p.z]);
+ const projected=(view.depthPoints||points).map(p=>p?[p.x*scale,p.y*scale,p.z]:null);
+ if(opts.mirrored&&!bake.mirrored)bake.mirrored=new Uint8Array(size*size);
  // Both front and back faces can occlude. Reject near-plane crossings rather
  // than projecting a triangle through the lens. Normal body views don't cross.
  faces.forEach((f,id)=>{
@@ -90,12 +109,15 @@ export function addView(bake,faces,view,opts={}){
    const x=(u*a.x*wa+v*b.x*wb+t*c.x*wc)/d,y=(u*a.y*wa+v*b.y*wb+t*c.y*wc)/d;
    if(x<0||y<0||x>=photo.width||y>=photo.height)return;
    const di=Math.min(dh-1,Math.floor(y*scale))*dw+Math.min(dw-1,Math.floor(x*scale));
-   if(owner[di]<0||(owner[di]!==id&&z>depth[di]+.035))return;
+   if(owner[di]<0||((opts.mirrored||owner[di]!==id)&&z>depth[di]+.035))return;
    let m=1;if(mask)m=mask.data[(Math.min(mask.height-1,Math.floor(y/photo.height*mask.height))*mask.width+Math.min(mask.width-1,Math.floor(x/photo.width*mask.width)))*4]/255;
    if(m<.05)return;
    if(backdrop?.(x,y)){bake.backgroundRejected=(bake.backgroundRejected||0)+1;return;}
    sample(photo,x,y,rgbaSample);if(rgbaSample[3]<16)return;
-   const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255)),prior=weights[i],sum=prior+w,off=i*4;
+   const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255)),off=i*4;
+   let prior=weights[i];
+   if(opts.mirrored){const q=Math.round(255*angle*m);if(prior&&!bake.mirrored[i]&&(rgba[off+3]>=105||q<rgba[off+3]+55))return;if(prior&&bake.mirrored[i]&&q<=rgba[off+3])return;prior=0;bake.mirrored[i]=1;rgba[off+3]=0;}
+   const sum=prior+w;
    for(let k=0;k<3;k++)rgba[off+k]=(rgba[off+k]*prior+rgbaSample[k]*w)/sum;
    rgba[off+3]=Math.max(rgba[off+3],Math.round(255*angle*m));
    weights[i]=Math.min(65535,sum);hits++;
@@ -105,17 +127,17 @@ export function addView(bake,faces,view,opts={}){
 }
 export function finishBake(bake,padding=4,opts={}){
  const {size,domain,rgba,weights}=bake,n=size*size;
- let total=0,covered=0;
- for(let i=0;i<n;i++){if(domain[i]){total++;if(weights[i])covered++;}}
+ let total=0,covered=0,mirrored=0;
+ for(let i=0;i<n;i++){if(domain[i]){total++;if(weights[i]){if(bake.mirrored?.[i])mirrored++;else covered++;}}}
  // Preserve confidence as a separate visualization. Raw projected pixels are
  // fully opaque, with transparent gaps. Extend only beyond UV island edges.
  const confidence=new Uint8ClampedArray(n*4);
- for(let i=0;i<n;i++){if(!domain[i])continue;const a=rgba[i*4+3],o=i*4;confidence[o]=weights[i]?Math.round(225*(1-a/255)):145;confidence[o+1]=weights[i]?Math.round(70+185*a/255):48;confidence[o+2]=weights[i]?145:64;confidence[o+3]=255;rgba[o+3]=weights[i]?255:0;}
+ for(let i=0;i<n;i++){if(!domain[i])continue;const a=rgba[i*4+3],o=i*4;confidence[o]=weights[i]?Math.round(225*(1-a/255)):145;confidence[o+1]=weights[i]?Math.round(70+185*a/255):48;confidence[o+2]=weights[i]?145:64;confidence[o+3]=255;if(bake.mirrored?.[i]){confidence[o]=180;confidence[o+1]=100;confidence[o+2]=235;}rgba[o+3]=weights[i]?255:0;}
  const repair=fillGaps(bake,opts.gapRadius||0);
  if(repair.distance)for(let i=0;i<n;i++)if(repair.distance[i]>0&&repair.distance[i]<255){const o=i*4;confidence[o]=70;confidence[o+1]=150;confidence[o+2]=250;}
  const dist=new Uint8Array(n);dist.fill(255);for(let i=0;i<n;i++)if(domain[i]&&rgba[i*4+3])dist[i]=0;
  const copy=(i,j)=>{if(domain[i]||dist[j]>=padding||dist[j]+1>=dist[i])return;dist[i]=dist[j]+1;const a=i*4,b=j*4;rgba[a]=rgba[b];rgba[a+1]=rgba[b+1];rgba[a+2]=rgba[b+2];rgba[a+3]=255;};
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const i=y*size+x;if(x)copy(i,i-1);if(y)copy(i,i-size);}
  for(let y=size-1;y>=0;y--)for(let x=size-1;x>=0;x--){const i=y*size+x;if(x+1<size)copy(i,i+1);if(y+1<size)copy(i,i+size);}
- return {rgba,confidence,covered,total,filled:repair.filled,backgroundRejected:bake.backgroundRejected||0};
+ return {rgba,confidence,covered,mirrored,total,filled:repair.filled,backgroundRejected:bake.backgroundRejected||0};
 }
