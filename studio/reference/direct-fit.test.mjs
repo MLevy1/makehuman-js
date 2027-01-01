@@ -51,3 +51,27 @@ assert.deepEqual(sideRegistration([{...pair[0],photo:mask(40,140)}],w,h).offsets
 const pony=leftPhoto.slice();for(let y=30;y<100;y++)for(let x=130;x<145;x++)pony[y*w+x]=1;
 assert.deepEqual(sideRegistration([{...pair[0],photo:pony}],w,h).offsets,{side:12});
 console.log('Direct mesh fitting, evidence rejection, topology preservation, calibration and comparison tests passed');
+
+// The texture record, portable asset manifest, ordinary project and legacy
+// handoff must round-trip the same deformation, even if no slider changes.
+import {checkedDirectFit,sameDirectFit,projectionGeometry,geometryFromSkin} from '../projection-geometry.mjs';
+import {restoreProjectionManifest} from '../projection-skin-slot.mjs';
+const modifiers={'macrodetails/Gender':0,'macrodetails-height/Height':.4};
+const saved=projectionGeometry(modifiers,fit);
+const asset=JSON.parse(JSON.stringify({referenceShape:saved.modifiers,referenceDirectFit:saved.experimentalDirectFit}));
+const received=geometryFromSkin(asset);
+assert.deepEqual(received,saved);
+assert.equal(sameDirectFit(null,received.experimentalDirectFit),false);
+assert.equal(sameDirectFit(fit,received.experimentalDirectFit),true);
+assert.deepEqual(applyDirectFit(structuredClone(original),received.experimentalDirectFit),verts);
+assert.deepEqual(projectionGeometry(received.modifiers,JSON.parse(JSON.stringify(received)).experimentalDirectFit),saved);
+assert.equal(geometryFromSkin({referenceShape:modifiers}).experimentalDirectFit,null);
+assert.throws(()=>checkedDirectFit({...fit,scale:20}));
+const stableId='a'.repeat(24),contentId='b'.repeat(24),manifest={format:'character-studio-projection-1',id:stableId,contentId,projectionSlot:'reference',referenceShape:modifiers,referenceDirectFit:fit};
+const record={id:contentId,kind:'skin'};
+assert.equal(restoreProjectionManifest(record,JSON.parse(JSON.stringify(manifest)),stableId),true);
+assert.equal(record.id,stableId);assert.deepEqual(geometryFromSkin(record),saved);
+const invalid={id:contentId,kind:'skin'};
+assert.equal(restoreProjectionManifest(invalid,{...manifest,referenceDirectFit:{...fit,scale:99}},stableId),false);
+assert.equal(invalid.id,contentId);
+console.log('Direct geometry skin, project and backup round-trip tests passed');

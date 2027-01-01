@@ -1055,7 +1055,7 @@ function renderDirectFit(panel){
  button(part,'Align side views',alignSideViews).disabled=busy||!['side','right'].some(k=>levelReference(refs[k])&&!locked(refs[k],'camera'));
  button(part,directFitActive()?'Recalculate direct fit':'Fit geometry directly',runDirectFit,'primary').disabled=busy||!!autoShapeProposal||sharedLocks.shape||sharedLocks.scale||!['front','back','side','right'].some(k=>refs[k].img);
  if(directFitActive()){
-  part.append(make('p','note','Direct deformation is active. Compare the overlay, bake a texture preview or export the fitted base OBJ. Character Studio transfer is intentionally unavailable in this experiment; remove the direct fit to return to the standard workflow.'));
+  part.append(make('p','note','Direct deformation is active. Bake the texture and transfer both geometry and skin to Character Studio, or remove direct fit to compare the original.'));
   button(part,'Remove direct fit / compare original',clearDirectFit).disabled=sharedLocks.shape;
  }
  if(directFitReport)part.append(make('p','note',directFitReport));
@@ -1227,14 +1227,14 @@ function renderPipeline(panel){
   const card=stageCard(panel,'Project texture','Bake the available reference photographs onto the fitted UV mesh. The projection dialog includes coverage, optional mirroring, gap filling, and review.');
   button(card,'Bake and review texture',launchTextureProjection,'primary').disabled=!present.length||!!autoShapeProposal;
   if(autoShapeProposal){card.append(make('p','note','Apply or discard the pending geometry proposal before baking.'));button(card,'Review proposed geometry',()=>setTab('reconstruct'));}
-  card.append(make('p','note',directFitActive()?'Experimental geometry: bake and inspect the texture here, or export the PNG and fitted OBJ. Remove direct fit to use the standard Character Studio transfer.':'Use Apply skin + shape in Character Studio inside the bake dialog to transfer the matched texture and geometry together.'));
+  card.append(make('p','note','Use Apply skin + shape in Character Studio inside the bake dialog to transfer the matched texture and geometry together, including direct deformation.'));
   button(card,'Back to reconstruction',()=>setTab('reconstruct'));
  }else{
   const card=stageCard(panel,'Open character','For the finished texture and mesh, transfer them directly from the texture bake. To inspect geometry without baking, transfer only the shape.');
-  button(card,directFitActive()?'Bake experimental texture preview':'Bake / transfer skin + shape',launchTextureProjection,'primary').disabled=!present.length||!!autoShapeProposal;
-  button(card,'Send geometry only',()=>{if(confirm('Apply the current geometry to the locally saved Character Studio character? The existing skin, accessories and pose stay unchanged.'))void sendProjectionToCharacter(null).catch(e=>status(e.message));}).disabled=!!autoShapeProposal||directFitActive();
-  button(card,'Send new character + reference photos',sendToCharacterStudio).disabled=!!autoShapeProposal||directFitActive();
-  const save=stageCard(panel,'Save workspace');button(save,'Download workspace',saveWorkspace);button(save,'Export character project + photos',saveCharacterWithPhotos).disabled=directFitActive();
+  button(card,'Bake / transfer skin + shape',launchTextureProjection,'primary').disabled=!present.length||!!autoShapeProposal;
+  button(card,'Send geometry only',()=>{if(confirm('Apply the current geometry to the locally saved Character Studio character? The existing skin, accessories and pose stay unchanged.'))void sendProjectionToCharacter(null).catch(e=>status(e.message));}).disabled=!!autoShapeProposal;
+  button(card,'Send new character + reference photos',sendToCharacterStudio).disabled=!!autoShapeProposal;
+  const save=stageCard(panel,'Save workspace');button(save,'Download workspace',saveWorkspace);button(save,'Export character project + photos',saveCharacterWithPhotos);
   button(save,'Export base mesh OBJ',()=>{flush();download('reference-base.obj',human.io.toObj(false),'text/plain');status('OBJ saved');});
  }
 }
@@ -1272,6 +1272,7 @@ function launchTextureProjection(){
    experimentalGeometry:directFitActive(),simplified:isPipelineStage(tab),defaultAlignedBase:skin===ALIGNED_SKIN,
    references:()=>Object.values(refs).filter(r=>r.img),
    shape:()=>characterData().modifiers,
+   directFit:()=>human.targets.experimentalDirectFit||null,
    sendProjection:record=>sendProjectionToCharacter(record),
    faces:()=>nativeFaces(human.mesh),
    capture:(r,faces,mirror=false)=>{
@@ -1470,29 +1471,28 @@ function renderWorkflowGuide(panel){
 }
 function renderPanel(){const p=$('panel'),aside=document.querySelector('aside'),ay=renderedTab===tab?aside.scrollTop:0,y=renderedTab===tab?p.scrollTop:0,opened=renderedTab===tab?new Set([...p.querySelectorAll('details[open] summary')].map(x=>x.textContent)):new Set();renderedTab=tab;aside.dataset.section=tab;document.body.classList.toggle('manual-workflow',!isPipelineStage(tab));document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('selected',b.dataset.tab===tab);b.setAttribute('aria-current',b.dataset.tab===tab?'step':'false');});p.replaceChildren();controlCache=[];renderWorkflowLocks();if(!loaded){p.append(make('p','note','Loading shared mesh…'));return;}if(autoShapeProposal&&autoShapeProposal.signature!==fitShapeSignature()){autoShapeProposal=null;autoShapeReport='Shape or references changed; estimate again.';}if(isPipelineStage(tab)){renderPipeline(p);renderManualTools(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;return;}renderManualTools(p,true);renderWorkflowGuide(p);if(tab==='calibrate')renderCalibration(p);else if(tab==='scale')renderScalePanel(p);else if(tab==='camera')renderCamera(p);else if(tab==='placement')renderPlacementPanel(p);else if(tab==='pose')renderPosePanel(p);else if(tab==='fit')renderFit(p);else if(tab==='measure')renderMeasurements(p);else renderExport(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;}
 function characterData(){return {format:'character-studio-1',symmetry:linked,skin,pose:'',hairColor:null,bodyHair:defaultBodyHair(),proxies:[],layers:[],modifiers:human.modifiers.exportConfig(),...(directFitActive()?{experimentalDirectFit:human.targets.experimentalDirectFit}:{})};}
-function saveProject(){if(!loaded||busy)return;if(directFitActive()){status('Save the full workspace or fitted OBJ to preserve experimental geometry.');return;}try{flush();download('reference-character.json',JSON.stringify(characterData(),null,2),'application/json');status('Character shape saved · reference poses and photos excluded');}catch(e){status('Save failed: '+e.message);}}
+function saveProject(){if(!loaded||busy)return;try{flush();download('reference-character.json',JSON.stringify(characterData(),null,2),'application/json');status('Character shape saved · reference poses and photos excluded');}catch(e){status('Save failed: '+e.message);}}
 async function livePhotoData(r){
  if(typeof r.photo==='string')return r.photo;
  // The live decoded image is the best fallback for a legacy Blob from WebKit.
  try{r.photo=await blobDataUrl(r.photo);return r.photo;}catch(e){if(!r.img?.naturalWidth)throw e;const c=make('canvas');c.width=r.img.naturalWidth;c.height=r.img.naturalHeight;c.getContext('2d').drawImage(r.img,0,0);const data=c.toDataURL('image/jpeg',.93);c.width=c.height=1;r.photo=data;return data;}
 }
 async function saveCharacterWithPhotos(){
- if(!loaded||busy)return;if(directFitActive()){status('Save the full workspace or fitted OBJ to preserve experimental geometry.');return;}setBusy(true);
+ if(!loaded||busy)return;setBusy(true);
  try{flush();const data=characterData();data.referencePhotos=[];for(const r of Object.values(refs))if(r.photo)data.referencePhotos.push({name:titles[r.key]+(r.name?' · '+r.name:''),key:r.key,photo:await livePhotoData(r),angle:r.angle,flip:r.flip});
  download('reference-character-with-photos.json',JSON.stringify(data),'application/json');status('Character and reference photos saved');}
  catch(e){status('Save failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
 }
 async function sendProjectionToCharacter(record){
  if(!loaded||busy)throw Error('Reference Studio is busy.');
- if(directFitActive())throw Error('Remove direct fit before transferring to Character Studio. Experimental geometry is preserved only in the workspace and fitted OBJ.');
  if(autoShapeProposal)throw Error('Apply or discard the pending shape proposal first.');
  setBusy(true);status('Preparing character update…');
- try{flush();const data={format:'projection-handoff-1',savedAt:new Date().toISOString(),kind:record?'skin-shape':'shape',skin:record?.skin||null,modifiers:record?null:characterData().modifiers};const db=await openRecovery();try{await writeProjectionHandoff(db,data);}finally{db.close();}
+ try{flush();const data={format:'projection-handoff-1',savedAt:new Date().toISOString(),kind:record?'skin-shape':'shape',skin:record?.skin||null,modifiers:record?null:characterData().modifiers,experimentalDirectFit:record?null:(human.targets.experimentalDirectFit||null)};const db=await openRecovery();try{await writeProjectionHandoff(db,data);}finally{db.close();}
   recoveryDirty=true;await saveRecovery(true);location.href='../?projection=1';
  }catch(e){setBusy(false);status('Transfer unavailable: '+e.message);throw e;}
 }
 async function sendToCharacterStudio(){
- if(!loaded||busy)return;if(directFitActive()){status('Remove direct fit before transferring; save the workspace or fitted OBJ first.');return;}if(autoShapeProposal){status('Apply or discard the pending shape proposal before transferring.');setTab('reconstruct');return;}
+ if(!loaded||busy)return;if(autoShapeProposal){status('Apply or discard the pending shape proposal before transferring.');setTab('reconstruct');return;}
  setBusy(true);status('Transferring character and reference photos…');
  try{flush();const data=snapshotWorkspace();for(const key of viewKeys)if(data.views[key].photo)data.views[key].photo=await livePhotoData(refs[key]);const db=await openRecovery();try{await writeCharacterHandoff(db,data);}finally{db.close();}
   // Save the reference workspace too, without depending on autosave for transfer.

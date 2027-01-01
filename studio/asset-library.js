@@ -154,7 +154,7 @@ export async function inspectMaterialFiles(files,{onRecord}={}){
  if(!paths.length)errors.push('No .mhmat files found. Select a material and its referenced images, or a ZIP.');
  return {records,errors};
 }
-function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',hasReferenceShape:!!r.referenceShape,projectionSlot:r.projectionSlot,updatedAt:r.updatedAt,category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
+function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',hasReferenceShape:!!r.referenceShape,hasReferenceDirectFit:!!r.referenceDirectFit,projectionSlot:r.projectionSlot,updatedAt:r.updatedAt,category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
 export class AssetLibrary{
  constructor(){this.records=new Map();this.db=null;}
  async open(){
@@ -177,7 +177,7 @@ export class AssetLibrary{
  async remove(id){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');t.objectStore('assets').delete(id);t.objectStore('catalog').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
  async backup(){
   const parts=[];let failure;const zip=new Zip((err,bytes)=>{if(err)failure=err;else if(bytes)parts.push(new Blob([bytes]));});
-  for(const id of this.records.keys()){const r=await this.get(id);const prefix=id+'/'+(r.kind==='skin'?'skins/':r.kind==='material'?'materials/':'');for(const [p,b] of [...r.files,...(r.preview?[[r.preview.path,r.preview.bytes]]:[])]){const entry=new ZipPassThrough(prefix+p);zip.add(entry);entry.push(b,true);}if(r.kind==='skin'&&r.projectionSlot&&r.contentId){const entry=new ZipPassThrough(id+'/character-studio-projection.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({format:'character-studio-projection-1',id,contentId:r.contentId,name:r.name,originalName:r.originalName,projectionSlot:r.projectionSlot,updatedAt:r.updatedAt,referenceShape:r.referenceShape})),true);}if(r.name!==r.originalName){const entry=new ZipPassThrough(id+'/character-studio-name.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({id,name:r.name})),true);}if(failure)throw failure;}
+  for(const id of this.records.keys()){const r=await this.get(id);const prefix=id+'/'+(r.kind==='skin'?'skins/':r.kind==='material'?'materials/':'');for(const [p,b] of [...r.files,...(r.preview?[[r.preview.path,r.preview.bytes]]:[])]){const entry=new ZipPassThrough(prefix+p);zip.add(entry);entry.push(b,true);}if(r.kind==='skin'&&r.projectionSlot&&r.contentId){const entry=new ZipPassThrough(id+'/character-studio-projection.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({format:'character-studio-projection-1',id,contentId:r.contentId,name:r.name,originalName:r.originalName,projectionSlot:r.projectionSlot,updatedAt:r.updatedAt,referenceShape:r.referenceShape,referenceDirectFit:r.referenceDirectFit})),true);}if(r.name!==r.originalName){const entry=new ZipPassThrough(id+'/character-studio-name.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({id,name:r.name})),true);}if(failure)throw failure;}
   zip.end();if(failure)throw failure;return new Blob(parts,{type:'application/zip'});
  }
 }
@@ -211,4 +211,5 @@ export class LocalProxy extends Proxy{
  updatePositions(){if(!this.visible||!this.mesh)return;const base=this.human.mesh.geometry.vertices,scale={x:1,y:1,z:1};for(const [axis,a,b,d] of this.record.meta.scales)scale[axis]=Math.abs(base[a][axis]-base[b][axis])/d;const o=this.record.meta.offsets;this.metadata.offsets=o.map(v=>[v[0]*scale.x,v[1]*scale.y,v[2]*scale.z]);return super.updatePositions();}
  dispose(){if(!this.mesh)return;this.mesh.geometry.dispose();for(const m of this.mesh.material.materials){m.map?.dispose();m.dispose();}}
 }
+
 
