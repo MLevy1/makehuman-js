@@ -1,4 +1,5 @@
 import {zipSync,unzipSync} from 'fflate';
+import {pipelineStages,manualStages,isPipelineStage,restoreStage,nextStage} from './reconstruction-workflow.mjs';
 import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,normalizedAnchor,generationBrief} from './reference-pack.mjs';
 import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
 import {foregroundMask,alphaMask,silhouetteEvidence,silhouetteLoss,conservativeStep,detailEvidence,detailLandmarks,detailLoss,detailCandidates,detailStep,snapshotVertices,meshDisplacement} from './shape-fit.mjs';
@@ -57,7 +58,7 @@ const usual=[
  ['macrodetails/Gender','Base gender'],['macrodetails/Age','Adult age'],['macrodetails-universal/Weight','Weight'],['macrodetails-universal/Muscle','Muscle'],['macrodetails-height/Height','Height morph'],['macrodetails-proportions/BodyProportions','Proportions'],
  ['torso/torso-scale-horiz-decr|incr','Torso width'],['torso/torso-scale-depth-decr|incr','Torso depth'],['torso/torso-scale-vert-decr|incr','Torso length'],['hip/hip-scale-horiz-decr|incr','Hip width'],['hip/hip-scale-depth-decr|incr','Hip depth'],['hip/hip-scale-vert-decr|incr','Hip height'],['measure/measure-shoulder-decrease|increase','Shoulder length'],['measure/measure-waist-decrease|increase','Waist'],['measure/measure-underbust-decrease|increase','Underbust'],['breast/BreastSize','Breast fullness'],['breast/BreastFirmness','Breast firmness'],['buttocks/buttocks-volume-decr|incr','Buttocks volume'],['measure/measure-hips-decrease|increase','Hip circumference'],['legs/legs-upperlegheight-decr|incr','Upper leg length'],['legs/legs-lowerlegheight-decr|incr','Lower leg length'],['armslegs/r-upperarm-scale-vert-decr|incr','Upper arm length'],['armslegs/r-lowerarm-scale-vert-decr|incr','Forearm length'],['armslegs/r-upperleg-skinny|fat','Thigh fullness'],['armslegs/r-lowerleg-skinny|fat','Calf fullness']
 ];
-let human,scene,renderer,camera,perspectiveCamera,body=[],bounds,measurements={},profile={},clothing={},catalog=[],pairs=new Map(),active='front',layout='all',display='overlay',tab='calibrate',targetHeight=170,skin=ALIGNED_SKIN,linked=true,loaded=false,busy=false,pending=false,dirtyMesh=false,controlCache=[],fitMode='quick',filter='';
+let human,scene,renderer,camera,perspectiveCamera,body=[],bounds,measurements={},profile={},clothing={},catalog=[],pairs=new Map(),active='front',layout='all',display='overlay',tab='references',targetHeight=170,skin=ALIGNED_SKIN,linked=true,loaded=false,busy=false,pending=false,dirtyMesh=false,controlCache=[],fitMode='quick',filter='';
 let recoveryDB=null,recoveryEnabled=true,restoring=true,recoveryTimer=null,recoveryWriting=null,recoveryDirty=false,recoveryFirst=0,recoveryRevision=0,recoveryPhotoKeys=null,recoveryJournalPending=false,contextLost=false,meshRevision=0,lastFrame=0,lastResidual=0;
 let expanded=false,dockOpen=true,focusMode='split',dockFocus='split',previousLayout='all',markerDiameter=30,poseRig=null;
 let sharedLocks=normalizeLocks(null,sharedLockKeys),lockedHeight=null,lastScaleShape=null;
@@ -178,7 +179,7 @@ function installNavigation(r){
  cv.addEventListener('wheel',e=>{e.preventDefault();if(active!==r.key)setActive(r.key);const p=imagePoint(e,cv),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?220:1);changeViewport(r,zoomViewport(r.viewport,Math.exp(-delta*.0018),p));},{passive:false});
 }
 function clearRef(r){if(!replaceAllowed(r)){status('Unlock photo, camera, position and pose before replacing the reference');return;}if(r.img)r.img.src='';Object.assign(r,{img:null,photo:null,photoId:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},contours:[],showContours:true,contourSelection:null,sceneMarks:{},ground:defaultGround(),stage:null,camera:defaultCamera(),viewport:defaultViewport(),fitScale:true,includeCrown:true,fitResult:null,previousCamera:null,placement:defaultPlacement(),previousPlacement:null,pose:[],previousPose:null,poseSymmetry:false,anatomical:true,dragMode:false,drag:null,jointKey:''});updateView(r);renderPanel();queue();}
-function setActive(key){active=key;for(const r of Object.values(refs))r.card.classList.toggle('active',r.key===key);if(['calibrate','scale','camera','placement','pose','fit','measure','export'].includes(tab))renderPanel();else renderWorkflowLocks();updateExpanded();queue();}
+function setActive(key){active=key;for(const r of Object.values(refs))r.card.classList.toggle('active',r.key===key);renderPanel();updateExpanded();queue();}
 function setLayout(value){if(expanded&&value==='all')value=active;layout=value;$('views').classList.toggle('single',value!=='all');for(const r of Object.values(refs))r.card.hidden=value!=='all'&&r.key!==value;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('selected',b.dataset.layout===value));if(value!=='all')setActive(value);queue();}
 // The same live settings panel moves into the expanded preview; no duplicate
 // sliders, IDs, lock state or handlers. Collapsing preserves all input values.
@@ -192,15 +193,16 @@ function setFocusMode(mode){
  queue(false,false);
 }
 function setDockOpen(on){setFocusMode(on?dockFocus:'preview');}
-const dockStages=[['calibrate','Photo','photo'],['scale','Scale','scale'],['camera','Camera','camera'],['placement','Position','placement'],['pose','Pose','pose'],['fit','Shape','shape'],['measure','Measure',null],['export','Export',null]];
+const dockStages=[...pipelineStages,...manualStages];
 function updateDock(){
  const select=$('dock-stage');if(!select)return;
  const r=refs[active],entry=dockStages.find(x=>x[0]===tab)||dockStages[0],key=entry[2],b=$('dock-lock');
- const signature=dockStages.map(([t,name,k])=>t+':'+(k&&locked(r,k))).join('|');
- if(select.dataset.signature!==signature){select.replaceChildren(...dockStages.map(([t,name,k],i)=>new Option((i<6?(i+1)+'. ':'')+name+(k&&locked(r,k)?' ✓':''),t)));select.dataset.signature=signature;}
+ const options=isPipelineStage(tab)?pipelineStages:dockStages;
+ const signature=options.map(([t,name,k])=>t+':'+(k&&locked(r,k))).join('|');
+ if(select.dataset.signature!==signature){select.replaceChildren(...options.map(([t,name,k])=>new Option((isPipelineStage(t)?'':'Advanced · ')+name+(k&&locked(r,k)?' ✓':''),t)));select.dataset.signature=signature;}
  select.value=entry[0];select.disabled=!loaded||busy;
  b.hidden=!key;if(b.parentElement)b.parentElement.classList.toggle('no-lock',!key);b.disabled=!loaded||busy||!key||(key==='photo'&&!r.img);const on=!!key&&locked(r,key);b.textContent=on?'Unlock':'Lock';b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-label',(on?'Unlock ':'Lock ')+entry[1]);
- $('dock-next').disabled=!loaded||busy||entry[0]==='export';
+ $('dock-next').disabled=!loaded||busy||!nextStage(tab);
 }
 function moveWorkflowPanel(){
  const panel=$('workflow-panel'),dock=$('expanded-dock'),joint=$('joint-controls'),workspace=$('workspace');
@@ -256,7 +258,7 @@ async function loadPhoto(r,file){
  const photo=dest.toDataURL('image/jpeg',.9);dest.width=dest.height=1;const img=await decodeImage(photo);
  Object.assign(r,{img,photo,photoId:newPhotoIdentity(),name:file.name,head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},contours:[],showContours:true,contourSelection:null,sceneMarks:{},ground:defaultGround(),stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,fitResult:null,previousCamera:null,placement:defaultPlacement(),previousPlacement:null,pose:[],previousPose:null,poseSymmetry:false,anatomical:true,dragMode:false,drag:null,jointKey:''});
  if(verticalReference(r.key)){r.pose=refs.front.img?refs.front.pose.slice():relaxedStandingPose(poseRig,'t-pose');r.topWristStep=false;r.viewport={...defaultViewport(),zoom:.85};showReferenceOverlays();}
- active=r.key;setLayout(r.key);setTab('calibrate');if(!expanded&&matchMedia('(max-width:600px) and (orientation:portrait)').matches)toggleExpanded(r);if(expanded)setDockOpen(true);updateView(r);status('Photo loaded locally');
+ active=r.key;setLayout(r.key);setTab('references');if(!expanded&&matchMedia('(max-width:600px) and (orientation:portrait)').matches)toggleExpanded(r);if(expanded)setDockOpen(true);updateView(r);status('Photo loaded locally');
  }catch(e){status('Image could not be opened: '+e.message);}finally{if(recoveryEnabled)recoveryStatus('Saving locally…');recoveryDirty=true;await saveRecovery(true);setBusy(false);queue(false,false);}
 }
 function clickCanvas(r,e){
@@ -288,15 +290,15 @@ function fitTopReference(r){
 }
 function updateView(r){
  updateNavigation(r);
- r.info.textContent=!r.img?'No photo':r.stage==='head'?'Tap crown':r.stage==='floor'?'Tap floor':r.stage?'Tap '+markLabel(r.stage):r.fitResult?.poseFit?'Pose fitted · '+r.fitResult.rms.toFixed(1)+' px':r.fitResult?'Landmark fitted':r.dragMode?'Drag teal rings · background pans':r.floor?'Height calibrated':'Landmark-only photo';
+ r.info.textContent=!r.img?'No photo':r.stage==='head'?'Tap crown':r.stage==='floor'?'Tap floor':r.stage?'Tap '+markLabel(r.stage):r.fitResult?.poseFit?'Pose fitted · '+r.fitResult.rms.toFixed(1)+' px':r.fitResult?'Landmark fitted':r.dragMode?'Drag teal rings · background pans':r.floor?'Height calibrated':'Photo loaded';
  if(r.dragBtn){r.dragBtn.hidden=!r.img;r.dragBtn.disabled=!r.img||!loaded||!poseRig||locked(r,'pose');r.dragBtn.classList.toggle('selected',r.dragMode);r.dragBtn.setAttribute('aria-pressed',String(r.dragMode));r.undoBtn.hidden=!r.dragMode;r.undoBtn.disabled=!r.previousCamera||(locked(r,'camera')&&locked(r,'pose'));}
  if(r.importBtn)r.importBtn.disabled=!replaceAllowed(r);r.cal.disabled=!r.img||locked(r,'photo')||locked(r,'camera');r.cal.textContent=verticalReference(r.key)?'Align wrists':r.floor?'Recalibrate':'Height calibration';updateExpanded();
- $('calibration-summary').textContent=Object.values(refs).filter(x=>x.floor).length+' height calibrated · '+Object.values(refs).filter(x=>x.img&&!x.floor).length+' landmark-only';
+ $('calibration-summary').textContent=Object.values(refs).filter(x=>x.img).length+' of 6 reference views loaded';
 }
 function makeViews(){
- for(const r of Object.values(refs)){const card=make('article','view'),head=make('div','view-head'),title=make('strong','',titles[r.key]),importBtn=make('button','','Load photo'),input=make('input');input.type='file';input.accept='image/*';input.hidden=true;importBtn.setAttribute('aria-label','Load '+titles[r.key]+' photo');importBtn.onclick=()=>input.click();input.onchange=()=>{const f=input.files[0];input.value='';loadPhoto(r,f);};const actions=make('div','view-actions'),dragBtn=make('button','','Drag mesh'),undoBtn=make('button','','Undo');dragBtn.disabled=true;dragBtn.hidden=true;dragBtn.setAttribute('aria-pressed','false');dragBtn.onclick=()=>setDragMode(r,!r.dragMode);undoBtn.hidden=true;undoBtn.onclick=()=>undoReference(r);actions.append(dragBtn,undoBtn,importBtn,input);head.append(title,actions);
+ for(const r of Object.values(refs)){const card=make('article','view'),head=make('div','view-head'),title=make('strong','',titles[r.key]),importBtn=make('button','','Load photo'),input=make('input');input.type='file';input.accept='image/*';input.hidden=true;importBtn.setAttribute('aria-label','Load '+titles[r.key]+' photo');importBtn.onclick=()=>input.click();input.onchange=()=>{const f=input.files[0];input.value='';loadPhoto(r,f);};const actions=make('div','view-actions'),dragBtn=make('button','manual-shortcut','Drag mesh'),undoBtn=make('button','manual-shortcut','Undo');dragBtn.disabled=true;dragBtn.hidden=true;dragBtn.setAttribute('aria-pressed','false');dragBtn.onclick=()=>setDragMode(r,!r.dragMode);undoBtn.hidden=true;undoBtn.onclick=()=>undoReference(r);actions.append(dragBtn,undoBtn,importBtn,input);head.append(title,actions);
  const wrap=make('div','view-canvas-wrap'),cv=make('canvas');cv.width=W;cv.height=H;cv.setAttribute('aria-label',titles[r.key]+' reference and mesh canvas');wrap.append(cv);
- const foot=make('div','view-foot'),info=make('span','','No photo'),cal=make('button','','Calibrate');cal.disabled=true;cal.onclick=()=>startCal(r);foot.append(info,cal);
+ const foot=make('div','view-foot'),info=make('span','','No photo'),cal=make('button','manual-shortcut','Calibrate');cal.disabled=true;cal.onclick=()=>startCal(r);foot.append(info,cal);
  const nav=make('div','view-zoom'),out=make('button','','−'),value=make('span','','100%'),plus=make('button','','+'),fit=make('button','','Fit');
  out.setAttribute('aria-label','Zoom out '+titles[r.key]);plus.setAttribute('aria-label','Zoom in '+titles[r.key]);fit.setAttribute('aria-label','Fit '+titles[r.key]+' preview');
  out.onclick=()=>{setActive(r.key);changeViewport(r,zoomViewport(r.viewport,1/1.3));};plus.onclick=()=>{setActive(r.key);changeViewport(r,zoomViewport(r.viewport,1.3));};fit.onclick=()=>{setActive(r.key);changeViewport(r,defaultViewport());};const expandBtn=make('button','expand-button','Expand');expandBtn.setAttribute('aria-label','Toggle expanded preview');expandBtn.setAttribute('aria-expanded','false');expandBtn.onclick=()=>toggleExpanded(r);nav.append(out,value,plus,fit,expandBtn);
@@ -1049,42 +1051,54 @@ function shapeComparison(key,before,after,w,h,mode){
  for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){const i=(y+minY)*w+x+minX,a=before[i],b=after[i];data.data.set(a&&b?[115,125,135,255]:a?[251,164,83,255]:b?[86,210,190,255]:[31,38,48,255],(y*c.width+x)*4);}
  ctx.putImageData(data,0,0);return {label:titles[key]+' · original / proposed geometry',url:c.toDataURL('image/png')};
 }
-function renderAutoShape(panel){
- const section=make('section');section.append(make('h3','','Fit from aligned photographs'),make('p','note','Estimates supported proportions from plain-background front, back and side silhouettes. Use Body for broad proportions, or Face & arms for high-resolution contour refinement. Align camera, scale and pose first. The detail pass uses visible facial contours and arm widths; marked joints and eyes give stronger evidence for lengths and spacing. Your shape is unchanged until you apply the proposal.'));
+function renderAutoShape(panel,simple=false){
+ const section=make('section',simple?'fit-workflow':'');if(simple){
+  const chosen=['front','back','side','right'].filter(k=>refs[k].img);
+  section.append(make('p','note','Fits the available body, face and limb contours together using the current MakeHuman slider solver. Top and bottom are used for texture projection, not yet for geometry fitting.'));
+  const start=button(section,'Fit whole character',()=>runAutoShape(chosen,'whole'),'primary');start.disabled=!chosen.length||sharedLocks.shape||busy;
+  if(sharedLocks.shape) section.append(make('p','note','Shape is locked in the existing workspace. Unlock it to fit.')),button(section,'Unlock shape',()=>toggleWorkflowLock('shape'));
+  if(sharedLocks.scale)section.append(make('p','note','Height is locked; unlock Scale in advanced tools if the lock prevents fitting.'));
+ }else{section.append(make('h3','','Fit from aligned photographs'),make('p','note','Estimates supported proportions from plain-background front, back and side silhouettes. Use Body for broad proportions, or Face & arms for high-resolution contour refinement. Align camera, scale and pose first. The detail pass uses visible facial contours and arm widths; marked joints and eyes give stronger evidence for lengths and spacing. Your shape is unchanged until you apply the proposal.'));
  const opts=make('div','row'),chosen=new Set();for(const key of ['front','back','side','right'])if(refs[key].img){const label=make('label'),input=make('input');input.type='checkbox';input.checked=true;chosen.add(key);input.onchange=()=>input.checked?chosen.add(key):chosen.delete(key);label.append(input,document.createTextNode(' '+titles[key]));opts.append(label);}section.append(opts);
  const mode=make('select');mode.setAttribute('aria-label','Shape fitting region');for(const [value,label] of [['detail','Face & arms'],['face','Face only'],['arms','Arms only'],['body','Body proportions']]){const opt=make('option','',label);opt.value=value;mode.append(opt);}section.append(mode);
  const start=button(section,'Estimate shape from photos',()=>runAutoShape([...chosen],mode.value),'primary');start.disabled=!chosen.size;
  section.append(make('p','note','For detailed facial shape use front and side views. For arm length use straight-arm front/back views or mark shoulders, elbows and wrists. Black fingertips or white strips in the baked texture are not geometry defects.'));
- if(autoShapeProposal){const p=autoShapeProposal;if(p.signature!==fitShapeSignature()){autoShapeProposal=null;autoShapeReport='Shape or reference changed since the estimate. Estimate again.';}else{section.append(make('p','note',p.report));if(p.previews?.length){section.append(make('p','note','Mesh silhouettes: gray = unchanged, orange = original only, teal = proposed only.'));for(const img of p.previews){const el=make('img');el.src=img.url;el.alt=img.label;el.style.cssText='max-width:100%;width:100%;height:auto;display:block;margin-bottom:6px';section.append(make('p','note',img.label),el);}}for(const [key,v] of Object.entries(p.changes))section.append(make('p','note',(catalog.find(d=>d.mod===key)?.label||key)+' · '+p.original[key].toFixed(3)+' → '+v.toFixed(3)));const row=make('div','row');button(row,'Apply proposed shape',()=>{if(sharedLocks.shape||p.signature!==fitShapeSignature()){autoShapeProposal=null;renderPanel();status('Shape or reference changed · estimate again');return;}const before=snapshotVertices(human.mesh.geometry.vertices,body);setShapeValues(p.changes);dirtyMesh=true;flush();const applied=shapeDifferences(p.original,shapeValues()),motion=meshDisplacement(before,human.mesh.geometry.vertices,body);autoShapeReport=applied.length?'Applied '+applied.length+' slider changes · '+(motion.moved?motion.moved+' vertices moved, maximum '+motion.maxCm.toFixed(2)+' cm':'WARNING: no measurable vertex movement')+' · send shape only to inspect geometry, or rebake and send skin + shape. Largest: '+applied.slice(0,4).map(x=>(catalog.find(d=>d.mod===x.key)?.label||x.key)+' '+x.delta.toFixed(3)).join(', '):'No slider values actually changed. Original shape retained.';autoShapeUndo={original:Object.fromEntries(Object.keys(p.changes).map(k=>[k,p.original[k]])),signature:fitShapeSignature()};autoShapeProposal=null;scheduleRecovery();renderPanel();status(autoShapeReport);},'primary');button(row,'Discard proposal',()=>{autoShapeProposal=null;autoShapeReport='Proposal discarded · shape unchanged.';renderPanel();});section.append(row);}}
+}
+ if(autoShapeProposal){const p=autoShapeProposal;if(p.signature!==fitShapeSignature()){autoShapeProposal=null;autoShapeReport='Shape or reference changed since the estimate. Estimate again.';}else{section.append(make('p','note',p.report));if(p.previews?.length){section.append(make('p','note','Mesh silhouettes: gray = unchanged, orange = original only, teal = proposed only.'));for(const img of p.previews){const el=make('img');el.src=img.url;el.alt=img.label;el.style.cssText='max-width:100%;width:100%;height:auto;display:block;margin-bottom:6px';section.append(make('p','note',img.label),el);}}const changes=make('details','group');changes.append(make('summary','','Slider changes ('+Object.keys(p.changes).length+')'));for(const [key,v] of Object.entries(p.changes))changes.append(make('p','note',(catalog.find(d=>d.mod===key)?.label||key)+' · '+p.original[key].toFixed(3)+' → '+v.toFixed(3)));section.append(changes);const row=make('div','row');button(row,'Apply proposed shape',()=>{if(sharedLocks.shape||p.signature!==fitShapeSignature()){autoShapeProposal=null;renderPanel();status('Shape or reference changed · estimate again');return;}const before=snapshotVertices(human.mesh.geometry.vertices,body);setShapeValues(p.changes);dirtyMesh=true;flush();const applied=shapeDifferences(p.original,shapeValues()),motion=meshDisplacement(before,human.mesh.geometry.vertices,body);autoShapeReport=applied.length?'Applied '+applied.length+' slider changes · '+(motion.moved?motion.moved+' vertices moved, maximum '+motion.maxCm.toFixed(2)+' cm':'WARNING: no measurable vertex movement')+' · send shape only to inspect geometry, or rebake and send skin + shape. Largest: '+applied.slice(0,4).map(x=>(catalog.find(d=>d.mod===x.key)?.label||x.key)+' '+x.delta.toFixed(3)).join(', '):'No slider values actually changed. Original shape retained.';autoShapeUndo={original:Object.fromEntries(Object.keys(p.changes).map(k=>[k,p.original[k]])),signature:fitShapeSignature()};autoShapeProposal=null;scheduleRecovery();renderPanel();status(autoShapeReport);},'primary');button(row,'Discard proposal',()=>{autoShapeProposal=null;autoShapeReport='Proposal discarded · shape unchanged.';renderPanel();});section.append(row);}}
  if(!autoShapeProposal&&autoShapeReport)section.append(make('p','note',autoShapeReport));
- button(section,'Send current shape only to Character Studio',()=>{if(autoShapeProposal){status('Apply or discard the proposal first.');return;}if(confirm('Apply the current Reference Studio geometry to the locally saved Character Studio character? Existing skin, attachments and pose are retained. Rebake the texture afterwards.'))void sendProjectionToCharacter(null).catch(e=>status(e.message));});
+ if(!simple)button(section,'Send current shape only to Character Studio',()=>{if(autoShapeProposal){status('Apply or discard the proposal first.');return;}if(confirm('Apply the current Reference Studio geometry to the locally saved Character Studio character? Existing skin, attachments and pose are retained. Rebake the texture afterwards.'))void sendProjectionToCharacter(null).catch(e=>status(e.message));});
  if(autoShapeUndo&&autoShapeUndo.signature===fitShapeSignature())button(section,'Undo automatic shape fit',()=>{if(sharedLocks.shape)return;setShapeValues(autoShapeUndo.original);autoShapeUndo=null;dirtyMesh=true;flush();autoShapeReport='Automatic shape changes undone.';scheduleRecovery();renderPanel();status(autoShapeReport);});
  panel.append(section);
 }
 async function runAutoShape(keys,mode='body'){
  if(busy||sharedLocks.shape||!keys.length)return;flush();scheduleRecovery();autoShapeProposal=null;
- const originalMesh=snapshotVertices(human.mesh.geometry.vertices,body),signature=fitShapeSignature(),children=human.modifiers.children,original=shapeValues(),height=rawMeshHeight(),detail=mode!=='body',w=detail?W:Math.round(W/3),h=detail?H:Math.round(H/3),c=make('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d',{willReadFrequently:true});
+ const originalMesh=snapshotVertices(human.mesh.geometry.vertices,body),signature=fitShapeSignature(),children=human.modifiers.children,original=shapeValues(),height=rawMeshHeight(),c=make('canvas');const ctx=c.getContext('2d',{willReadFrequently:true});
  const dialog=make('dialog');dialog.style.cssText='max-width:min(90vw,440px);padding:22px;background:#222832;color:#edf2f6;border:1px solid #586572;border-radius:12px';dialog.append(make('h2','','Estimating character shape'));const progress=make('p','','Preparing silhouette evidence…');dialog.append(progress);let stopped=false;button(dialog,'Cancel',()=>{stopped=true;progress.textContent='Restoring original shape…';});dialog.addEventListener('cancel',e=>{e.preventDefault();stopped=true;});document.body.append(dialog);setBusy(true);dialog.showModal();
  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));let report='';
  try{
-  const evidence=[];for(const key of keys){const r=refs[key];if(!r.img)continue;if(detail&&((mode==='face'&&key==='back')||(mode==='arms'&&(key==='side'||key==='right'))))continue;
+  const passes=mode==='whole'?['body','detail']:[mode],reports=[],previewKeys=keys.filter(k=>['front','side','right'].includes(k)).slice(0,3);
+  c.width=W;c.height=H;const startingMasks=previewKeys.map(k=>[k,autoModelMask(refs[k],ctx,W,H)]);
+  let trialCount=0,effectiveTrials=0,maxTrialCm=0,scaleRejected=0,candidateCount=0;
+  for(const pass of passes){
+   if(stopped)break;const detail=pass!=='body',w=detail?W:Math.round(W/3),h=detail?H:Math.round(H/3);c.width=w;c.height=h;
+   const evidence=[];for(const key of keys){const r=refs[key];if(!r.img)continue;if(detail&&((pass==='face'&&key==='back')||(pass==='arms'&&(key==='side'||key==='right'))))continue;
    const photo=autoPhotoMask(r,ctx,w,h),points=detail?fitScreenPoints(r,w,h):null;let rows=[];
-   if(photo){const model=autoModelMask(r,ctx,w,h);rows=detail?detailEvidence(photo,model,w,h,key,points,mode):silhouetteEvidence(photo,model,w,h,key);}
-   if(detail)rows.push(...detailLandmarks(points,fitPhotoMarks(r,w,h),key,mode));if(rows.length)evidence.push({r,rows,before:autoModelMask(r,ctx,w,h)});
+   if(photo){const model=autoModelMask(r,ctx,w,h);rows=detail?detailEvidence(photo,model,w,h,key,points,pass):silhouetteEvidence(photo,model,w,h,key);}
+   if(detail)rows.push(...detailLandmarks(points,fitPhotoMarks(r,w,h),key,pass));if(rows.length)evidence.push({r,rows});
   }
-  if(!evidence.length)throw Error(detail?'No reliable face/arm evidence. Align the overlays; use plain-background references or add visible facial/joint landmarks.':'No reliable silhouette evidence. Use plain-background, full-body references and align the overlays first.');
+  if(!evidence.length){reports.push((detail?'Face/limb':'Body')+': no reliable evidence.');continue;}
   const available=new Set(evidence.flatMap(e=>e.rows.map(r=>r.region)));
   const defs=detail?detailCandidates(Object.keys(children),available,linked).map(([k,region])=>[k,region,catalog.find(d=>d.mod===k)?.label||k]):fitCandidates.filter(([k,region])=>children[k]&&available.has(region)&&(!/\/r-/.test(k)||linked));
   if(!detail){const face=catalog.find(d=>/^(chin|cheek)\//.test(d.mod)&&/(width|scale-horiz)/.test(d.mod)&&!/[lr]-/.test(d.mod.split('/')[1]));if(face&&available.has('face'))defs.push([face.mod,'face',face.label]);}
-  if(!defs.length)throw Error('Evidence found for '+[...available].join(', ')+' but no compatible enabled shape sliders; enable symmetry for paired arm sliders.');
-  let trialCount=0,effectiveTrials=0,maxTrialCm=0,scaleRejected=0;const loss=()=>{const by={};for(const e of evidence){const m=autoModelMask(e.r,ctx,w,h),points=detail?fitScreenPoints(e.r,w,h):null;for(const region of available){const v=detail?detailLoss(m,w,h,e.rows,points,region):silhouetteLoss(m,w,e.rows,region);if(v!==null)(by[region]??=[]).push(v);}}return Object.fromEntries(Object.entries(by).map(([k,vs])=>[k,vs.reduce((a,b)=>a+b,0)/vs.length]));};
+  if(!defs.length){reports.push((detail?'Face/limb':'Body')+': no compatible enabled sliders for '+[...available].join(', ')+'.');continue;}candidateCount+=defs.length;
+  const loss=()=>{const by={};for(const e of evidence){const m=autoModelMask(e.r,ctx,w,h),points=detail?fitScreenPoints(e.r,w,h):null;for(const region of available){const v=detail?detailLoss(m,w,h,e.rows,points,region):silhouetteLoss(m,w,e.rows,region);if(v!==null)(by[region]??=[]).push(v);}}return Object.fromEntries(Object.entries(by).map(([k,vs])=>[k,vs.reduce((a,b)=>a+b,0)/vs.length]));};
   const overall=l=>Object.values(l).reduce((a,b)=>a+b,0)/Object.keys(l).length;
   const baseline=loss();let best=baseline;
   for(const step of detail?[.22,.09,.035]:[.065,.03])for(const [key,region,label] of defs){
    if(stopped)break;const m=children[key],range=m.max-m.min,base=m.getValue(),partner=linked?pairs.get(key):null,companion=typeof partner==='string'&&children[partner]?partner:null,snapshot={[key]:base};if(companion)snapshot[companion]=children[companion].getValue();
    let win=null,winLoss=best;for(const sign of [-1,1]){
     if(stopped)break;const v=Math.max(m.min,Math.min(m.max,base+sign*range*step));if(Math.abs(v-base)<1e-6||Math.abs(v-original[key])>range*(detail?.42:.15))continue;
-    progress.textContent='Checking '+label+' · '+(++trialCount)+' trials';await tick();if(stopped)break;
+    progress.textContent=(detail?'Refining details':'Fitting body')+' · '+label+' · '+(++trialCount)+' trials';await tick();if(stopped)break;
     const before=snapshotVertices(human.mesh.geometry.vertices,body);applySymmetricModifier(children,pairs,key,v,linked,false);refreshFitMesh();const motion=meshDisplacement(before,human.mesh.geometry.vertices,body);maxTrialCm=Math.max(maxTrialCm,motion.maxCm);if(!motion.moved){setShapeValues(snapshot);refreshFitMesh();continue;}effectiveTrials++;
     if(sharedLocks.scale&&Math.abs(rawMeshHeight()-height)>.15){scaleRejected++;setShapeValues(snapshot);refreshFitMesh();continue;}
     const l=loss();
@@ -1093,20 +1107,70 @@ async function runAutoShape(keys,mode='body'){
    }
    if(win){setShapeValues(win);refreshFitMesh();best=winLoss;}
   }
+   const improvement=100*(1-overall(best)/Math.max(.00001,overall(baseline)));
+   reports.push((detail?'Face/limb':'Body')+' contour error '+(improvement>=0?'reduced ':'increased ')+Math.abs(improvement).toFixed(0)+'% · evidence: '+[...available].join(', ')+'.');
+  }
   if(!stopped){
-   const final=shapeValues(),changes=Object.fromEntries(Object.entries(final).filter(([k,v])=>Math.abs(v-original[k])>1e-5)),motion=meshDisplacement(originalMesh,human.mesh.geometry.vertices,body),improvement=100*(1-overall(best)/Math.max(.00001,overall(baseline)));
-   const diagnostics=defs.length+' candidate sliders · '+effectiveTrials+'/'+trialCount+' trials moved geometry · maximum trial movement '+maxTrialCm.toFixed(2)+' cm'+(scaleRejected?' · '+scaleRejected+' rejected by scale lock':'')+'. Evidence: '+[...available].map(k=>k+' ('+evidence.reduce((n,e)=>n+e.rows.filter(r=>r.region===k).length,0)+')').join(', ')+'.';
+   const final=shapeValues(),changes=Object.fromEntries(Object.entries(final).filter(([k,v])=>Math.abs(v-original[k])>1e-5)),motion=meshDisplacement(originalMesh,human.mesh.geometry.vertices,body);
+   const diagnostics=candidateCount+' candidate sliders · '+effectiveTrials+'/'+trialCount+' trials moved geometry · maximum trial movement '+maxTrialCm.toFixed(2)+' cm'+(scaleRejected?' · '+scaleRejected+' rejected by scale lock':'')+'. '+reports.join(' ');
    if(Object.keys(changes).length&&motion.moved){
-    report='Proposed '+Object.keys(changes).length+' slider changes · '+motion.moved+' mesh vertices moved >0.2 mm · maximum movement '+motion.maxCm.toFixed(2)+' cm · mean contour error '+(improvement>=0?'reduced ':'increased ')+Math.abs(improvement).toFixed(0)+'%. '+diagnostics;
-    const previews=evidence.filter(e=>e.r.key==='front'||e.r.key==='side'||e.r.key==='right').slice(0,3).map(e=>shapeComparison(e.r.key,e.before,autoModelMask(e.r,ctx,w,h),w,h,mode));
+    report='Proposed '+Object.keys(changes).length+' slider changes · '+motion.moved+' mesh vertices moved >0.2 mm · maximum movement '+motion.maxCm.toFixed(2)+' cm. '+diagnostics;
+    c.width=W;c.height=H;const previews=startingMasks.map(([key,mask])=>shapeComparison(key,mask,autoModelMask(refs[key],ctx,W,H),W,H,mode==='whole'?'body':mode));
     autoShapeProposal={signature,original,changes,report,previews};
-   }else report='No supported geometry improvement found · original shape retained. '+diagnostics+' Align marked points or exclude obstructed views.';
+   }else report='No supported geometry improvement found · original shape retained. '+diagnostics+' Review overlay alignment in advanced tools.';
   }
   else report='Automatic fit cancelled · original shape retained.';
  }catch(e){report='Shape estimate unavailable: '+e.message;console.error(e);}
  finally{setShapeValues(original);refreshFitMesh();if(autoShapeProposal)autoShapeProposal.signature=fitShapeSignature();autoShapeReport=report;meshRevision++;for(const r of Object.values(refs))r.meshCacheKey=null;dialog.close();dialog.remove();c.width=c.height=1;setBusy(false);flush();status(report);}
 }
 
+function renderManualTools(panel,activeManual=false){
+ const det=make('details','group manual-tools');det.open=activeManual;det.append(make('summary','','Advanced tools'));
+ if(activeManual)button(det,'Return to reconstruction workflow',()=>setTab('reconstruct'),'primary');
+ const buttons=make('div','manual-grid');for(const [key,label] of manualStages){const b=button(buttons,label,()=>setTab(key),key===tab?'selected':'');b.disabled=busy;}det.append(buttons);panel.append(det);
+}
+function stageCard(panel,title,description){const card=make('section','pipeline-card');card.append(make('h2','',title));if(description)card.append(make('p','note',description));panel.append(card);return card;}
+function renderPipeline(panel){
+ const present=Object.values(refs).filter(r=>r.img),horizontal=present.filter(r=>!verticalReference(r.key));
+ if(tab==='references'){
+  const card=stageCard(panel,'Reference photographs','Use a consistent set of full-body orthographic images in the same pose. Import them together or replace individual views.');
+  button(card,'Import reference set',()=>openReferenceSetPicker('t-pose'),'primary');
+  const slots=make('div','reference-slots');for(const key of ['front','side','back','right','top','bottom']){const r=refs[key],cell=make('div','reference-slot'),label=make('strong','',titles[key]),state=make('span',r.img?'available':'missing',r.img?'Loaded':(key==='right'||verticalReference(key))?'Optional':'Missing');const row=make('div','slot-title');row.append(label,state);cell.append(row);button(cell,r.img?'Replace':'Load',()=>r.importBtn.click()).disabled=busy||!replaceAllowed(r);if(r.img)button(cell,'View',()=>setLayout(key));slots.append(cell);}card.append(slots);
+  if(horizontal.length)button(card,'Continue to geometry fitting',()=>setTab('reconstruct'),'primary');
+  else card.append(make('p','note','Load at least one horizontal view to begin geometry fitting.'));
+  const gen=make('details','group');gen.append(make('summary','','Prepare images for generation'),make('p','note','Photorealistic image generation is not built into Reference Studio yet. Use the current model’s orthographic guide images and the generation brief with your source image, then import the resulting photographs.'));
+  button(gen,'Download mesh guide ZIP',exportGuideSet);
+  button(gen,'Download generation brief',()=>download('reference-set-generation-brief.txt',generationBrief,'text/plain'));
+  button(gen,'Export current reference set ZIP',exportReferenceSet).disabled=!present.length;card.append(gen);
+ }else if(tab==='reconstruct'){
+  const card=stageCard(panel,'Reconstruct geometry','One estimate fits the available body, face and limb evidence. Review the result before baking.');
+  if(!horizontal.length){card.append(make('p','note','No horizontal reference photographs loaded.'));button(card,'Load reference images',()=>setTab('references'),'primary');}
+  else{renderAutoShape(card,true);button(card,'Continue to texture',()=>setTab('surface'),'primary').disabled=!!autoShapeProposal;}
+ }else if(tab==='surface'){
+  const card=stageCard(panel,'Project texture','Bake the available reference photographs onto the fitted UV mesh. The projection dialog includes coverage, optional mirroring, gap filling, and review.');
+  button(card,'Bake and review texture',launchTextureProjection,'primary').disabled=!present.length||!!autoShapeProposal;
+  if(autoShapeProposal){card.append(make('p','note','Apply or discard the pending geometry proposal before baking.'));button(card,'Review proposed geometry',()=>setTab('reconstruct'));}
+  card.append(make('p','note','Use Apply skin + shape in Character Studio inside the bake dialog to transfer the matched texture and geometry together.'));
+  button(card,'Back to reconstruction',()=>setTab('reconstruct'));
+ }else{
+  const card=stageCard(panel,'Open character','For the finished texture and mesh, transfer them directly from the texture bake. To inspect geometry without baking, transfer only the shape.');
+  button(card,'Bake / transfer skin + shape',launchTextureProjection,'primary').disabled=!present.length||!!autoShapeProposal;
+  button(card,'Send geometry only',()=>{if(confirm('Apply the current geometry to the locally saved Character Studio character? The existing skin, accessories and pose stay unchanged.'))void sendProjectionToCharacter(null).catch(e=>status(e.message));}).disabled=!!autoShapeProposal;
+  button(card,'Send new character + reference photos',sendToCharacterStudio).disabled=!!autoShapeProposal;
+  const save=stageCard(panel,'Save workspace');button(save,'Download workspace',saveWorkspace);button(save,'Export character project + photos',saveCharacterWithPhotos);
+  button(save,'Export base mesh OBJ',()=>{flush();download('reference-base.obj',human.io.toObj(false),'text/plain');status('OBJ saved');});
+ }
+}
+async function exportGuideSet(){
+ if(!loaded||busy)return;setBusy(true);try{
+  flush();const pack={},pose=relaxedStandingPose(poseRig,'t-pose'),scale=Math.min((H-70)/(bounds.maxY-bounds.minY),(W-34)/Math.max(bounds.maxX-bounds.minX,bounds.maxY-bounds.minY)*.88),canvas=make('canvas');canvas.width=W;canvas.height=H;const ctx=canvas.getContext('2d');
+  for(const [key,name] of [['front','front'],['side','side-left-facing'],['back','back'],['right','side-right-facing'],['top','top'],['bottom','bottom']]){
+   ctx.fillStyle='#a9a9a9';ctx.fillRect(0,0,W,H);ctx.drawImage(meshRender(key,scale,H-40,null,null,pose),0,0,W,H);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));if(!blob)throw Error('Unable to encode '+key);pack['guide-'+name+'.png']=new Uint8Array(await blob.arrayBuffer());
+  }
+  pack['generation-brief.txt']=new TextEncoder().encode(generationBrief+'\n\nThe guide images in this ZIP are orthographic renders of one mesh in a coherent T-pose. Use them as silhouette, landmark, camera and visibility constraints. Generate new photorealistic images with the specified output names, rather than importing these guides as photos.');
+  download('orthographic-mesh-guides.zip',zipSync(pack),'application/zip');status('Saved six orthographic mesh guides and generation brief');
+ }catch(e){status('Guide export failed: '+e.message);}finally{setBusy(false);queue();}
+}
 function renderFit(panel){
  panel.append(make('h2','','Shape adjustments'),make('p','note','Adjust the same mesh against every reference. Start with height and frame, then refine contours. Reference poses affect preview only; sliders change the shared neutral body.'));
  contourSummary(panel,refs[active]);
@@ -1124,10 +1188,11 @@ function renderFit(panel){
 }
 // Reuse the exact alignment and bone transforms of the existing previews.
 function launchTextureProjection(){
- if(!loaded||busy)return;
+ if(!loaded||busy)return;if(autoShapeProposal){status('Apply or discard the pending shape proposal before baking.');setTab('reconstruct');return;}
  try{
   flush();
   openTextureProjection({
+   simplified:isPipelineStage(tab),defaultAlignedBase:skin===ALIGNED_SKIN,
    references:()=>Object.values(refs).filter(r=>r.img),
    shape:()=>characterData().modifiers,
    sendProjection:record=>sendProjectionToCharacter(record),
@@ -1220,7 +1285,7 @@ async function importReferenceSet(files,fallbackPreset){
    if(verticalReference(key)&&r.img&&manifest.views[key]?.marksNormalized&&!manifest.views[key]?.camera)fitTopReference(r);
   }
   if(workspaceDownloadURL){URL.revokeObjectURL(workspaceDownloadURL);workspaceDownloadURL=null;workspaceDownloadName=null;}
-  active=keys.includes('front')?'front':keys[0];showReferenceOverlays();setLayout(expanded?active:'all');setActive(active);setTab('calibrate');
+  active=keys.includes('front')?'front':keys[0];showReferenceOverlays();setLayout(expanded?active:'all');setActive(active);setTab('references');
   for(const r of Object.values(refs))updateView(r);flush();
   recoveryDirty=true;await saveRecovery(true);
   status('Imported '+keys.length+' reference view(s) · '+preset+' · character unchanged. Check alignment before baking.');
@@ -1325,7 +1390,7 @@ function renderWorkflowGuide(panel){
  else {box.append(make('strong','','Next: '+lockLabels[next]+(sharedLockKeys.includes(next)?' · all views':' · '+titles[active])),make('span','',lockHints[next]));if(lockTabs[next]!==tab)button(box,'Go to '+lockLabels[next],()=>next==='camera'?setCameraMode('setup'):setTab(lockTabs[next]));else button(box,'Lock '+lockLabels[next]+' when ready',()=>toggleWorkflowLock(next));}
  panel.append(box);
 }
-function renderPanel(){const p=$('panel'),aside=document.querySelector('aside'),ay=renderedTab===tab?aside.scrollTop:0,y=renderedTab===tab?p.scrollTop:0,opened=renderedTab===tab?new Set([...p.querySelectorAll('details[open] summary')].map(x=>x.textContent)):new Set();renderedTab=tab;aside.dataset.section=tab;p.replaceChildren();controlCache=[];renderWorkflowLocks();if(!loaded){p.append(make('p','note','Loading shared mesh…'));return;}renderWorkflowGuide(p);if(tab==='calibrate')renderCalibration(p);else if(tab==='scale')renderScalePanel(p);else if(tab==='camera')renderCamera(p);else if(tab==='placement')renderPlacementPanel(p);else if(tab==='pose')renderPosePanel(p);else if(tab==='fit')renderFit(p);else if(tab==='measure')renderMeasurements(p);else renderExport(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;}
+function renderPanel(){const p=$('panel'),aside=document.querySelector('aside'),ay=renderedTab===tab?aside.scrollTop:0,y=renderedTab===tab?p.scrollTop:0,opened=renderedTab===tab?new Set([...p.querySelectorAll('details[open] summary')].map(x=>x.textContent)):new Set();renderedTab=tab;aside.dataset.section=tab;document.body.classList.toggle('manual-workflow',!isPipelineStage(tab));document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('selected',b.dataset.tab===tab);b.setAttribute('aria-current',b.dataset.tab===tab?'step':'false');});p.replaceChildren();controlCache=[];renderWorkflowLocks();if(!loaded){p.append(make('p','note','Loading shared mesh…'));return;}if(autoShapeProposal&&autoShapeProposal.signature!==fitShapeSignature()){autoShapeProposal=null;autoShapeReport='Shape or references changed; estimate again.';}if(isPipelineStage(tab)){renderPipeline(p);renderManualTools(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;return;}renderManualTools(p,true);renderWorkflowGuide(p);if(tab==='calibrate')renderCalibration(p);else if(tab==='scale')renderScalePanel(p);else if(tab==='camera')renderCamera(p);else if(tab==='placement')renderPlacementPanel(p);else if(tab==='pose')renderPosePanel(p);else if(tab==='fit')renderFit(p);else if(tab==='measure')renderMeasurements(p);else renderExport(p);for(const d of p.querySelectorAll('details'))if(opened.has(d.querySelector('summary')?.textContent))d.open=true;p.scrollTop=y;aside.scrollTop=ay;}
 function characterData(){return {format:'character-studio-1',symmetry:linked,skin,pose:'',hairColor:null,bodyHair:defaultBodyHair(),proxies:[],layers:[],modifiers:human.modifiers.exportConfig()};}
 function saveProject(){if(!loaded||busy)return;try{flush();download('reference-character.json',JSON.stringify(characterData(),null,2),'application/json');status('Character shape saved · reference poses and photos excluded');}catch(e){status('Save failed: '+e.message);}}
 async function livePhotoData(r){
@@ -1348,7 +1413,7 @@ async function sendProjectionToCharacter(record){
  }catch(e){setBusy(false);status('Transfer unavailable: '+e.message);throw e;}
 }
 async function sendToCharacterStudio(){
- if(!loaded||busy)return;
+ if(!loaded||busy)return;if(autoShapeProposal){status('Apply or discard the pending shape proposal before transferring.');setTab('reconstruct');return;}
  setBusy(true);status('Transferring character and reference photos…');
  try{flush();const data=snapshotWorkspace();for(const key of viewKeys)if(data.views[key].photo)data.views[key].photo=await livePhotoData(refs[key]);const db=await openRecovery();try{await writeCharacterHandoff(db,data);}finally{db.close();}
   // Save the reference workspace too, without depending on autosave for transfer.
@@ -1359,7 +1424,7 @@ function snapshotWorkspace(){
  const views=Object.fromEntries(Object.values(refs).map(r=>[r.key,{
   photo:r.photo,photoId:photoIdentity(r),locks:{...r.locks},name:r.name,head:r.head,floor:r.floor,draftHead:r.draftHead,stage:r.stage,dx:r.dx,dy:r.dy,zoom:r.zoom,angle:r.angle,flip:r.flip,marks:{...r.marks},contours:r.contours,showContours:r.showContours,contourSelection:r.contourSelection,sceneMarks:{...r.sceneMarks},ground:normalizeGround(r.ground),camera:{...r.camera},placement:{...r.placement},previousPlacement:r.previousPlacement,viewport:{...r.viewport},pose:encodePose(poseRig,r.pose),previousPose:r.previousPose?encodePose(poseRig,r.previousPose):null,previousCamera:r.previousCamera,includeCrown:r.includeCrown,fitScale:r.fitScale,showMarkers:r.showMarkers,dragMode:r.dragMode,jointKey:r.jointKey,poseSymmetry:r.poseSymmetry,anatomical:r.anatomical
  }]));
- return {format:FORMAT,savedAt:new Date().toISOString(),character:characterData(),views,settings:{targetHeight,sharedLocks:{...sharedLocks},lockedHeight,active,layout,tab,cameraMode,display,expanded,dockOpen,focusMode,dockFocus,previousLayout,markerDiameter,opacity:Number($('opacity').value),guides:$('guides').checked,fitMode,filter,jointControls:$('joint-controls').open}};
+ return {format:FORMAT,savedAt:new Date().toISOString(),character:characterData(),views,settings:{targetHeight,sharedLocks:{...sharedLocks},lockedHeight,active,layout,tab,workflowUI:1,cameraMode,display,expanded,dockOpen,focusMode,dockFocus,previousLayout,markerDiameter,opacity:Number($('opacity').value),guides:$('guides').checked,fitMode,filter,jointControls:$('joint-controls').open}};
 }
 function recoveryStatus(message){const e=$('recovery-state');if(e.textContent!==message)e.textContent=message;}
 function currentRecovery(){
@@ -1435,7 +1500,7 @@ async function newWorkspace(){
   sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;
   targetHeight=170;$('height').value=targetHeight;skin=ALIGNED_SKIN;linked=true;
   human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);dirtyMesh=true;
-  active='front';display='overlay';tab='calibrate';cameraMode='setup';lastLandmark={};markerDiameter=30;fitMode='quick';filter='';
+  autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';active='front';display='overlay';tab='references';cameraMode='setup';lastLandmark={};markerDiameter=30;fitMode='quick';filter='';
   inspectorKey=null;inspectorDrag=null;inspectorHistory=[];inspectorAxis='world';inspectorChanged=false;
   $('opacity').value=55;$('guides').checked=true;$('joint-controls').open=false;
   expanded=expanded||phoneWorkspace();dockFocus='split';focusMode='split';dockOpen=true;previousLayout='all';moveWorkflowPanel();
@@ -1494,11 +1559,11 @@ function applyCharacter(shape,flushNow=true){
  return entries.length;
 }
 async function restoreWorkspace(data,prepared){
- const settings=data.settings||{};sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;targetHeight=finite(settings.targetHeight,170,100,230);$('height').value=targetHeight;
+ autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';const settings=data.settings||{};sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;targetHeight=finite(settings.targetHeight,170,100,230);$('height').value=targetHeight;
  applyCharacter(data.character);
  sharedLocks=normalizeLocks(settings.sharedLocks,sharedLockKeys);if(sharedLocks.scale){lockedHeight=Number.isFinite(settings.lockedHeight)?settings.lockedHeight:measurements.height;lastScaleShape=characterData();}
  for(const key of viewKeys){const v=prepared[key];Object.assign(refs[key],v,{pose:decodePose(poseRig,v.pose),previousPose:v.previousPose?decodePose(poseRig,v.previousPose):null});if(refs[key].locks.pose)refs[key].dragMode=false;}
- active=viewKeys.includes(settings.active)?settings.active:'front';display=['overlay','model','photo'].includes(settings.display)?settings.display:'overlay';tab=['calibrate','scale','camera','placement','pose','fit','measure','export'].includes(settings.tab)?settings.tab:'calibrate';cameraMode=['landmarks','contours'].includes(settings.cameraMode)?settings.cameraMode:'setup';markerDiameter=finite(settings.markerDiameter,30,18,48);$('opacity').value=finite(settings.opacity,55,0,100);$('guides').checked=settings.guides!==false;fitMode=settings.fitMode==='all'?'all':'quick';filter=typeof settings.filter==='string'?settings.filter.slice(0,100):'';
+ active=viewKeys.includes(settings.active)?settings.active:'front';display=['overlay','model','photo'].includes(settings.display)?settings.display:'overlay';tab=restoreStage(settings);cameraMode=['landmarks','contours'].includes(settings.cameraMode)?settings.cameraMode:'setup';markerDiameter=finite(settings.markerDiameter,30,18,48);$('opacity').value=finite(settings.opacity,55,0,100);$('guides').checked=settings.guides!==false;fitMode=settings.fitMode==='all'?'all':'quick';filter=typeof settings.filter==='string'?settings.filter.slice(0,100):'';
  expanded=!!settings.expanded||phoneWorkspace();focusMode=['preview','split','controls'].includes(settings.focusMode)?settings.focusMode:settings.dockOpen===false?'preview':'split';dockFocus=settings.dockFocus==='controls'?'controls':'split';if(refs[active].stage&&focusMode==='controls')focusMode='preview';dockOpen=focusMode!=='preview';previousLayout=['all',...viewKeys].includes(settings.previousLayout)?settings.previousLayout:'all';
  moveWorkflowPanel();
  document.querySelectorAll('[data-display]').forEach(b=>b.classList.toggle('selected',b.dataset.display===display));document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
@@ -1548,7 +1613,7 @@ function initUI(){
  makeViews();$('texture-projection').onclick=launchTextureProjection;$('send-character').onclick=e=>{e.preventDefault();sendToCharacterStudio();};
  $('dock-stage').onchange=()=>{const t=$('dock-stage').value;setDockOpen(true);if(t==='camera'&&tab!=='camera')setCameraMode('setup');else setTab(t);};
  $('dock-lock').onclick=()=>{const key=dockStages.find(x=>x[0]===tab)?.[2];if(key)toggleWorkflowLock(key);};
- $('dock-next').onclick=()=>{const i=dockStages.findIndex(x=>x[0]===tab),next=dockStages[i+1];if(next){setDockOpen(true);if(next[0]==='camera')setCameraMode('setup');else setTab(next[0]);}};
+ $('dock-next').onclick=()=>{const next=nextStage(tab);if(next){setDockOpen(true);setTab(next);}};
  for(const k of ['preview','split','controls'])$('focus-'+k).onclick=()=>{setFocusMode(k);updateExpanded();scheduleRecovery();};
  $('focus-exit').onclick=()=>toggleExpanded(refs[active]);
  $('new-workspace').onclick=newWorkspace;$('new-expanded').onclick=newWorkspace;

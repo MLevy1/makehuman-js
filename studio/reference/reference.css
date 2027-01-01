@@ -273,3 +273,29 @@ aside[data-section="placement"] .scale-box,aside[data-section="placement"] .scal
 .workflow-card label>select{display:block;width:100%;margin:4px 0 8px}
 
 .pose-options{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 8px}.pose-options label{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}.pose-options input{accent-color:var(--accent,#80d0bf)}#inspect-pose-options{border-bottom:1px solid var(--line)}#joint-options .pose-options{grid-column:1/-1}
+
+/* Reconstruction-first workspace. Manual calibration remains available only
+   when explicitly requested; the underlying controls and saved state survive. */
+body:not(.manual-workflow) .manual-shortcut,
+body:not(.manual-workflow) #workflow-locks,
+body:not(.manual-workflow) .scale-box,
+body:not(.manual-workflow) .scale-readout{display:none!important}
+.pipeline-nav{grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0 8px}
+.pipeline-nav button{font-size:12px;min-height:42px;white-space:normal;line-height:1.2}
+.pipeline-nav button.selected{font-weight:700}
+.pipeline-card{display:flex;flex-direction:column;gap:9px;padding:12px;background:#1b222b;border:1px solid #38434f;border-radius:12px;margin:0 0 12px}
+.pipeline-card h2{font-size:17px;margin:0}.pipeline-card>.note{margin:0 0 1px}
+.pipeline-card button,.manual-tools button{white-space:normal;line-height:1.25;min-height:40px}
+.pipeline-card>.primary{width:100%}
+.reference-slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.reference-slot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:8px;border:1px solid #3a4652;border-radius:8px;background:#242c36}
+.slot-title{grid-column:1/-1;display:flex;flex-direction:column;gap:3px;min-height:36px}
+.slot-title strong{font-size:12px;line-height:1.25}.slot-title span{font-size:11px}
+.slot-title .available{color:var(--accent)}.slot-title .missing{color:var(--muted)}
+.reference-slot button{padding:5px;min-height:34px;font-size:11px}.reference-slot button:only-of-type{grid-column:1/-1}
+.fit-workflow{display:flex;flex-direction:column;gap:8px}.fit-workflow .note{margin:0}
+.fit-workflow .row{flex-wrap:wrap}.fit-workflow .row button{flex:1 1 120px}
+.manual-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:8px}
+.manual-tools>button{width:100%;margin-top:4px}
+.pipeline-card details>button{display:flex;margin-top:7px;width:100%}
+@media(max-width:600px){.pipeline-card{padding:9px;gap:8px}.pipeline-nav{margin:5px 0}.pipeline-nav button{font-size:11px;min-height:37px}.pipeline-card h2{font-size:15px}.reference-slots{gap:5px}.reference-slot{padding:7px}}
