@@ -1,0 +1,59 @@
+import {maskBounds} from './shape-fit.mjs';
+const median=a=>{const b=[...a].sort((x,y)=>x-y),i=b.length>>1;return b.length%2?b[i]:(b[i-1]+b[i])/2;};
+const boundsAt=(m,w,y)=>{let l=w,r=-1,n=0;for(let x=0;x<w;x++)if(m[y*w+x]){l=Math.min(l,x);r=x;n++;}return r>=l?{l,r,n,width:r-l+1}:null;};
+const bands=[
+ ['head',.065,.035,.10],['neck',.152,.135,.17],
+ ['chest',.285,.265,.305],['waist',.365,.345,.385],
+ ['hips',.455,.435,.475],['thighs',.585,.56,.61],['calves',.815,.79,.84]
+];
+// Only broad silhouettes, not internal face details. No arms or hands;
+// profile neck/head can include a ponytail and are explicitly uncertain.
+export function directEvidence(views,w,h){
+ const output={width:[[0,1]],depth:[[0,1]],regions:[],rejected:[]};
+ const valid=[];
+ for(const {key,photo,model} of views){
+  const a=photo&&maskBounds(photo,w,h),b=model&&maskBounds(model,w,h);
+  if(!a||!b){output.rejected.push(key+': no reliable foreground');continue;}
+  const height=b.bottom-b.top;
+  if(height<h*.55||Math.abs(a.top-b.top)>height*.045||Math.abs(a.bottom-b.bottom)>height*.035){output.rejected.push(key+': crown/floor mismatch');continue;}
+  valid.push({key,photo,model,a,b,height});
+ }
+ for(const [region,t,lo,hi] of bands){
+  for(const axis of ['width','depth']){
+   const estimates=[];
+   for(const v of valid){
+    const side=v.key==='side'||v.key==='right';
+    if(side!==(axis==='depth')||(side&&['head','neck','chest'].includes(region)))continue;
+    const values=[];
+    for(let y=Math.ceil(v.b.top+lo*v.height);y<=Math.floor(v.b.top+hi*v.height);y+=2){
+     const a=boundsAt(v.photo,w,y),b=boundsAt(v.model,w,y);
+     if(!a||!b||b.width<5||a.width>v.height*.42||b.width>v.height*.42)continue;
+     // Refuse misregistered silhouettes and disconnected arms/legs at torso rows.
+     if(Math.abs((a.l+a.r-b.l-b.r)/2)>v.height*.045)continue;
+     if(!['thighs','calves'].includes(region)&&(a.n/a.width<.84||b.n/b.width<.84))continue;
+     const ratio=a.width/b.width;if(ratio>=.55&&ratio<=1.75)values.push(ratio);
+    }
+    if(values.length>=3&&(Math.max(...values)-Math.min(...values))<=.48)estimates.push(median(values));
+   }
+   if(!estimates.length||Math.max(...estimates)-Math.min(...estimates)>.25){
+    output[axis].push([t,1]);output.regions.push({region,axis,verified:false});
+   }else{
+    const ratio=median(estimates);output[axis].push([t,ratio]);output.regions.push({region,axis,verified:true,ratio,views:estimates.length});
+   }
+  }
+ }
+ output.width.push([.94,1],[1,1]);output.depth.push([.94,1],[1,1]);
+ output.valid=valid.length;
+ return output;
+}
+// Compare broad visible body areas while excluding the T-pose arm band,
+// fingers and feet. The same metric is evaluated before and after.
+export function contourMetric(views,w,h){
+ let diff=0,union=0;
+ for(const {photo,model} of views){if(!photo||!model)continue;const b=maskBounds(photo,w,h);if(!b)continue;
+  for(let y=b.top;y<=b.bottom;y++){const t=(y-b.top)/Math.max(1,b.bottom-b.top);if(t>.175&&t<.255||t>.94)continue;
+   for(let x=0;x<w;x++){if(t>.12&&t<.36&&Math.abs(x-w/2)>(b.bottom-b.top)*.18)continue;const i=y*w+x;union+=photo[i]||model[i]?1:0;diff+=photo[i]!==model[i]?1:0;}
+  }
+ }
+ return union?diff/union:null;
+}

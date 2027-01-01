@@ -1,3 +1,4 @@
+import {applyDirectFit} from './direct-fit.mjs'
 import {readTargetRuns, accumulateRuns} from './target-runs.mjs'
 import {registerBackMorphs, applyBackMorphs} from './back-anatomy.mjs'
 /**
@@ -288,7 +289,8 @@ export class Targets extends TargetMetaData {
         if ((new Date().getTime() - this.lastBake) < (backChanged ? 65 : this.human.minUpdateInterval)) return false
 
         // check if it'schanged
-        if (!backChanged && _.isEqual(this.lastmorphTargetInfluences, this.human.morphTargetInfluences)) return false
+        const directChanged = this.experimentalDirectFit !== this.lastExperimentalDirectFit
+        if (!directChanged && !backChanged && _.isEqual(this.lastmorphTargetInfluences, this.human.morphTargetInfluences)) return false
 
         // let [m,n] =  this.targetData.size
         const m = this.human.geometry.vertices.length * 3
@@ -330,6 +332,8 @@ export class Targets extends TargetMetaData {
             applyBackMorphs(vertices, this.backMorphs.maps, this.backMorphs.values)
             this.lastBackValues = this.backMorphs.values.slice()
         }
+        applyDirectFit(vertices, this.experimentalDirectFit)
+        this.lastExperimentalDirectFit = this.experimentalDirectFit
         this.human.geometry.vertices = vertices
 
         // this.human.mesh.geometry.verticesNeedUpdate = true;
@@ -343,4 +347,5 @@ export class Targets extends TargetMetaData {
 
 export const targetMetaData = new TargetMetaData()
 export default Targets
+
 

@@ -12,6 +12,7 @@ import {generateAlignedSkin} from './generate-aligned-skin.mjs';
 // Check the real joint hierarchy before publishing a reference build.
 await import('./reference/reference-preset.test.mjs');
 await import('./reference/shape-fit.test.mjs');
+await import('./reference/direct-fit.test.mjs');
 await import('./reference/reconstruction-workflow.test.mjs');
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');

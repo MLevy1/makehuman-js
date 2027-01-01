@@ -1,6 +1,6 @@
 // Conservative silhouette evidence for aligned, plain-background references.
 // Missing or ambiguous observations are rejected, never given a synthetic target.
-export function foregroundMask(data,w,h){
+export function foregroundMask(data,w,h,{allowArmClip=false}={}){
  const n=w*h, border=[];for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x===0||x===w-1||y===0||y===h-1){const i=(y*w+x)*4;if(data[i+3]>240)border.push([data[i],data[i+1],data[i+2]]);}
  // The source image can be letterboxed. Find its actual opaque perimeter as well.
  if(border.length<20){for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=(y*w+x)*4;if(data[i+3]>240&&[-4,4,-4*w,4*w].some(d=>data[i+d+3]<64))border.push([data[i],data[i+1],data[i+2]]);}}
@@ -14,7 +14,7 @@ export function foregroundMask(data,w,h){
  // Keep only largest connected component (the character). Reject clipping.
  const mask=new Uint8Array(n);let best=[];for(let i=0;i<n;i++){if(seen[i])continue;let group=[];seen[i]=1;queue[0]=i;start=0;end=1;while(start<end){const j=queue[start++];group.push(j);const x=j%w;for(const k of [x?j-1:-1,x<w-1?j+1:-1,j-w,j+w])if(k>=0&&k<n&&!seen[k]){seen[k]=1;queue[end++]=k;}}if(group.length>best.length)best=group;}
  if(best.length<n*.035||best.length>n*.68)return null;for(const i of best)mask[i]=1;
- const b=maskBounds(mask,w,h);if(!b||b.top<1||b.bottom>=h-2||b.left<1||b.right>=w-2)return null;return mask;
+ const b=maskBounds(mask,w,h);if(!b||b.top<1||b.bottom>=h-2)return null;if(b.left<1||b.right>=w-2){if(!allowArmClip)return null;for(let y=b.top;y<=b.bottom;y++){const t=(y-b.top)/Math.max(1,b.bottom-b.top);if((mask[y*w]||mask[y*w+w-1])&&(t<.14||t>.33))return null;}}return mask;
 }
 export function alphaMask(data,w,h){return Uint8Array.from({length:w*h},(_,i)=>data[i*4+3]>128?1:0);}
 export function maskBounds(mask,w,h){let top=h,bottom=-1,left=w,right=-1;for(let i=0;i<mask.length;i++)if(mask[i]){const y=Math.floor(i/w),x=i%w;top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);right=Math.max(right,x);}return bottom>=top?{top,bottom,left,right}:null;}

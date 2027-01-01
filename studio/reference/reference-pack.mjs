@@ -34,7 +34,13 @@ export function readReferenceSet(entries){
    if(!Object.hasOwn(entries,path)||!entries[path].length||used.has(path))throw Error('Missing or duplicate image for '+k);
    used.add(path);views[k]={...v,file:path};
   }
-  m={...m,views};
+  // Older calibrated packs carried metric information in a sidecar.
+  let heightCm=m.heightCm;
+  if(heightCm===undefined&&entries[prefix+'calibration.json']?.length<100000){
+   try{const c=JSON.parse(new TextDecoder().decode(entries[prefix+'calibration.json']));if(c.orthographic===true)heightCm=c.height_cm_crown_to_sole;}catch{}
+  }
+  if(heightCm!==undefined&&(!Number.isFinite(heightCm)||heightCm<100||heightCm>230))throw Error('Invalid reference height');
+  m={...m,views,...(heightCm!==undefined?{heightCm}:{})};
  }else{
   const views={};
   for(const name of Object.keys(entries)){
@@ -55,3 +61,4 @@ export function normalizedAnchor(p,w,h){
 export const generationBrief=`Generate a coherent set of full-body photorealistic orthographic reference photographs of one fictional character, based on the supplied references. Preserve the same body proportions, face, clothing, hair, shoes and colors across all views. Arms extended horizontally in a T-pose in EVERY view, including the profiles; neutral expression, feet flat, facing straight ahead. Use level orthographic cameras for front/back/side, plus optional true vertical cameras: directly above the head (nose toward the bottom of the image) and directly underneath the feet (toes/nose toward the top of the image, palms and shoe soles visible). Arms remain extended laterally and palms down. Maintain consistent character scale, neutral matte background, even diffuse lighting, no perspective distortion, no labels or cropping. Supply separate images, not a contact sheet. File names: front.png, back.png, side-left-facing.png, side-right-facing.png (optional; one profile is mirrored by the texture baker), top.png and bottom.png (optional). Left-facing means nose points towards the left edge of the image. Package the images in a ZIP with reference-set.json at its root, using this schema (remove any view that is not supplied):
 ${JSON.stringify({format:'reference-set-1',name:'Generic character',posePreset:'t-pose',views:{front:{file:'front.png'},back:{file:'back.png'},side:{file:'side-left-facing.png'},right:{file:'side-right-facing.png'},top:{file:'top.png'},bottom:{file:'bottom.png'}}},null,2)}
 Optional per-view headNormalized and floorNormalized are {x,y} fractions of the image width and height, marking the crown and floor beneath the feet. Only supply these when known; omit height anchors for top and bottom. Vertical views may provide marksNormalized with l-wrist and r-wrist fractions; L/R refer to the character. Camera defaults are orthographic. Images and inferred appearance are not evidence of hidden individual features.`;
+
