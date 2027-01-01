@@ -75,3 +75,24 @@ assert(Math.abs(toneOut.skin[(30*testSize+31)*4]-toneOut.skin[(30*testSize+32)*4
 assert(toneOut.skin[(30*testSize+50)*4]>185,'inferred skin inherits observed complexion');
 assert(toneOut.skin[(30*testSize+5)*4]<220,'bright photo shading moderated');
 console.log('Garment cross-section, occlusion-aware repair, warm scalp hair completion and continuous skin synthesis passed');
+// A high-confidence but inconsistent side strip is still faulty evidence
+// when both opposing views overwhelmingly indicate a continuous garment.
+bodyBake.weights[mid]=3950;bodyBake.rgba[mid*4+3]=250;
+const strongOut=reconstruct(bodyBake,rect,testBase,null,p3);
+assert(strongOut.fabric[mid*4+3]>0,'strong opposing front/back consensus overrides false side skin');
+assert(!strongOut.fabric[manualPoint*4+3],'manual side skin still wins');
+// Photographed ponytail color is preserved as a distinct overlay and does
+// not become a skin donor; disabling the overlay recovers the shirt beneath.
+const longBake=createBake(testSize,rect,true),longPrep=prepareClassification(testSize,rect,testBase,null);
+for(let i=0;i<testN;i++){
+ const x=i%testSize,y=(i/testSize)|0;longPrep.height[i]=.62+(1-y/testSize)*.37;longPrep.part[i]=y<10?6:1;longPrep.scalp[i]=y<10?2:0;longPrep.normalZ[i]=-1;longPrep.position[i*3]=(x-32)*.006;
+ longBake.weights[i]=3500;longBake.rgba[i*4+3]=240;
+ if(y<10||(x>=28&&x<=36)){longBake.classes[i]=y<10?MAT.hair:MAT.skin;longBake.rgba.set([114,76,52,240],i*4);}
+ else{longBake.classes[i]=MAT.fabric;longBake.rgba.set([34,35,38,240],i*4);}
+}
+const tail=25*testSize+32,tailOn=reconstruct(longBake,rect,testBase,null,longPrep,{}, {hangingHair:true}),tailOff=reconstruct(longBake,rect,testBase,null,longPrep,{}, {hangingHair:false});
+assert.deepEqual([...tailOn.combined.subarray(tail*4,tail*4+3)],[114,76,52]);
+assert.equal(tailOn.skin[tail*4],185,'tail excluded from skin evidence');
+assert.equal(tailOff.combined[tail*4],34,'tail removed for hair geometry');
+assert(tailOn.hair[tail*4+3]);assert(tailOn.diagnostics.hangingHairTexels>0);
+console.log('High-confidence side contamination repaired and hanging hair overlay preserved separately');
