@@ -27,3 +27,17 @@ const op={width:8,height:8,data:new Uint8ClampedArray(8*8*4)};for(let i=0;i<64;i
 addView(ob,occlusionFaces,{photo:op,points:[{x:0,y:8,z:5},{x:8,y:8,z:5},{x:0,y:0,z:5},{x:0,y:8,z:3},{x:8,y:8,z:3},{x:0,y:0,z:3}],facing:[1,1]},{classify:()=>1});
 assert(ob.occluded.some((v,i)=>(v&2)&&!ob.weights[i]),'arm-blocked torso tracked, not painted');
 console.log('Arm-occlusion origin tracking passed');
+// Neutral backdrop connected to the image border must not appear on a
+// slightly misaligned silhouette, but interior light clothing is preserved.
+const studioPhoto={width:64,height:64,data:new Uint8ClampedArray(64*64*4)};
+for(let y=0;y<64;y++)for(let x=0;x<64;x++){
+ const fg=x>=20&&x<44&&y>=8&&y<56,white=fg&&x>=28&&x<36&&y>=25&&y<35;
+ studioPhoto.data.set(white?[185,185,185,255]:fg?[120,78,56,255]:[185,185,185,255],(y*64+x)*4);
+}
+const {studioBackdrop}=await import('./texture-bake.mjs'),bg=studioBackdrop(studioPhoto);
+assert(bg(2,32));assert(!bg(32,30),'interior light material is not flood-connected to backdrop');
+const reject=createBake(32,[{ids:[0,1,2],uv:[[0,0],[1,0],[0,1]]}],true);
+addView(reject,[{ids:[0,1,2],uv:[[0,0],[1,0],[0,1]]}],{photo:studioPhoto,points:[{x:0,y:64,z:3},{x:64,y:64,z:3},{x:0,y:0,z:3}],facing:[1]},{classify:()=>1,rejectBackdrop:true});
+assert(reject.occluded.some((v,i)=>(v&4)&&!reject.weights[i]));
+assert(reject.weights.some(v=>v>0));
+console.log('Border-connected backdrop rejected without deleting interior light material');
