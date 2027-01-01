@@ -204,6 +204,19 @@ let bodyHair=defaultBodyHair(),bodyHairPainter,bodyHairTimer=0,bodyHairQueue=Pro
 const bodyHairExpanded=new Set();
 let skinTone=defaultSkinTone(),toneRegion='lips';
 const skinMaterial=()=>human?.mesh?.material?.materials?.[0];
+let loadedProjectionGeometry=null,loadedProjectionRevision=null,projectionUpdatePending=false,inspectProjection=false,inspectionMaterial=null;
+function renderCharacterPreview(){
+ const original=skinMaterial();
+ if(!inspectProjection||!original){renderer.render(scene,camera);return;}
+ if(!inspectionMaterial)inspectionMaterial=new THREE.MeshBasicMaterial({color:0xffffff,skinning:true,side:THREE.DoubleSide});
+ const source=bodyHairPainter?.record?.mat===original?bodyHairPainter.record.originalMap:original.map;
+ if(inspectionMaterial.map!==source){inspectionMaterial.map=source;inspectionMaterial.needsUpdate=true;}
+ try{human.mesh.material.materials[0]=inspectionMaterial;renderer.render(scene,camera);}
+ finally{human.mesh.material.materials[0]=original;}
+}
+function projectionGeometryMatches(bake){
+ return !!bake&&!shapeDifferences(human.modifiers.exportConfig(),bake.modifiers).length&&sameDirectFit(human.targets.experimentalDirectFit,bake.experimentalDirectFit);
+}
 function queueBodyHair(immediate=false,message='Body hair updated'){
  scheduleRecovery();
  clearTimeout(bodyHairTimer);const revision=++bodyHairRevision;
@@ -216,12 +229,15 @@ async function stopBodyHair(){
 }
 async function changeSkin(value){
  const previous=skinMaterial(),wasLocal=isImportedSkin(skin);
- const next=isImportedSkin(value)?await localSkinMaterial(await library.get(recordId(value))):null;
+ const record=isImportedSkin(value)?await library.get(recordId(value)):null;
+ const bake=record?.referenceShape?geometryFromSkin(record):null;
+ const next=record?await localSkinMaterial(record):null;
  await stopBodyHair();
  if(next)human.mesh.material.materials[0]=next;else await human.setSkin(value);
  skin=value;
  if(wasLocal&&previous!==skinMaterial()){previous.map?.dispose();previous.dispose();}
  await bodyHairPainter.apply(skinMaterial(),bodyHair,false,skinTone,bodyReference());applySkinFinish();
+ loadedProjectionGeometry=bake;loadedProjectionRevision=record?.updatedAt||null;projectionUpdatePending=false;inspectProjection=false;
 }
 async function exportBodyHairSkin(){
  clearTimeout(bodyHairTimer);bodyHairTimer=0;bodyHairRevision++;await bodyHairQueue.catch(()=>{});
@@ -768,6 +784,12 @@ function projectionResult(result,prefix){
  return prefix+' · '+(n?n+' sliders changed'+(largest.length?' ('+largest.join(', ')+')':''):'0 sliders changed')+direct+((n||result.directChanged)?' · '+(result.motion.moved?result.motion.moved+' vertices moved, maximum '+result.motion.maxCm.toFixed(2)+' cm':'No measurable vertex movement'):' · geometry already matched')+extra;
 }
 function renderAppearance(){
+ if(assetRecord(skin)?.hasReferenceShape){
+  const inspect=make('button','primary',inspectProjection?'Return to lit preview':'Inspect baked face (unlit)');
+  inspect.onclick=()=>{inspectProjection=!inspectProjection;if(inspectProjection){phoneLayout?.revealPreview();document.querySelector('[data-view=front]').click();fit('head');}renderPanel();};
+  $('panel').append(inspect,make('p','preview-note',inspectProjection?'Showing the original diffuse texture without scene lighting or complexion edits. Export is unchanged.':'Compare the original photographed texture without lighting or complexion edits.'));
+  $('panel').append(make('p','preview-note',projectionUpdatePending?'A newer bake is available. Apply its skin and geometry together below.':projectionGeometryMatches(loadedProjectionGeometry)?'Current geometry matches the loaded bake.':'Current geometry differs from the loaded bake. Match it below before assessing projection quality.'));
+ }
  if(projectionReceipt)$('panel').append(make('p','preview-note','Last projection transfer: '+projectionReceipt));
  generatedHairControls($('panel'));
  const materialLink=make('button','primary','Edit eyes and materials');materialLink.onclick=()=>{materialTarget='';showTab('materials');};$('panel').append(materialLink);
@@ -776,7 +798,7 @@ function renderAppearance(){
  if(human.targets.experimentalDirectFit)r.append(make('p','preview-note','Direct reference geometry is active. Shape sliders edit this fitted character; Reset shape removes the direct deformation.'));
  if(assetRecord(skin)?.hasReferenceShape){
   r.append(make('p','preview-note','This projected skin includes the exact neutral shape used at bake time. Apply it to align the mesh with the texture without replacing existing assets or pose.'));
-  const match=make('button','primary','Match shape to projected skin');match.onclick=()=>{let message='Shape match cancelled';return action(async()=>{const rec=await library.get(recordId(skin)),bake=geometryFromSkin(rec),pending=shapeDifferences(human.modifiers.exportConfig(),bake.modifiers),directChanged=!sameDirectFit(human.targets.experimentalDirectFit,bake.experimentalDirectFit);if(!pending.length&&!directChanged){message=projectionReceipt='Current geometry already matches '+rec.name;return;}if(!confirm('Apply the exact bake geometry ('+pending.length+' differing sliders'+(directChanged?' and direct deformation':'')+')? Skin, attachments and pose are retained.'))return;previousProjectionShape=currentProjectionGeometry();message=projectionReceipt=projectionResult(applyProjectionShape(bake.modifiers,bake.experimentalDirectFit),rec.name);},()=>message);};r.append(match);
+  const match=make('button','primary',projectionUpdatePending?'Apply updated skin + shape':'Match shape to projected skin');match.onclick=()=>{let message='Shape match cancelled';return action(async()=>{const rec=await library.get(recordId(skin)),bake=geometryFromSkin(rec),pending=shapeDifferences(human.modifiers.exportConfig(),bake.modifiers),directChanged=!sameDirectFit(human.targets.experimentalDirectFit,bake.experimentalDirectFit);if(!pending.length&&!directChanged&&!projectionUpdatePending){message=projectionReceipt='Current geometry already matches '+rec.name;return;}if(!confirm('Apply the exact bake geometry ('+pending.length+' differing sliders'+(directChanged?' and direct deformation':'')+')? Skin, attachments and pose are retained.'))return;const previous=currentProjectionGeometry();const result=applyProjectionShape(bake.modifiers,bake.experimentalDirectFit);try{await changeSkin(skin);}catch(e){applyProjectionShape(previous.modifiers,previous.experimentalDirectFit);throw e;}previousProjectionShape=previous;message=projectionReceipt=projectionResult(result,rec.name);},()=>message);};r.append(match);
  }
  if(previousProjectionShape){const undo=make('button','','Undo shape match');undo.onclick=()=>action(async()=>{if(!confirm('Restore the shape from before the match? This also replaces any subsequent shape slider edits.'))return;applyProjectionShape(previousProjectionShape.modifiers,previousProjectionShape.experimentalDirectFit);previousProjectionShape=null;projectionReceipt='Previous shape restored · current texture may need rebaking.';},'Previous shape restored');r.append(undo);}
  renderSkinTone();
@@ -1109,8 +1131,8 @@ async function exportCharacter(name,rigged,keepCovered,includeExpressions,includ
   status('GLB exported · '+result.meshCount+' meshes'+(result.jointCount?' · '+result.jointCount+' joints':'')+(result.expressionCount?' · '+result.expressionCount+' face clips':'')+(result.stressCount?' · '+result.stressCount+' stress clips':''));
  }finally{setPreviewPose(savedPose);scene.updateMatrixWorld(true);}
 }
-function projectSnapshot(){return {format:'character-studio-1',name:currentProjectName,referenceSetId:referenceComparison?.snapshotId()||null,projectionReceipt,symmetry:symmetryEnabled,skin,pose,expressions:expressionState,expressionLinked,hairColor,bodyHair,skinTone,materials:Object.fromEntries(materialSettings),hairFit:Object.fromEntries(hairSettings),parametricHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig(),experimentalDirectFit:checkedDirectFit(human.targets.experimentalDirectFit)};}
-async function restoreProject(j){if(!j||j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');checkedDirectFit(j.experimentalDirectFit);const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(recordId(j.skin)&&!isImportedSkin(j.skin))missing.push(j.skin);const incomingMaterials=new Map(Object.entries(j.materials||{}).filter(([k])=>k==='body'||validAsset(k)).map(([k,v])=>[k,normalizeMaterial(v)]));for(const v of incomingMaterials.values())if(v.materialId&&library.records.get(v.materialId)?.kind!=='material')missing.push(v.materialId);if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');clearMaterialSettings();parametricHair=null;disposeHair(human.parametricHairMesh);human.parametricHairMesh=null;generatedRecipe=null;symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();assignProjectionShape(j.modifiers,j.experimentalDirectFit);projectionReceipt=typeof j.projectionReceipt==='string'?j.projectionReceipt.slice(0,1000):'';previousProjectionShape=null;bodyHair=normalizeBodyHair(j.bodyHair);skinTone=normalizeSkinTone(j.skinTone);await changeSkin(validSkin(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);hairSettings=normalizeHairSettings(j.hairFit,k=>validAsset(k)&&isHair(k));layerEntries=[];materialSettings=incomingMaterials;await refreshBodyReference();applySkinFinish();for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';expressionState=faceWeights(j.expressions,faceUnits);expressionLinked=j.expressionLinked!==false;expressionPreset=Object.keys(expressionState).length?'Custom':'Neutral';expressionStrength=1;parametricHair=normalizeParametricHair(j.parametricHair);setPreviewPose(pose);flush();await referenceComparison?.restoreProject(j);}
+function projectSnapshot(){return {format:'character-studio-1',name:currentProjectName,referenceSetId:referenceComparison?.snapshotId()||null,projectionReceipt,symmetry:symmetryEnabled,skin,pose,expressions:expressionState,expressionLinked,hairColor,bodyHair,skinTone,projectionRevision:loadedProjectionRevision,materials:Object.fromEntries(materialSettings),hairFit:Object.fromEntries(hairSettings),parametricHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig(),experimentalDirectFit:checkedDirectFit(human.targets.experimentalDirectFit)};}
+async function restoreProject(j){if(!j||j.format!=='character-studio-1'||!j.modifiers||!Array.isArray(j.proxies))throw Error('Not a Character Studio project');checkedDirectFit(j.experimentalDirectFit);const missing=[...new Set([...j.proxies,...(Array.isArray(j.layers)?j.layers.map(e=>e?.key):[])])].filter(k=>typeof k==='string'&&recordId(k)&&!assetRecord(k));if(recordId(j.skin)&&!isImportedSkin(j.skin))missing.push(j.skin);const incomingMaterials=new Map(Object.entries(j.materials||{}).filter(([k])=>k==='body'||validAsset(k)).map(([k,v])=>[k,normalizeMaterial(v)]));for(const v of incomingMaterials.values())if(v.materialId&&library.records.get(v.materialId)?.kind!=='material')missing.push(v.materialId);if(missing.length)throw Error(missing.length+' installed asset(s) missing. Restore the asset library backup before opening this project.');clearMaterialSettings();parametricHair=null;disposeHair(human.parametricHairMesh);human.parametricHairMesh=null;generatedRecipe=null;symmetryEnabled=j.symmetry!==false;syncSymmetryUI();human.modifiers.reset();assignProjectionShape(j.modifiers,j.experimentalDirectFit);projectionReceipt=typeof j.projectionReceipt==='string'?j.projectionReceipt.slice(0,1000):'';previousProjectionShape=null;bodyHair=normalizeBodyHair(j.bodyHair);skinTone=normalizeSkinTone(j.skinTone);await changeSkin(validSkin(j.skin)?j.skin:skin);await setHairColor(null);for(const p of human.proxies.children)if(p.visible)await toggle(p.key,false);hairColor=validHairColor(j.hairColor);hairSettings=normalizeHairSettings(j.hairFit,k=>validAsset(k)&&isHair(k));layerEntries=[];materialSettings=incomingMaterials;await refreshBodyReference();applySkinFinish();for(const k of j.proxies)if(validAsset(k))await toggle(k,true);const legacyOrder=j.proxies.slice().sort((a,b)=>(proxy(a)?.metadata?.z_depth||0)-(proxy(b)?.metadata?.z_depth||0));layerEntries=normalizeLayerState(j.layers,Array.isArray(j.layers)?j.proxies:legacyOrder,validAsset);layerDirty=true;lastImpact=null;pose=Object.hasOwn(human.poses,j.pose)?j.pose:'';expressionState=faceWeights(j.expressions,faceUnits);expressionLinked=j.expressionLinked!==false;expressionPreset=Object.keys(expressionState).length?'Custom':'Neutral';expressionStrength=1;parametricHair=normalizeParametricHair(j.parametricHair);setPreviewPose(pose);flush();if(loadedProjectionGeometry&&j.projectionRevision&&j.projectionRevision!==loadedProjectionRevision){projectionReceipt=projectionGeometryMatches(loadedProjectionGeometry)?'The installed projection was updated; geometry still matches.':'The installed skin was overwritten after this project was saved. Match shape to projected skin to align the new bake.';}await referenceComparison?.restoreProject(j);}
 async function openAnyProject(j){if(j?.format===REFERENCE_FORMAT){await restoreProject(j.character);return await referenceComparison.openWorkspace(j);}await restoreProject(j);}
 function updateRecoveryUI(message,detail=''){$('recovery-status').textContent=message;$('recovery-status').title=detail;$('retry-recovery').hidden=$('replace-recovery').hidden=!recoveryBlocked;}
 function saveRecovery(){
@@ -1127,7 +1149,7 @@ let catalogRefreshPending=false;
 async function refreshExternalSkin(){
  if(!loaded||busy||catalogRefreshPending||!library.db)return;catalogRefreshPending=true;
  const key=skin,old=assetRecord(key)?.updatedAt;
- try{await library.refreshCatalog();if(!loaded||busy)return;const updated=assetRecord(key);if(key===skin&&updated?.kind==='skin'&&updated.updatedAt&&updated.updatedAt!==old){await action(()=>changeSkin(key),'Projected skin refreshed · match its shape if needed');}
+ try{await library.refreshCatalog();if(!loaded||busy)return;const updated=assetRecord(key);if(key===skin&&updated?.kind==='skin'&&updated.updatedAt&&updated.updatedAt!==old){if(updated.hasReferenceShape){projectionUpdatePending=true;projectionReceipt='New bake available · apply updated skin + shape together in Appearance.';showTab('appearance');status(projectionReceipt);}else await action(()=>changeSkin(key),'Updated skin refreshed');}
  else if(current==='appearance'||current==='library')renderPanel();
  }catch(e){console.warn('Unable to refresh installed assets',e);}finally{catalogRefreshPending=false;}
 }
@@ -1169,11 +1191,11 @@ async function start(){
  if(new URLSearchParams(location.search).has('projection')){
   try{if(recoveryBlocked)throw Error('Resolve the saved Character Studio project recovery before applying a projection.');const db=await openReferenceRecovery();let incoming;try{incoming=await readProjectionHandoff(db);}finally{db.close();}if(incoming?.format!=='projection-handoff-1')throw Error('No pending projection transfer. Return to Reference Studio and send again.');
    const oldShape=currentProjectionGeometry(),oldSkin=skin;let values=incoming.modifiers,directFit=incoming.experimentalDirectFit,prefix='Reference shape only (existing skin retained; rebake needed)';
-   if(incoming.kind==='skin-shape'){if(!isImportedSkin(incoming.skin))throw Error('The exact installed projection is missing from the asset library.');const rec=await library.get(recordId(incoming.skin));const bake=geometryFromSkin(rec);values=bake.modifiers;directFit=bake.experimentalDirectFit;prefix='Applied '+rec.name;}
+   if(incoming.kind==='skin-shape'){if(!isImportedSkin(incoming.skin))throw Error('The exact installed projection is missing from the asset library.');const rec=await library.get(recordId(incoming.skin));if(incoming.revision&&rec.updatedAt!==incoming.revision)throw Error('The installed bake was replaced before transfer. Return to Reference Studio and send the newest bake.');const bake=geometryFromSkin(rec);values=bake.modifiers;directFit=bake.experimentalDirectFit;prefix='Applied '+rec.name;}
    else if(incoming.kind!=='shape')throw Error('Unknown transfer type');
    if(!values||typeof values!=='object'||!Object.entries(values).some(([k,v])=>human.modifiers.children[k]&&Number.isFinite(v)))throw Error('No compatible shape values to apply.');
    checkedDirectFit(directFit);
-   try{if(incoming.kind==='skin-shape')await changeSkin(incoming.skin);const result=applyProjectionShape(values,directFit);previousProjectionShape=(result.changed.length||result.directChanged)?oldShape:null;projectionMessage=projectionReceipt=projectionResult(result,prefix);projectionTransferred=true;recovered=true;current='appearance';}catch(e){try{assignProjectionShape(oldShape.modifiers,oldShape.experimentalDirectFit);if(skin!==oldSkin)await changeSkin(oldSkin);flush();}catch(rollback){console.error('Projection rollback',rollback);}throw e;}
+   try{const result=applyProjectionShape(values,directFit);if(incoming.kind==='skin-shape')await changeSkin(incoming.skin);previousProjectionShape=(result.changed.length||result.directChanged)?oldShape:null;projectionMessage=projectionReceipt=projectionResult(result,prefix);projectionTransferred=true;recovered=true;current='appearance';}catch(e){try{assignProjectionShape(oldShape.modifiers,oldShape.experimentalDirectFit);if(skin!==oldSkin)await changeSkin(oldSkin);flush();}catch(rollback){console.error('Projection rollback',rollback);}throw e;}
   }catch(e){console.error(e);projectionMessage='Projection transfer failed: '+e.message;updateRecoveryUI(projectionMessage);}
  }
  if(new URLSearchParams(location.search).has('reference')){
@@ -1199,7 +1221,7 @@ async function start(){
   if(saveRecovery()){try{const db=await openReferenceRecovery();try{await clearCharacterHandoff(db);}finally{db.close();}history.replaceState(null,'',location.pathname);}catch(e){console.error(e);}}
   else updateRecoveryUI('Reference transfer loaded · save project to retain it');
  }else {saveRecovery();scheduleRecovery();}
- function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){hairSelectionView.frame(pose);renderer.render(scene,camera);updateHairAreaMarker();}human.onAfterRender();}frame();
+ function frame(){requestAnimationFrame(frame);human.onBeforeRender();refreshMeasurements();scheduleLayerFit();if(viewport.clientWidth&&viewport.clientHeight){hairSelectionView.frame(pose);renderCharacterPreview();updateHairAreaMarker();}human.onAfterRender();}frame();
 }
 start().catch(fail);
 

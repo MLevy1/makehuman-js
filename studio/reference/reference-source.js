@@ -1487,7 +1487,7 @@ async function sendProjectionToCharacter(record){
  if(!loaded||busy)throw Error('Reference Studio is busy.');
  if(autoShapeProposal)throw Error('Apply or discard the pending shape proposal first.');
  setBusy(true);status('Preparing character update…');
- try{flush();const data={format:'projection-handoff-1',savedAt:new Date().toISOString(),kind:record?'skin-shape':'shape',skin:record?.skin||null,modifiers:record?null:characterData().modifiers,experimentalDirectFit:record?null:(human.targets.experimentalDirectFit||null)};const db=await openRecovery();try{await writeProjectionHandoff(db,data);}finally{db.close();}
+ try{flush();const data={format:'projection-handoff-1',savedAt:new Date().toISOString(),kind:record?'skin-shape':'shape',skin:record?.skin||null,revision:record?.revision||null,modifiers:record?null:characterData().modifiers,experimentalDirectFit:record?null:(human.targets.experimentalDirectFit||null)};const db=await openRecovery();try{await writeProjectionHandoff(db,data);}finally{db.close();}
   recoveryDirty=true;await saveRecovery(true);location.href='../?projection=1';
  }catch(e){setBusy(false);status('Transfer unavailable: '+e.message);throw e;}
 }

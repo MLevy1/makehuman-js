@@ -14,6 +14,7 @@ await import('./reference/reference-preset.test.mjs');
 await import('./reference/shape-fit.test.mjs');
 await import('./reference/direct-fit.test.mjs');
 await import('./reference/reconstruction-workflow.test.mjs');
+await import('./reference/texture-bake.test.mjs');
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');
 const hash=buffer=>createHash('sha256').update(buffer).digest('hex').slice(0,16);

@@ -13,9 +13,14 @@ const png=c=>new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(Error
 const loadImage=file=>new Promise((resolve,reject)=>{const i=new Image(),u=URL.createObjectURL(file);i.onload=()=>{URL.revokeObjectURL(u);resolve(i);};i.onerror=()=>{URL.revokeObjectURL(u);reject(Error('Cannot read image'));};i.src=u;});
 const dot=(v,q)=>v.x*q[0]+v.y*q[1]+v.z*q[2];
 export function nativeFaces(mesh){
- const g=mesh.geometry;return g.faces.flatMap((f,i)=>{
+ const g=mesh.geometry;const faces=g.faces.flatMap((f,i)=>{
   const uv=g.faceVertexUvs[0][i];return (f.oldMaterialIndex??f.materialIndex)===0&&uv?.length===3?[{ids:[f.a,f.b,f.c],uv:uv.map(v=>[v.x,v.y])}]:[];
  });
+ // Determine the head region in neutral model coordinates, not atlas coordinates.
+ let low=Infinity,high=-Infinity;for(const f of faces)for(const i of f.ids){const y=g.vertices[i].y;low=Math.min(low,y);high=Math.max(high,y);}
+ const cutoff=low+(high-low)*.86;
+ for(const f of faces)f.head=f.ids.reduce((sum,i)=>sum+g.vertices[i].y,0)/3>=cutoff;
+ return faces;
 }
 // Actual CPU skinning follows the same matrices as the renderer. The caller
 // applies the selected reference pose and character placement first.
@@ -95,13 +100,14 @@ export function openTextureProjection(api){
  right.append(el('h3','UV bake'));const advanced=simple?el('details'):right;if(simple){advanced.className='projection-detail';advanced.append(el('summary','Advanced bake options'));right.append(advanced);}const options=row(advanced);
  const resolution=label(options,'Size',select([['1024','1K'],['2048','2K'],['4096','4K']]));
  const angle=label(options,'Reject grazing angles',select([['.08','Low'],['.18','Medium'],['.35','High']]));angle.value='.18';
+ const facePriority=label(options,'Face source',select([['1','Prefer frontal facial detail'],['0','Blend all views equally']]));
  const bg=label(options,'Studio background',select([['1','Reject neutral backdrop'],['0','Keep all pixels']]));
  const gap=label(options,'Fill gaps',select([['0','Off'],['.015','Narrow'],['.03','Standard'],['.06','Wide']]));gap.value='.03';
  const sym=label(options,'Side symmetry',select([['1','Automatic · mirror single side'],['0','Off']]));
  const symNote=el('p','');advanced.append(symNote);
  function updateSym(){const count=refs.filter(r=>r.key==='side'||r.key==='right').length,s=singleSideReference(refs,refs.filter((r,i)=>checked[i].checked),sym.value==='1');symNote.textContent=count===2?'Both sides supplied: no mirroring.':s?'The selected side photo will also cover the opposite side; strong direct observations take priority.':'No mirrored side will be baked.';}checked.forEach(c=>c.addEventListener('change',updateSym));sym.onchange=updateSym;updateSym();
  const kind=label(options,'Layer',select([['skin','Skin'],['clothing','Clothing on body UV'],['combined','Combined']]));kind.value='combined';
- note(advanced,'Gap filling extends nearby photographic colors only into missing areas of the combined map. Skin and clothing masks remain unfilled. Neutral backdrop rejection can be disabled for nonstudio photos.');
+ note(advanced,'Frontal facial detail protects well-observed eyes, nose, lips and forehead from conflicting side/top/bottom samples; those views still fill uncovered areas. Gap filling extends nearby photographic colors only into missing areas of the combined map. Skin and clothing masks remain unfilled. Neutral backdrop rejection can be disabled for nonstudio photos.');
  const baseInput=el('input',null,{type:'file',accept:'image/*'});label(row(advanced),'Matching base UV',baseInput);
  const baseNote=el('p',simple&&api.defaultAlignedBase?'The current aligned stock skin will fill any remaining gaps automatically.':'A matching base UV is needed to install the combined texture; without it, missing areas stay transparent.');right.append(baseNote);
  let autoBase=simple&&api.defaultAlignedBase;async function alignedBase(){const resp=await fetch('../data/skins/young_caucasian_female/textures/aligned-v1-2048.png');if(!resp.ok)throw Error('Built-in texture unavailable');base=await loadImage(await resp.blob());baseInput.value='';baseNote.textContent='Aligned stock female skin loaded as gap fill.';}
@@ -141,9 +147,11 @@ export function openTextureProjection(api){
    if(result)result.width=result.height=1;if(confidence)confidence.width=confidence.height=1;if(combined)combined.width=combined.height=1;if(preview)preview.width=preview.height=1;result=confidence=combined=preview=null;bakedShape=null;bakedDirectFit=null;
    if(autoBase&&!base){status.textContent='Loading matching stock skin…';try{await alignedBase();}catch(e){autoBase=false;baseNote.textContent='Automatic base load failed. Select a matching base UV in Advanced bake options.';}}
    bakedShape=api.shape?.()||null;bakedDirectFit=checkedDirectFit(api.directFit?.());if(api.experimentalGeometry&&!bakedDirectFit)throw Error('Direct geometry is missing; close and reopen projection.');
+   const preferFront=facePriority.value==='1'&&selected.some(r=>r.key==='front');
+   if(preferFront)selected.sort((a,b)=>Number(b.key==='front')-Number(a.key==='front'));
    const size=Number(resolution.value),faces=api.faces();if(!faces.length)throw Error('No native body UV triangles available.');
    status.textContent='Preparing UV atlas…';await nextFrame();const bake=createBake(size,faces);
-   for(const r of selected){status.textContent='Projecting '+r.key+' photograph…';await nextFrame();const m=getMask(r),view=api.capture(r,faces);view.photo=pixels(r.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1'});}
+   for(const r of selected){status.textContent='Projecting '+r.key+' photograph…';await nextFrame();const m=getMask(r),view=api.capture(r,faces);view.photo=pixels(r.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1',anchorFace:preferFront&&r.key==='front'});}
    const side=singleSideReference(refs,selected,sym.value==='1');
    if(side){status.textContent='Projecting the opposite side by symmetry…';await nextFrame();const m=getMask(side),view=api.capture(side,faces,true);view.photo=pixels(side.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1',mirrored:true});}
    status.textContent='Filling narrow gaps and padding UV edges…';await nextFrame();const out=finishBake(bake,size/512,{gapRadius:kind.value==='combined'?size*Number(gap.value):0});

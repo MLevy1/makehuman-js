@@ -55,3 +55,23 @@ const target=createBake(64,[pairFaces[1]]);const targets=[...target.domain.keys(
 addView(mirrored,pairFaces,{photo:sidePhoto,points:Array.from(map,i=>direct[i]),depthPoints:direct,facing:[0,1]},{mirrored:true});
 const mirrorOut=finishBake(mirrored,0);assert(mirrorOut.mirrored>100);assert.equal(mirrorOut.rgba[strong*4],33);assert.equal(mirrorOut.rgba[weak*4],110);assert.deepEqual([...mirrorOut.confidence.subarray(weak*4,weak*4+3)],[180,100,235]);assert.equal(mirrored.mirrored[strong],0);
 console.log('Single-side symmetry, separate left/right override, and real photo priority passed');
+
+
+// The strongest front-facing head samples survive conflicting side/top colors;
+// with no front pixel or on the body the usual weighted blend still applies.
+{
+ const head={ids:[0,1,2],uv:[[0,0],[1,0],[0,1]],head:true};
+ const p=[{x:0,y:16,z:3},{x:16,y:16,z:3},{x:0,y:0,z:3}];
+ const solid=(r,g,b)=>({width:16,height:16,data:new Uint8ClampedArray(Array.from({length:256},()=>[r,g,b,255]).flat())});
+ const front=solid(180,100,70),side=solid(100,120,180);
+ for(const isHead of [true,false]){
+  const f={...head,head:isHead},b=createBake(16,[f]);
+  addView(b,[f],{photo:front,points:p,facing:[1]},{anchorFace:true});
+  addView(b,[f],{photo:side,points:p,facing:[1]});
+  const result=finishBake(b,0),i=(12*16+2)*4;
+  assert.deepEqual(Array.from(result.rgba.slice(i,i+4)),isHead?[180,100,70,255]:[140,110,125,255]);
+ }
+ const b=createBake(16,[head]);addView(b,[head],{photo:side,points:p,facing:[1]});
+ assert(finishBake(b,0).covered>0);
+}
+console.log('Frontal face anchoring, fallback to profile, and unchanged body blending passed');

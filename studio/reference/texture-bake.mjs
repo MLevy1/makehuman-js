@@ -84,6 +84,7 @@ export function addView(bake,faces,view,opts={}){
  const owner=new Int32Array(dw*dh);owner.fill(-1);
  const projected=(view.depthPoints||points).map(p=>p?[p.x*scale,p.y*scale,p.z]:null);
  if(opts.mirrored&&!bake.mirrored)bake.mirrored=new Uint8Array(size*size);
+ if(opts.anchorFace&&!bake.faceAnchor)bake.faceAnchor=new Uint8Array(size*size);
  // Both front and back faces can occlude. Reject near-plane crossings rather
  // than projecting a triangle through the lens. Normal body views don't cross.
  faces.forEach((f,id)=>{
@@ -112,9 +113,18 @@ export function addView(bake,faces,view,opts={}){
    if(owner[di]<0||((opts.mirrored||owner[di]!==id)&&z>depth[di]+.035))return;
    let m=1;if(mask)m=mask.data[(Math.min(mask.height-1,Math.floor(y/photo.height*mask.height))*mask.width+Math.min(mask.width-1,Math.floor(x/photo.width*mask.width)))*4]/255;
    if(m<.05)return;
-   if(backdrop?.(x,y)){bake.backgroundRejected=(bake.backgroundRejected||0)+1;return;}
+   // Bilinear sampling must not mix any backdrop texel into a foreground texel.
+   const x0=clamp(Math.floor(x-.5),0,photo.width-1),x1=Math.min(photo.width-1,x0+1),y0=clamp(Math.floor(y-.5),0,photo.height-1),y1=Math.min(photo.height-1,y0+1);
+   if(backdrop&&(backdrop(x,y)||backdrop(x0+.5,y0+.5)||backdrop(x1+.5,y0+.5)||backdrop(x0+.5,y1+.5)||backdrop(x1+.5,y1+.5))){bake.backgroundRejected=(bake.backgroundRejected||0)+1;return;}
    sample(photo,x,y,rgbaSample);if(rgbaSample[3]<16)return;
-   const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255)),off=i*4;
+   const anchor=bake.faceAnchor?.[i]||0;
+   // Preserve a confidently photographed frontal facial feature. A profile
+   // can still contribute to the transition and cover a texel with no front evidence.
+   if(!opts.anchorFace&&anchor>=245)return;
+   if(opts.mirrored&&anchor>=128)return;
+   const factor=opts.anchorFace?1:1-.96*anchor/255;
+   const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255*factor)),off=i*4;
+   if(opts.anchorFace&&f.head){const strength=clamp((normal-.50)/.33,0,1)*m*rgbaSample[3]/255;bake.faceAnchor[i]=Math.max(anchor,Math.round(255*strength));}
    let prior=weights[i];
    if(opts.mirrored){const q=Math.round(255*angle*m);if(prior&&!bake.mirrored[i]&&(rgba[off+3]>=105||q<rgba[off+3]+55))return;if(prior&&bake.mirrored[i]&&q<=rgba[off+3])return;prior=0;bake.mirrored[i]=1;rgba[off+3]=0;}
    const sum=prior+w;
@@ -141,3 +151,4 @@ export function finishBake(bake,padding=4,opts={}){
  for(let y=size-1;y>=0;y--)for(let x=size-1;x>=0;x--){const i=y*size+x;if(x+1<size)copy(i,i+1);if(y+1<size)copy(i,i+size);}
  return {rgba,confidence,covered,mirrored,total,filled:repair.filled,backgroundRejected:bake.backgroundRejected||0};
 }
+

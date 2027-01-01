@@ -28,7 +28,7 @@ export async function installSkin(name,bytes,referenceShape=null,{replaceExistin
    }
    if(!replaced&&library.records.has(record.id)){do{record.id=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');}while(library.records.has(record.id));}
   }
-  await library.write([record]);return {skin:libraryKey(record),name:record.name,replaced};
+  await library.write([record]);return {skin:libraryKey(record),name:record.name,replaced,revision:record.updatedAt||null};
  }finally{library.db?.close();}
 }
 
