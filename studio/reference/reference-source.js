@@ -1,3 +1,4 @@
+import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
 import * as THREE from 'three';
 import {regions,edges,confidence,parseContourStage,normalizeContours,regionVertices,contourMatches,contourRms,refineContours,visiblePoint} from './contour-fit.mjs';
 import {defaultPlacement,normalizePlacement,placementLimits,objectPlacement,placePoints} from './character-placement.mjs';
@@ -995,8 +996,37 @@ function renderFit(panel){
  const q=filter.toLowerCase().trim();const entries=catalog.filter(d=>!q||(d.label+' '+d.mod+' '+d.group).toLowerCase().includes(q));for(const g of groupModifiers(entries)){const det=make('details','group');det.open=!!q;det.append(make('summary','',categoryLabel(g.category)+' / '+g.label+' ('+g.entries.length+')'));g.entries.forEach(d=>modifierSlider(det,d));list.append(det);}if(!entries.length)list.append(make('p','note','No matching modifiers.'));}
  search.oninput=()=>{filter=search.value;listUpdate();};listUpdate();
 }
+// Reuse the exact alignment and bone transforms of the existing previews.
+function launchTextureProjection(){
+ if(!loaded||busy)return;
+ try{
+  flush();
+  openTextureProjection({
+   references:()=>Object.values(refs).filter(r=>r.img),
+   faces:()=>nativeFaces(human.mesh),
+   capture:(r,faces)=>{
+    const origin=human.position.clone(),rotation=human.quaternion.clone(),frame=cameraFrame();
+    try{
+     const t=objectPlacement(r.placement,neutralFloor(),frame.midY,origin);
+     human.position.copy(t.position);human.quaternion.copy(t.q);applyPose(poseRig,r.pose);human.updateMatrixWorld(true);
+     return viewProjection(posedVertices(human.mesh,origin,frame.midY),faces,r,frame,transform(r));
+    }finally{resetPose(poseRig);human.position.copy(origin);human.quaternion.copy(rotation);human.updateMatrixWorld(true);}
+   },
+   preview:(atlas,r)=>{
+    const tex=new THREE.Texture(atlas);tex.needsUpdate=true;tex.minFilter=THREE.LinearFilter;tex.magFilter=THREE.LinearFilter;tex.generateMipmaps=false;
+    const old=human.mesh.material.materials[0],mat=new THREE.MeshBasicMaterial({map:tex,skinning:true,side:THREE.DoubleSide,transparent:true,alphaTest:.02});
+    const copy=make('canvas');copy.width=W;copy.height=H;
+    try{human.mesh.material.materials[0]=mat;const c=copy.getContext('2d');c.fillStyle='#202630';c.fillRect(0,0,W,H);c.drawImage(meshRender(r.key,pixelsPerDM(targetHeight),FLOOR,r.camera,defaultViewport(),r.pose,r.placement),0,0);}
+    finally{human.mesh.material.materials[0]=old;mat.dispose();tex.dispose();}
+    return copy;
+   },
+   download
+  });
+ }catch(e){status(e.message);console.error(e);}
+}
 function renderExport(panel){
  panel.append(make('h2','','Save and export'));
+ button(panel,'Texture Projection · photo to UV',launchTextureProjection,'primary');
  const workspace=make('div','card');workspace.append(make('h3','','Continue later'),make('p','note','A workspace file contains the character, photos, landmarks, contours, camera alignment, poses and view settings. Keep it private if your photos are private.'));
  button(workspace,'Download workspace JSON',saveWorkspace,'primary');
  if(workspaceDownloadURL){const a=make('a','button-link','Download prepared file: '+workspaceDownloadName);a.href=workspaceDownloadURL;a.download=workspaceDownloadName;workspace.append(a);}
@@ -1247,7 +1277,7 @@ async function matchHeight(){
  }catch(e){console.error(e);status('Height fitting failed');}finally{setBusy(false);queue();}}
 const phoneWorkspace=()=>matchMedia('(max-width:600px) and (orientation:portrait)').matches;
 function initUI(){
- makeViews();$('send-character').onclick=e=>{e.preventDefault();sendToCharacterStudio();};
+ makeViews();$('texture-projection').onclick=launchTextureProjection;$('send-character').onclick=e=>{e.preventDefault();sendToCharacterStudio();};
  $('dock-stage').onchange=()=>{const t=$('dock-stage').value;setDockOpen(true);if(t==='camera'&&tab!=='camera')setCameraMode('setup');else setTab(t);};
  $('dock-lock').onclick=()=>{const key=dockStages.find(x=>x[0]===tab)?.[2];if(key)toggleWorkflowLock(key);};
  $('dock-next').onclick=()=>{const i=dockStages.findIndex(x=>x[0]===tab),next=dockStages[i+1];if(next){setDockOpen(true);if(next[0]==='camera')setCameraMode('setup');else setTab(next[0]);}};
