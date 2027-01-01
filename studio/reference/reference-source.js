@@ -1034,7 +1034,7 @@ function registerProfileCameras(entries,ctx){
  const estimate=sideRegistration(entries.filter(e=>['side','right'].includes(e.key)).map(e=>({...e,model:autoModelMask(refs[e.key],ctx,W,H),dx:refs[e.key].camera.dx,locked:locked(refs[e.key],'camera')})),W,H);
  const details=[];
  for(const [key,dx] of Object.entries(estimate.offsets)){const r=refs[key],delta=dx-(Number(r.camera.dx)||0);r.previousCamera={...r.camera};r.camera={...r.camera,dx};r.fitResult=null;r.meshCacheKey=null;details.push(titles[key]+' '+(delta>=0?'+':'')+delta.toFixed(1)+' px');}
- return estimate.reason+(details.length?' '+details.join(' · ')+' · mesh geometry unchanged by registration.':'');
+ return estimate.reason+(Number.isFinite(estimate.disagreement)&&entries.filter(e=>['side','right'].includes(e.key)).length>1?' Profile origin difference '+(estimate.disagreement/pixelsPerDM(targetHeight)*10).toFixed(2)+' cm.':'')+(details.length?' '+details.join(' · ')+' · mesh geometry unchanged by registration.':'');
 }
 function levelReference(r){
  const side=r.key==='side'||r.key==='right';

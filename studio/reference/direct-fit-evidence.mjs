@@ -90,16 +90,21 @@ export function sideRegistration(views,w,h){
  if(!good.length)return {offsets:{},reason:'No reliable uncovered leg contours for side registration.'};
  if(estimates.length>1&&good.length!==estimates.length)return {offsets:{},reason:'One profile lacks reliable leg alignment; paired registration unchanged.'};
  const target=median(good.map(v=>v.world)),height=median(good.map(v=>v.evidence.height));
- if(Math.abs(target)>height*.15||Math.max(...good.map(v=>v.world))-Math.min(...good.map(v=>v.world))>height*.025)return {offsets:{},reason:'Side views disagree on the depth origin; framing unchanged.'};
- if(good.some(v=>v.locked&&Math.abs(v.sign*target-v.dx)>2))return {offsets:{},reason:'Camera lock prevents consistent side registration.'};
+ const disagreement=Math.max(...good.map(v=>v.world))-Math.min(...good.map(v=>v.world));
+ // The two views should share a depth axis, but their image origins can
+ // differ by a small amount. Averaging that residual leaves both overlays
+ // visibly displaced. Retain the common estimate as a consistency check,
+ // then solve each image's harmless translation independently.
+ if(good.some(v=>Math.abs(v.world)>height*.15)||disagreement>height*.025)return {offsets:{},disagreement,reason:'Side views disagree on the depth origin; framing unchanged.'};
+ if(good.some(v=>v.locked&&Math.abs(v.evidence.shift)>2))return {offsets:{},disagreement,reason:'Camera lock prevents consistent side registration.'};
  const offsets={};
  for(const v of good){
   if(v.locked)continue;
-  const dx=Math.round(v.sign*target*10)/10,delta=dx-v.dx;
+  const dx=Math.round((v.dx+v.evidence.shift)*10)/10,delta=dx-v.dx;
   const before=median(v.evidence.values.map(Math.abs)),after=median(v.evidence.values.map(x=>Math.abs(x-delta)));
-  // Do not move a view if the shared shift makes its clean contour worse.
-  if(after>before+.5)return {offsets:{},reason:'Shared depth shift worsens a profile; framing unchanged.'};
+  // Do not move a view if the independent shift makes its clean contour worse.
+  if(after>before+.5)return {offsets:{},disagreement,reason:'Profile shift worsens a contour; framing unchanged.'};
   if(Math.abs(delta)>=.75&&before-after>=.5)offsets[v.key]=dx;
  }
- return {offsets,worldOffset:target,reason:Object.keys(offsets).length?'Side cameras registered from upper and lower leg contours.':'Side cameras already aligned within tolerance.'};
+ return {offsets,worldOffset:target,disagreement,reason:Object.keys(offsets).length?'Side cameras registered independently from upper and lower leg contours.':'Side cameras already aligned within tolerance.'};
 }

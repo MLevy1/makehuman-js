@@ -37,6 +37,12 @@ function shiftMask(m,dx){const out=new Uint8Array(m.length);for(let y=0;y<h;y++)
 const leftPhoto=shiftMask(base,12),rightPhoto=shiftMask(base,-12);
 const pair=[{key:'side',photo:leftPhoto,model:base,dx:0},{key:'right',photo:rightPhoto,model:base,dx:0}];
 assert.deepEqual(sideRegistration(pair,w,h).offsets,{side:12,right:-12});
+const smallMismatch=[pair[0],{...pair[1],photo:shiftMask(base,-10)}];
+const independent=sideRegistration(smallMismatch,w,h);
+assert.deepEqual(independent.offsets,{side:12,right:-10});
+assert.equal(independent.disagreement,2);
+assert.deepEqual(sideRegistration([{...smallMismatch[0],model:leftPhoto,dx:12},{...smallMismatch[1],model:smallMismatch[1].photo,dx:-10}],w,h).offsets,{});
+assert.deepEqual(sideRegistration([pair[0],{...pair[1],photo:shiftMask(base,-4)}],w,h).offsets,{});
 const aligned=[{...pair[0],model:leftPhoto,dx:12},{...pair[1],model:rightPhoto,dx:-12}];
 assert.deepEqual(sideRegistration(aligned,w,h).offsets,{}); // no accumulated drift
 assert.deepEqual(sideRegistration([{...pair[0],locked:true},pair[1]],w,h).offsets,{});
