@@ -26,6 +26,39 @@ function sample(photo,x,y,out){
  const a=(y0*w+x0)*4,b=(y0*w+x1)*4,c=(y1*w+x0)*4,e=(y1*w+x1)*4;
  for(let k=0;k<4;k++)out[k]=(d[a+k]*(1-u)+d[b+k]*u)*(1-v)+(d[c+k]*(1-u)+d[e+k]*u)*v;
 }
+// Only border-connected, light neutral studio background is excluded.
+// An isolated pale shirt/detail inside the silhouette remains photographic.
+export function studioBackdrop(photo){
+ const scale=Math.min(1,768/Math.max(photo.width,photo.height)),w=Math.ceil(photo.width*scale),h=Math.ceil(photo.height*scale),n=w*h;
+ const rgb=new Uint8Array(n*3),border=[];for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,o=(Math.min(photo.height-1,Math.floor((y+.5)/scale))*photo.width+Math.min(photo.width-1,Math.floor((x+.5)/scale)))*4;rgb.set(photo.data.subarray(o,o+3),i*3);if(x===0||y===0||x===w-1||y===h-1)border.push(i);}
+ const neutral=i=>{const o=i*3,r=rgb[o],g=rgb[o+1],b=rgb[o+2];return Math.max(r,g,b)-Math.min(r,g,b)<=27&&(r+g+b)/3>=95;};
+ const values=border.filter(neutral).map(i=>(rgb[i*3]+rgb[i*3+1]+rgb[i*3+2])/3).sort((a,b)=>a-b);
+ if(values.length<border.length*.7)return null;const mid=values[values.length>>1];
+ const allowed=i=>neutral(i)&&Math.abs((rgb[i*3]+rgb[i*3+1]+rgb[i*3+2])/3-mid)<50;
+ if(border.filter(allowed).length<border.length*.7)return null;
+ const bg=new Uint8Array(n),q=new Int32Array(n);let head=0,tail=0;
+ const push=i=>{if(!bg[i]&&allowed(i)){bg[i]=1;q[tail++]=i;}};for(const i of border)push(i);
+ while(head<tail){const i=q[head++],x=i%w;if(x)push(i-1);if(x<w-1)push(i+1);if(i>=w)push(i-w);if(i<n-w)push(i+w);}
+ if(tail<n*.05||tail>n*.97)return null;
+ return (x,y)=>!!bg[Math.min(h-1,Math.floor(y*scale))*w+Math.min(w-1,Math.floor(x*scale))];
+}
+// Local edge extension: only missing UV texels acquire color. Never copy
+// across transparent atlas gutters or alter actual projected pixels.
+export function fillGaps(bake,radius){
+ const {size,domain,rgba,weights}=bake,n=size*size,limit=Math.min(240,Math.max(0,Math.round(radius)));
+ if(!limit)return {filled:0,distance:null};
+ const distance=new Uint8Array(n);distance.fill(255);
+ for(let i=0;i<n;i++)if(domain[i]&&weights[i])distance[i]=0;
+ function extend(i,j){if(!domain[i]||!domain[j]||distance[j]>=limit||distance[j]+1>=distance[i])return;
+  distance[i]=distance[j]+1;const o=i*4,p=j*4;rgba[o]=rgba[p];rgba[o+1]=rgba[p+1];rgba[o+2]=rgba[p+2];rgba[o+3]=255;
+ }
+ for(let pass=0;pass<2;pass++){
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const i=y*size+x;if(x)extend(i,i-1);if(y)extend(i,i-size);}
+  for(let y=size-1;y>=0;y--)for(let x=size-1;x>=0;x--){const i=y*size+x;if(x+1<size)extend(i,i+1);if(y+1<size)extend(i,i+size);}
+ }
+ let filled=0;for(let i=0;i<n;i++)if(distance[i]>0&&distance[i]<=limit)filled++;
+ return {filled,distance};
+}
 export function addView(bake,faces,view,opts={}){
  const {size,rgba,weights}=bake,{photo,points,perspective,mask}=view;
  const scale=Math.min(1,1400/Math.max(photo.width,photo.height)),dw=Math.max(1,Math.ceil(photo.width*scale)),dh=Math.max(1,Math.ceil(photo.height*scale));
@@ -42,6 +75,7 @@ export function addView(bake,faces,view,opts={}){
    if(z<depth[i]){depth[i]=z;owner[i]=id;}
   });
  });
+ const backdrop=opts.rejectBackdrop?studioBackdrop(photo):null;
  const rgbaSample=[0,0,0,0],minFacing=opts.minFacing??.18,viewWeight=opts.weight??1;
  let hits=0;
  faces.forEach((f,id)=>{
@@ -59,6 +93,7 @@ export function addView(bake,faces,view,opts={}){
    if(owner[di]<0||(owner[di]!==id&&z>depth[di]+.035))return;
    let m=1;if(mask)m=mask.data[(Math.min(mask.height-1,Math.floor(y/photo.height*mask.height))*mask.width+Math.min(mask.width-1,Math.floor(x/photo.width*mask.width)))*4]/255;
    if(m<.05)return;
+   if(backdrop?.(x,y)){bake.backgroundRejected=(bake.backgroundRejected||0)+1;return;}
    sample(photo,x,y,rgbaSample);if(rgbaSample[3]<16)return;
    const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255)),prior=weights[i],sum=prior+w,off=i*4;
    for(let k=0;k<3;k++)rgba[off+k]=(rgba[off+k]*prior+rgbaSample[k]*w)/sum;
@@ -68,7 +103,7 @@ export function addView(bake,faces,view,opts={}){
  });
  return hits;
 }
-export function finishBake(bake,padding=4){
+export function finishBake(bake,padding=4,opts={}){
  const {size,domain,rgba,weights}=bake,n=size*size;
  let total=0,covered=0;
  for(let i=0;i<n;i++){if(domain[i]){total++;if(weights[i])covered++;}}
@@ -76,9 +111,11 @@ export function finishBake(bake,padding=4){
  // fully opaque, with transparent gaps. Extend only beyond UV island edges.
  const confidence=new Uint8ClampedArray(n*4);
  for(let i=0;i<n;i++){if(!domain[i])continue;const a=rgba[i*4+3],o=i*4;confidence[o]=weights[i]?Math.round(225*(1-a/255)):145;confidence[o+1]=weights[i]?Math.round(70+185*a/255):48;confidence[o+2]=weights[i]?145:64;confidence[o+3]=255;rgba[o+3]=weights[i]?255:0;}
- const dist=new Uint8Array(n);dist.fill(255);for(let i=0;i<n;i++)if(weights[i])dist[i]=0;
+ const repair=fillGaps(bake,opts.gapRadius||0);
+ if(repair.distance)for(let i=0;i<n;i++)if(repair.distance[i]>0&&repair.distance[i]<255){const o=i*4;confidence[o]=70;confidence[o+1]=150;confidence[o+2]=250;}
+ const dist=new Uint8Array(n);dist.fill(255);for(let i=0;i<n;i++)if(domain[i]&&rgba[i*4+3])dist[i]=0;
  const copy=(i,j)=>{if(domain[i]||dist[j]>=padding||dist[j]+1>=dist[i])return;dist[i]=dist[j]+1;const a=i*4,b=j*4;rgba[a]=rgba[b];rgba[a+1]=rgba[b+1];rgba[a+2]=rgba[b+2];rgba[a+3]=255;};
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const i=y*size+x;if(x)copy(i,i-1);if(y)copy(i,i-size);}
  for(let y=size-1;y>=0;y--)for(let x=size-1;x>=0;x--){const i=y*size+x;if(x+1<size)copy(i,i+1);if(y+1<size)copy(i,i+size);}
- return {rgba,confidence,covered,total};
+ return {rgba,confidence,covered,total,filled:repair.filled,backgroundRejected:bake.backgroundRejected||0};
 }
