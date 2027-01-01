@@ -105,7 +105,7 @@ export function openTextureProjection(api){
  const baseNote=el('p','Unobserved areas stay transparent without a base texture.');right.append(baseNote);
  btn(row(right),'Use aligned stock female skin',async()=>{try{const resp=await fetch('../data/skins/young_caucasian_female/textures/aligned-v1-2048.png');if(!resp.ok)throw Error('Built-in texture unavailable');base=await loadImage(await resp.blob());baseInput.value='';baseNote.textContent='Aligned stock female skin loaded as gap fill.';composite();}catch(e){status.textContent=e.message;}});
  btn(row(right),'Remove base',()=>{base=null;baseInput.value='';baseNote.textContent='Unobserved areas stay transparent without a base texture.';composite();});
- let base=null;let result=null,confidence=null,combined=null,preview=null,running=false;
+ let base=null;let result=null,confidence=null,combined=null,preview=null,running=false,bakedShape=null;
  const bakeButton=btn(row(right),'Bake selected photographs',run,true);
  const output=canvas(1);output.className='projection-atlas';right.append(output);
  const controls=row(right);const display=select([['raw','Projected texture'],['confidence','Coverage / confidence'],['combined','With base'],['preview','3D preview']]);controls.append(display);
@@ -115,7 +115,7 @@ export function openTextureProjection(api){
  const confBtn=btn(downloads,'Confidence PNG',()=>save(confidence,'confidence'));
  const combinedBtn=btn(downloads,'With base PNG',()=>save(combined,'with-base'));
  const skinBtn=btn(downloads,'MakeHuman skin ZIP',async()=>{try{const bytes=new Uint8Array(await (await png(combined)).arrayBuffer());api.download(filename()+'.zip',skinZip(filename(),bytes),'application/zip');}catch(e){status.textContent=e.message;}});
- const installBtn=btn(downloads,'Install as skin',async()=>{try{const record=await installSkin(filename(),new Uint8Array(await (await png(combined)).arrayBuffer()));status.textContent='Installed '+record.name+' · select this local skin in Character or Surface Studio.';}catch(e){status.textContent=e.message;}});
+ const installBtn=btn(downloads,'Install as skin',async()=>{try{const record=await installSkin(filename(),new Uint8Array(await (await png(combined)).arrayBuffer()),bakedShape);status.textContent='Installed '+record.name+' · select this local skin in Character or Surface Studio.';}catch(e){status.textContent=e.message;}});
  note(right,'Confidence: red = unobserved UV surface; green = stronger projection; purple = mirrored side; blue = gap filled from a nearby photographed surface. Outside UV islands is transparent. Photographed colors are unchanged. Reference photos are limited to 2000 pixels on their longest side; higher bake resolution does not create detail.');
  const footer=el('div');footer.className='projection-footer';footer.append(status);d.append(style,header,content,footer);document.body.append(d);
  function filename(){return (name.value.trim().replace(/[^a-zA-Z0-9_-]+/g,'-')||'reference-projection')+'-'+kind.value;}
@@ -132,7 +132,7 @@ export function openTextureProjection(api){
   const selected=refs.filter((r,i)=>checked[i].checked);if(!selected.length){status.textContent='Select at least one photograph.';return;}
   running=true;buttons();const formControls=[...d.querySelectorAll('input,select,button')].filter(x=>x!==bakeButton&&x!==close);formControls.forEach(x=>x.disabled=true);
   try{
-   if(result)result.width=result.height=1;if(confidence)confidence.width=confidence.height=1;if(combined)combined.width=combined.height=1;if(preview)preview.width=preview.height=1;result=confidence=combined=preview=null;
+   if(result)result.width=result.height=1;if(confidence)confidence.width=confidence.height=1;if(combined)combined.width=combined.height=1;if(preview)preview.width=preview.height=1;result=confidence=combined=preview=null;bakedShape=null;
    const size=Number(resolution.value),faces=api.faces();if(!faces.length)throw Error('No native body UV triangles available.');
    status.textContent='Preparing UV atlas…';await nextFrame();const bake=createBake(size,faces);
    for(const r of selected){status.textContent='Projecting '+r.key+' photograph…';await nextFrame();const m=getMask(r),view=api.capture(r,faces);view.photo=pixels(r.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1'});}
@@ -140,7 +140,7 @@ export function openTextureProjection(api){
    if(side){status.textContent='Projecting the opposite side by symmetry…';await nextFrame();const m=getMask(side),view=api.capture(side,faces,true);view.photo=pixels(side.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1',mirrored:true});}
    status.textContent='Filling narrow gaps and padding UV edges…';await nextFrame();const out=finishBake(bake,size/512,{gapRadius:kind.value==='combined'?size*Number(gap.value):0});
    result=canvas(size);result.getContext('2d').putImageData(new ImageData(out.rgba,size,size),0,0);confidence=canvas(size);confidence.getContext('2d').putImageData(new ImageData(out.confidence,size,size),0,0);
-   display.value='raw';composite();status.textContent=(out.total?100*out.covered/out.total:0).toFixed(1)+'% photographed · '+(out.total?100*out.mirrored/out.total:0).toFixed(1)+'% mirrored · '+(out.total?100*out.filled/out.total:0).toFixed(1)+'% locally filled · '+out.backgroundRejected.toLocaleString()+' background samples rejected · '+selected.length+' photo(s) · '+size+' × '+size+' pixels.';
+   bakedShape=api.shape?.()||null;display.value='raw';composite();status.textContent=(out.total?100*out.covered/out.total:0).toFixed(1)+'% photographed · '+(out.total?100*out.mirrored/out.total:0).toFixed(1)+'% mirrored · '+(out.total?100*out.filled/out.total:0).toFixed(1)+'% locally filled · '+out.backgroundRejected.toLocaleString()+' background samples rejected · '+selected.length+' photo(s) · '+size+' × '+size+' pixels.';
   }catch(e){console.error(e);status.textContent='Bake failed: '+e.message;}finally{running=false;formControls.forEach(x=>x.disabled=false);buttons();refresh();}
  }
  close.onclick=()=>d.close();d.addEventListener('cancel',e=>{if(running)e.preventDefault();});d.addEventListener('close',()=>{for(const c of [result,confidence,combined,preview,picture,output])if(c)c.width=c.height=1;d.remove();dialog=null;});buttons();d.showModal();
