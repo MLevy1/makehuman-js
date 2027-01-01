@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {pickSurface,neutralDelta,sculptOffsets} from './shared-sculpt.mjs';
+const points=[{x:0,y:0,z:1},{x:10,y:0,z:1},{x:0,y:10,z:1},{x:0,y:0,z:2},{x:10,y:0,z:2},{x:0,y:10,z:2}];
+assert.equal(pickSurface(points,[{ids:[0,1,2]},{ids:[3,4,5]}],{x:1,y:1}).id,3);
+assert.equal(pickSurface(points,[{ids:[0,1,2]}],{x:20,y:20}),null);
+const identity=[[1,0,0],[0,1,0],[0,0,1]],front={right:[1,0,0],up:[0,1,0]},side={right:[0,0,-1],up:[0,1,0]};
+assert.deepEqual(neutralDelta(2,-1,10,front,identity),[.2,.1,0]);
+assert.deepEqual(neutralDelta(2,-1,10,side,identity),[0,.1,-.2]);
+const rotated=[[0,1,0],[-1,0,0],[0,0,1]];
+assert.deepEqual(neutralDelta(2,-1,10,front,rotated),[.1,-.2,0]);
+const vertices=[[.5,0,0],[-.5,0,0],[.6,0,0],[0,5,0]];
+const fit=sculptOffsets(vertices,vertices[0],[.1,.04,0],.5,true);
+assert.deepEqual(fit.offsets[0],[.1,.04,0]);assert.deepEqual(fit.offsets[1],[-.1,.04,0]);assert.deepEqual(fit.offsets[3],[0,0,0]);
+assert.ok(sculptOffsets(vertices,vertices[0],[4,0,0],.5).limited);
+console.log('Shared sculpt: frontmost hit, orthographic axes, inverse posed-frame mapping, local falloff and symmetry passed');

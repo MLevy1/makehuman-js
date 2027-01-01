@@ -1,9 +1,10 @@
 import {captureProjectionMesh,correctionForMesh} from '../projection-mesh.mjs';
+import {pickSurface,neutralDelta,sculptOffsets} from './shared-sculpt.mjs';
 import {facialMarks,fitFaceLandmarks,checkFaceEdges} from './face-landmark-fit.mjs';
 import {zipSync,unzipSync} from 'fflate';
 import {pipelineStages,manualStages,isPipelineStage,restoreStage,nextStage} from './reconstruction-workflow.mjs';
 import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,normalizedAnchor,generationBrief} from './reference-pack.mjs';
-import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
+import {openTextureProjection,nativeFaces,posedVertices,posedVertexFrame,viewProjection} from './texture-projection.js';
 import {foregroundMask,alphaMask,maskBounds,silhouetteEvidence,silhouetteLoss,conservativeStep,detailEvidence,detailLandmarks,detailLoss,detailCandidates,detailStep,snapshotVertices,meshDisplacement} from './shape-fit.mjs';
 import {normalizeDirectFit} from '../../src/js/human/direct-fit.mjs';
 import {directEvidence,contourMetric,sideRegistration,headContourErrors,headContourSafe} from './direct-fit-evidence.mjs';
@@ -72,7 +73,7 @@ const locked=(r,key)=>isLocked(sharedLocks,r?.locks,key);
 const replaceAllowed=r=>canReplacePhoto(r.locks);
 function guard(r,key){if(!locked(r,key))return true;status('Unlock '+key+' first');return false;}
 function status(s){$('status').textContent=s;const d=$('dock-message');if(d)d.textContent=s;}
-function setBusy(v){busy=v;for(const id of ['open','open-expanded','save','save-expanded','new-workspace','new-expanded','match'])$(id).disabled=!loaded||v;document.querySelectorAll('#panel button,#panel input,#panel select').forEach(e=>e.disabled=v);if($('height'))$('height').disabled=!loaded||v||sharedLocks.scale;if($('match'))$('match').disabled=!loaded||v||sharedLocks.scale||sharedLocks.shape;if(!v&&loaded)renderPanel();updateDock();}
+function setBusy(v){busy=v;for(const id of ['open','open-expanded','save','save-expanded','new-workspace','new-expanded','match'])$(id).disabled=!loaded||v;document.querySelectorAll('#panel button,#panel input,#panel select').forEach(e=>e.disabled=v);if($('height'))$('height').disabled=!loaded||v||sharedLocks.scale;if($('match'))$('match').disabled=!loaded||v||sharedLocks.scale||sharedLocks.shape;if(!v&&loaded)renderPanel();for(const r of Object.values(refs))updateFineControls(r);updateDock();}
 function download(name,content,type){const blob=content instanceof Blob?content:new Blob([content],{type});const url=URL.createObjectURL(blob);const a=make('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 function png(canvas,name){return new Promise((resolve,reject)=>canvas.toBlob(blob=>{if(!blob){reject(Error('PNG encoding failed'));return;}download(name,blob);resolve();},'image/png'));}
 function heightValue(){const n=Number($('height').value);return Number.isFinite(n)&&n>=100&&n<=230?n:null;}
@@ -106,6 +107,7 @@ function imagePoint(e,cv){
 function updateNavigation(r){if(!r.zoomValue)return;r.zoomValue.textContent='View '+Math.round(r.viewport.zoom*100)+'%';r.zoomValue.title='Viewport zoom only — does not change alignment';r.zoomOut.disabled=r.viewport.zoom<=MIN_ZOOM+1e-6;r.zoomIn.disabled=r.viewport.zoom>=MAX_ZOOM-1e-6;}
 function changeViewport(r,v){r.viewport=v;updateNavigation(r);queue();}
 function setDragMode(r,on){
+ if(on&&fineMode)setFineMode(false);
  if(on&&!guard(r,'pose'))return;
  if(r.drag)finishMeshDrag(r);
  if(active!==r.key)setActive(r.key);
@@ -155,18 +157,126 @@ function undoReference(r){
  Object.assign(r,undoUnlocked(r.camera,r.pose,r.previousCamera,r.previousPose,r.locks));r.previousCamera=null;
  r.previousPose=null;r.fitResult=null;updateView(r);renderPanel();queue();
 }
+// Shared surface edit mode. The selected native vertex ID follows the
+// character between views. A stroke commits once on release so the phone
+// doesn't rebuild the skeleton on every pointer event.
+let fineMode=false,fineRadius=.5,fineMirror=true,fineSelected=null,fineDrag=null,fineUndo=[],fineRedo=[];
+const fineEnabled=()=>loaded&&!busy&&!sharedLocks.shape&&!autoShapeProposal;
+function fineSignature(){return JSON.stringify(shapeValues());}
+function fineHistoryOK(entry,undo){return !!entry&&entry.signature===fineSignature()&&sameFaceFit(undo?entry.after:entry.before);}
+function clearFineHistory(){fineUndo=[];fineRedo=[];fineSelected=null;fineDrag=null;}
+function withFinePose(r,fn){
+ const origin=human.position.clone(),rotation=human.quaternion.clone(),frame=cameraFrame();
+ try{const t=objectPlacement(r.placement,neutralFloor(),frame.midY,origin);human.position.copy(t.position);human.quaternion.copy(t.q);applyPose(poseRig,r.pose);human.updateMatrixWorld(true);
+  return fn(human.mesh,origin,frame);
+ }finally{resetPose(poseRig);human.position.copy(origin);human.quaternion.copy(rotation);human.updateMatrixWorld(true);}
+}
+function fineFrame(r,id){
+ const cacheKey=JSON.stringify([meshRevision,id,r.pose,r.placement]);
+ if(r.fineFrame?.key===cacheKey)return r.fineFrame.value;
+ const value=withFinePose(r,(mesh,origin,frame)=>posedVertexFrame(mesh,origin,frame.midY,id));r.fineFrame={key:cacheKey,value};return value;
+}
+function setFineMode(on){
+ if(on&&!fineEnabled())return;
+ fineDrag=null;fineMode=on;
+ if(on){const preview=expanded&&focusMode==='preview';for(const r of Object.values(refs)){if(r.drag)finishMeshDrag(r);r.dragMode=false;r.stage=null;cancelHeight(r);}
+  if(tab!=='reconstruct')setTab('reconstruct');if(preview)setFocusMode('preview');
+  if(display==='photo'){display='overlay';document.querySelectorAll('[data-display]').forEach(b=>b.classList.toggle('selected',b.dataset.display==='overlay'));}
+ }
+ for(const r of Object.values(refs))updateFineControls(r);
+ renderPanel();queue(false,false);status(on?'Fine geometry: tap a visible surface, then drag or nudge. Changes are shared across every view.':'Fine geometry editing off.');
+}
+function beginFineDrag(r,p,id){
+ if(!fineMode||!fineEnabled()||display==='photo'||r.camera.projection==='perspective')return false;
+ try{
+  const q=unviewportPoint(p,r.viewport),b=basis(r.key,r.camera),frame=cameraFrame();
+  // Dragging the existing handle preserves the same native selection when
+  // switching views. Else pick the frontmost actual mesh triangle.
+  let selected=null;
+  if(fineSelected!==null){const f=fineFrame(r,fineSelected),s=viewportPoint(projectPoint(f.point,r.key,r.camera,frame),r.viewport);
+   const screen=Math.max(.01,Math.min(r.cv.clientWidth/W,r.cv.clientHeight/H));if(Math.hypot(s.x-p.x,s.y-p.y)*screen<18)selected=fineSelected;}
+  if(selected===null){
+   const points=withFinePose(r,(mesh,origin,f)=>posedVertices(mesh,origin,f.midY).map(v=>({...projectPoint(v.toArray(),r.key,r.camera,f),z:v.x*b.direction[0]+v.y*b.direction[1]+v.z*b.direction[2]})));
+   selected=pickSurface(points,nativeFaces(human.mesh),q)?.id??null;
+  }
+  if(selected===null)return false;
+  fineSelected=selected;const f=fineFrame(r,selected);
+  fineDrag={view:r.key,id,index:selected,start:q,target:q,axes:f.axes,origin:projectPoint(f.point,r.key,r.camera,frame),scale:frame.ppm*r.camera.zoom,basis:b};
+  for(const v of Object.values(refs))updateFineControls(v);queue(false,false);return true;
+ }catch(e){status('Fine selection stopped: '+e.message);return false;}
+}
+function moveFineDrag(r,p){if(fineDrag?.view!==r.key)return;fineDrag.target=unviewportPoint(p,r.viewport);queue(false,false);}
+function applyFineEdit(r,index,dx,dy,axes=null,b=null,scale=null){
+ if(!fineEnabled()||r.camera.projection==='perspective'||index===null)return;
+ try{
+  const frame=cameraFrame(),v=human.mesh.geometry.vertices,vertices=v.map(q=>[q.x,q.y,q.z]),previous=human.targets.experimentalDirectFit||null;
+  const delta=neutralDelta(dx,dy,scale??frame.ppm*r.camera.zoom,b||basis(r.key,r.camera),axes||fineFrame(r,index).axes);
+  const fit=sculptOffsets(vertices,vertices[index],delta,fineRadius,fineMirror);
+  if(Math.hypot(...fit.delta)<.002)return;
+  if(!fit.offsets.some(a=>a.some(x=>Math.abs(x)>.0001))){status('No movement with this brush · try Mirror off.');return;}
+  const edge=checkFaceEdges(vertices,nativeFaces(human.mesh),fit.offsets);
+  if(!edge.ok)throw Error('Local geometry would stretch too much. Use a smaller movement or a larger brush.');
+  const target=vertices.map((p,i)=>({x:p[0]+fit.offsets[i][0],y:p[1]+fit.offsets[i][1],z:p[2]+fit.offsets[i][2]}));
+  if(sharedLocks.scale){let lo=Infinity,hi=-Infinity;for(const i of body){lo=Math.min(lo,target[i].y);hi=Math.max(hi,target[i].y);}if(Math.abs((hi-lo)-(bounds.maxY-bounds.minY))>.001)throw Error('Height is locked. Unlock Scale to edit the crown or soles vertically.');}
+  const snapshot=captureProjectionMesh({faces:human.mesh.geometry.faces,vertices:target});
+  const candidate=correctionForMesh(human.mesh.geometry,snapshot,previous),signature=fineSignature();
+  setDirectFit(candidate);fineUndo.push({before:previous,after:human.targets.experimentalDirectFit,signature});if(fineUndo.length>25)fineUndo.shift();fineRedo=[];
+  faceFitUndo=null;faceFitReport='';directFitReport='Shared fine geometry edited · rebake texture before transfer.';
+  dirtyMesh=true;flush();renderPanel();for(const v of Object.values(refs))updateFineControls(v);scheduleRecovery();
+  status('Shared geometry adjusted '+(Math.hypot(...fit.delta)*10).toFixed(2)+' cm'+(fit.limited?' · safe stroke limit':'')+' · all views updated · rebake before transfer.');
+ }catch(e){status('Fine edit stopped: '+e.message);}
+}
+function finishFineDrag(r,commit=true){
+ const d=fineDrag;if(!d||d.view!==r.key)return;fineDrag=null;
+ if(commit){const dx=d.target.x-d.start.x,dy=d.target.y-d.start.y;if(Math.hypot(dx,dy)>.35)applyFineEdit(r,d.index,dx,dy,d.axes,d.basis,d.scale);}
+ queue(false,false);
+}
+function fineNudge(r,x,y){
+ if(fineSelected===null)return;const scale=cameraFrame().ppm*r.camera.zoom;
+ applyFineEdit(r,fineSelected,x*scale*.01,y*scale*.01);
+}
+function fineFocus(r){
+ if(fineSelected===null||!fineEnabled()||r.camera.projection==='perspective')return;
+ const q=projectPoint(fineFrame(r,fineSelected).point,r.key,r.camera,cameraFrame());
+ const v=zoomViewport(r.viewport,Math.max(1,2.5/r.viewport.zoom),viewportPoint(q,r.viewport)),p=viewportPoint(q,v);
+ changeViewport(r,panViewport(v,W/2-p.x,H/2-p.y));
+}
+function fineUndoRedo(undo){
+ if(!fineEnabled())return;const from=undo?fineUndo:fineRedo,to=undo?fineRedo:fineUndo,entry=from.at(-1);
+ if(!fineHistoryOK(entry,undo)){status('No fine edit to '+(undo?'undo':'redo')+' for this geometry.');return;}
+ setDirectFit(undo?entry.before:entry.after);from.pop();to.push(entry);directFitReport='Shared fine geometry edited · rebake texture before transfer.';dirtyMesh=true;flush();renderPanel();for(const r of Object.values(refs))updateFineControls(r);scheduleRecovery();status((undo?'Undid':'Redid')+' shared geometry stroke · rebake before transfer.');
+}
+function globalFineRadius(value){fineRadius=value;for(const r of Object.values(refs))updateFineControls(r);queue(false,false);}
+function updateFineControls(r){
+ if(!r.fineBtn)return;
+ r.fineBtn.hidden=!r.img||tab!=='reconstruct';r.fineBtn.disabled=!fineEnabled()||r.camera.projection==='perspective';
+ r.fineBtn.classList.toggle('selected',fineMode);r.fineBtn.setAttribute('aria-pressed',String(fineMode));r.fineBtn.textContent=fineMode?'Done editing':'Fine edit';
+ r.fineBar.hidden=!fineMode||tab!=='reconstruct'||active!==r.key;r.fineRadius.value=String(fineRadius);r.fineSym.textContent=fineMirror?'Mirror on':'Mirror off';r.fineSym.classList.toggle('selected',fineMirror);
+ const enabled=fineEnabled()&&fineSelected!==null&&r.camera.projection!=='perspective';
+ for(const e of r.fineNudges)e.disabled=!enabled;r.fineFocus.disabled=!enabled;r.fineRadius.disabled=r.fineSym.disabled=!fineEnabled();
+ r.fineUndo.disabled=!fineEnabled()||!fineHistoryOK(fineUndo.at(-1),true);r.fineRedo.disabled=!fineEnabled()||!fineHistoryOK(fineRedo.at(-1),false);
+}
+function drawFineSelection(r,ctx,screenScale){
+ if(!fineMode||tab!=='reconstruct'||fineSelected===null||display==='photo'||r.camera.projection==='perspective')return;
+ const frame=fineFrame(r,fineSelected),q=viewportPoint(projectPoint(frame.point,r.key,r.camera,cameraFrame()),r.viewport);
+ const radius=fineRadius*cameraFrame().ppm*r.camera.zoom*r.viewport.zoom;
+ ctx.save();ctx.strokeStyle='#80d0bf';ctx.lineWidth=1.5/screenScale;ctx.setLineDash([4/screenScale,4/screenScale]);ctx.beginPath();ctx.arc(q.x,q.y,radius,0,Math.PI*2);ctx.stroke();ctx.restore();
+ markPoint(ctx,q,'','#80d0bf',screenScale,25);
+ if(fineDrag?.view===r.key){const d=fineDrag,target=viewportPoint({x:d.origin.x+d.target.x-d.start.x,y:d.origin.y+d.target.y-d.start.y},r.viewport);ctx.save();ctx.strokeStyle='#fff';ctx.lineWidth=2/screenScale;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(target.x,target.y);ctx.stroke();ctx.restore();markPoint(ctx,target,'','#fff',screenScale,18);}
+}
 function installNavigation(r){
  const cv=r.cv,pointers=new Map();let moved=false;const midpoint=a=>({x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2}),distance=a=>Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
  cv.addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'&&e.button!==0)return;e.preventDefault();
   if(active!==r.key)setActive(r.key);
-  if(!pointers.size)moved=false;else{moved=true;finishMeshDrag(r);}
+  if(!pointers.size)moved=false;else{moved=true;finishMeshDrag(r);finishFineDrag(r,false);}
   const p=imagePoint(e,cv);pointers.set(e.pointerId,{...p,startX:p.x,startY:p.y});
-  cv.setPointerCapture(e.pointerId);if(pointers.size===1&&beginMeshDrag(r,p,e.pointerId))moved=true;
+  cv.setPointerCapture(e.pointerId);if(pointers.size===1&&(fineMode?beginFineDrag(r,p,e.pointerId):beginMeshDrag(r,p,e.pointerId)))moved=true;
  });
  cv.addEventListener('pointermove',e=>{
   if(!pointers.has(e.pointerId))return;e.preventDefault();
   const old=pointers.get(e.pointerId),before=[...pointers.values()],p=imagePoint(e,cv);pointers.set(e.pointerId,{...old,...p});const after=[...pointers.values()];
+  if(fineDrag?.id===e.pointerId&&after.length===1){moveFineDrag(r,p);return;}
   if(r.drag?.id===e.pointerId&&after.length===1){moveMeshDrag(r,p);return;}
   if(after.length===1){
    if(!moved){const rect=cv.getBoundingClientRect(),scale=Math.min(rect.width/W,rect.height/H);if(Math.hypot(p.x-old.startX,p.y-old.startY)*scale<6)return;moved=true;changeViewport(r,panViewport(r.viewport,p.x-old.startX,p.y-old.startY));}
@@ -177,15 +287,16 @@ function installNavigation(r){
   if(!pointers.has(e.pointerId))return;e.preventDefault();
   const old=pointers.get(e.pointerId),p=imagePoint(e,cv),rect=cv.getBoundingClientRect(),s=Math.min(rect.width/W,rect.height/H);
   if(Math.hypot(p.x-old.startX,p.y-old.startY)*s>=6)moved=true;
+  if(fineDrag?.id===e.pointerId){moveFineDrag(r,p);finishFineDrag(r,Math.hypot(p.x-old.startX,p.y-old.startY)*s>=2);moved=true;}
   if(r.drag?.id===e.pointerId){if(Math.hypot(p.x-old.startX,p.y-old.startY)*s>=2||r.drag.moved)moveMeshDrag(r,p);finishMeshDrag(r);moved=true;}
   const tap=!moved&&pointers.size===1;pointers.delete(e.pointerId);if(tap)clickCanvas(r,e);
   if(!pointers.size)moved=false;
  });
- for(const name of ['pointercancel','lostpointercapture'])cv.addEventListener(name,e=>{if(pointers.has(e.pointerId)){if(r.drag?.id===e.pointerId)finishMeshDrag(r);pointers.delete(e.pointerId);moved=!!pointers.size;}});
+ for(const name of ['pointercancel','lostpointercapture'])cv.addEventListener(name,e=>{if(pointers.has(e.pointerId)){if(fineDrag?.id===e.pointerId)finishFineDrag(r,false);if(r.drag?.id===e.pointerId)finishMeshDrag(r);pointers.delete(e.pointerId);moved=!!pointers.size;}});
  cv.addEventListener('wheel',e=>{e.preventDefault();if(active!==r.key)setActive(r.key);const p=imagePoint(e,cv),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?220:1);changeViewport(r,zoomViewport(r.viewport,Math.exp(-delta*.0018),p));},{passive:false});
 }
 function clearRef(r){if(!replaceAllowed(r)){status('Unlock photo, camera, position and pose before replacing the reference');return;}if(r.img)r.img.src='';Object.assign(r,{img:null,photo:null,photoId:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},contours:[],showContours:true,contourSelection:null,sceneMarks:{},ground:defaultGround(),stage:null,camera:defaultCamera(),viewport:defaultViewport(),fitScale:true,includeCrown:true,fitResult:null,previousCamera:null,placement:defaultPlacement(),previousPlacement:null,pose:[],previousPose:null,poseSymmetry:false,anatomical:true,dragMode:false,drag:null,jointKey:''});updateView(r);renderPanel();queue();}
-function setActive(key){active=key;for(const r of Object.values(refs))r.card.classList.toggle('active',r.key===key);renderPanel();updateExpanded();queue();}
+function setActive(key){active=key;for(const r of Object.values(refs))updateFineControls(r);for(const r of Object.values(refs))r.card.classList.toggle('active',r.key===key);renderPanel();updateExpanded();queue();}
 function setLayout(value){if(expanded&&value==='all')value=active;layout=value;$('views').classList.toggle('single',value!=='all');for(const r of Object.values(refs))r.card.hidden=value!=='all'&&r.key!==value;document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('selected',b.dataset.layout===value));if(value!=='all')setActive(value);queue();}
 // The same live settings panel moves into the expanded preview; no duplicate
 // sliders, IDs, lock state or handlers. Collapsing preserves all input values.
@@ -295,20 +406,26 @@ function fitTopReference(r){
  }catch(e){status('Vertical view alignment failed: '+e.message);}
 }
 function updateView(r){
- updateNavigation(r);
+ updateNavigation(r);updateFineControls(r);
  r.info.textContent=!r.img?'No photo':r.stage==='head'?'Tap crown':r.stage==='floor'?'Tap floor':r.stage?'Tap '+markLabel(r.stage):r.fitResult?.poseFit?'Pose fitted · '+r.fitResult.rms.toFixed(1)+' px':r.fitResult?'Landmark fitted':r.dragMode?'Drag teal rings · background pans':r.floor?'Height calibrated':'Photo loaded';
  if(r.dragBtn){r.dragBtn.hidden=!r.img;r.dragBtn.disabled=!r.img||!loaded||!poseRig||locked(r,'pose');r.dragBtn.classList.toggle('selected',r.dragMode);r.dragBtn.setAttribute('aria-pressed',String(r.dragMode));r.undoBtn.hidden=!r.dragMode;r.undoBtn.disabled=!r.previousCamera||(locked(r,'camera')&&locked(r,'pose'));}
  if(r.importBtn)r.importBtn.disabled=!replaceAllowed(r);r.cal.disabled=!r.img||locked(r,'photo')||locked(r,'camera');r.cal.textContent=verticalReference(r.key)?'Align wrists':r.floor?'Recalibrate':'Height calibration';updateExpanded();
  $('calibration-summary').textContent=Object.values(refs).filter(x=>x.img).length+' of 6 reference views loaded';
 }
 function makeViews(){
- for(const r of Object.values(refs)){const card=make('article','view'),head=make('div','view-head'),title=make('strong','',titles[r.key]),importBtn=make('button','','Load photo'),input=make('input');input.type='file';input.accept='image/*';input.hidden=true;importBtn.setAttribute('aria-label','Load '+titles[r.key]+' photo');importBtn.onclick=()=>input.click();input.onchange=()=>{const f=input.files[0];input.value='';loadPhoto(r,f);};const actions=make('div','view-actions'),dragBtn=make('button','manual-shortcut','Drag mesh'),undoBtn=make('button','manual-shortcut','Undo');dragBtn.disabled=true;dragBtn.hidden=true;dragBtn.setAttribute('aria-pressed','false');dragBtn.onclick=()=>setDragMode(r,!r.dragMode);undoBtn.hidden=true;undoBtn.onclick=()=>undoReference(r);actions.append(dragBtn,undoBtn,importBtn,input);head.append(title,actions);
+ for(const r of Object.values(refs)){const card=make('article','view'),head=make('div','view-head'),title=make('strong','',titles[r.key]),importBtn=make('button','','Load photo'),input=make('input');input.type='file';input.accept='image/*';input.hidden=true;importBtn.setAttribute('aria-label','Load '+titles[r.key]+' photo');importBtn.onclick=()=>input.click();input.onchange=()=>{const f=input.files[0];input.value='';loadPhoto(r,f);};const actions=make('div','view-actions'),dragBtn=make('button','manual-shortcut','Drag mesh'),undoBtn=make('button','manual-shortcut','Undo');dragBtn.disabled=true;dragBtn.hidden=true;dragBtn.setAttribute('aria-pressed','false');dragBtn.onclick=()=>setDragMode(r,!r.dragMode);undoBtn.hidden=true;undoBtn.onclick=()=>undoReference(r);const fineBtn=make('button','','Fine edit');fineBtn.hidden=true;fineBtn.onclick=()=>setFineMode(!fineMode);actions.append(fineBtn,dragBtn,undoBtn,importBtn,input);head.append(title,actions);
  const wrap=make('div','view-canvas-wrap'),cv=make('canvas');cv.width=W;cv.height=H;cv.setAttribute('aria-label',titles[r.key]+' reference and mesh canvas');wrap.append(cv);
  const foot=make('div','view-foot'),info=make('span','','No photo'),cal=make('button','manual-shortcut','Calibrate');cal.disabled=true;cal.onclick=()=>startCal(r);foot.append(info,cal);
  const nav=make('div','view-zoom'),out=make('button','','−'),value=make('span','','100%'),plus=make('button','','+'),fit=make('button','','Fit');
  out.setAttribute('aria-label','Zoom out '+titles[r.key]);plus.setAttribute('aria-label','Zoom in '+titles[r.key]);fit.setAttribute('aria-label','Fit '+titles[r.key]+' preview');
  out.onclick=()=>{setActive(r.key);changeViewport(r,zoomViewport(r.viewport,1/1.3));};plus.onclick=()=>{setActive(r.key);changeViewport(r,zoomViewport(r.viewport,1.3));};fit.onclick=()=>{setActive(r.key);changeViewport(r,defaultViewport());};const expandBtn=make('button','expand-button','Expand');expandBtn.setAttribute('aria-label','Toggle expanded preview');expandBtn.setAttribute('aria-expanded','false');expandBtn.onclick=()=>toggleExpanded(r);nav.append(out,value,plus,fit,expandBtn);
- card.append(head,wrap,nav,foot);$('views').append(card);Object.assign(r,{card,cv,info,cal,zoomValue:value,zoomIn:plus,zoomOut:out,expandBtn,dragBtn,undoBtn,importBtn});installNavigation(r);updateNavigation(r);}
+ const fineBar=make('div','fine-toolbar');fineBar.hidden=true;
+ const fineRadius=make('select');fineRadius.setAttribute('aria-label','Brush radius');for(const n of [2,3,5,8,12])fineRadius.add(new Option(n+' cm radius',String(n/10)));fineRadius.onchange=()=>{globalFineRadius(Number(fineRadius.value));};
+ const fineSym=button(fineBar,'Mirror on',()=>{fineMirror=!fineMirror;for(const v of Object.values(refs))updateFineControls(v);queue(false,false);});
+ fineBar.prepend(fineRadius);
+ const fineNudges=[['←',-1,0],['→',1,0],['↑',0,-1],['↓',0,1]].map(([label,x,y])=>{const b=button(fineBar,label,()=>fineNudge(r,x,y));b.setAttribute('aria-label','Move 1 mm '+(x<0?'left':x>0?'right':y<0?'up':'down'));return b;});
+ const focus=button(fineBar,'Focus point',()=>fineFocus(r));const fineUndo=button(fineBar,'Undo',()=>fineUndoRedo(true)),fineRedo=button(fineBar,'Redo',()=>fineUndoRedo(false));
+ card.append(head,wrap,nav,fineBar,foot);$('views').append(card);Object.assign(r,{card,cv,info,cal,zoomValue:value,zoomIn:plus,zoomOut:out,expandBtn,dragBtn,undoBtn,importBtn,fineBtn,fineBar,fineRadius,fineSym,fineNudges,fineFocus:focus,fineUndo,fineRedo});installNavigation(r);updateNavigation(r);}
  setActive('front');if(matchMedia('(max-width:600px) and (orientation:portrait)').matches)setLayout('front');
 }
 function calcBounds(measure=true){
@@ -569,6 +686,7 @@ function drawRef(r){
    if(m.q&&m.weight&&display!=='photo'){const b=navPoint(m.q);ctx.beginPath();ctx.arc(b.x,b.y,3/screenScale,0,Math.PI*2);ctx.fill();if(showPhoto){ctx.setLineDash([4/screenScale,3/screenScale]);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.setLineDash([]);}}
   }ctx.restore();
  }
+ drawFineSelection(r,ctx,screenScale);
  if(r.drag?.moved)markPoint(ctx,navPoint(r.drag.target),'','#ffffff',screenScale,12);
  if(r.stage){ctx.fillStyle='#111a22df';ctx.fillRect(7,7,W-14,30);ctxText(ctx,r.stage==='head'?'Tap the top of the head':r.stage==='floor'?'Tap the ground under the feet':r.stage.startsWith('contour:')?'Tap '+markLabel(r.stage):'Tap the '+markLabel(r.stage)+' landmark',15,27,'#f4e1ba');}
 
@@ -1033,7 +1151,7 @@ function modifierSlider(parent,{mod,label}){
 let autoShapeProposal=null,autoShapeUndo=null,autoShapeReport='',directFitReport='',faceFitUndo=null,faceFitReport='';
 const directFitActive=()=>!!human?.targets?.experimentalDirectFit;
 function setDirectFit(fit){human.targets.experimentalDirectFit=normalizeDirectFit(fit);refreshFitMesh();}
-function clearDirectFit(){if(busy||sharedLocks.shape)return;faceFitUndo=null;faceFitReport='';setDirectFit(null);directFitReport='Direct fit removed · original modifier shape restored.';dirtyMesh=true;flush();renderPanel();scheduleRecovery();status(directFitReport);}
+function clearDirectFit(){if(busy||sharedLocks.shape)return;clearFineHistory();faceFitUndo=null;faceFitReport='';setDirectFit(null);directFitReport='Direct fit removed · original modifier shape restored.';dirtyMesh=true;flush();renderPanel();scheduleRecovery();status(directFitReport);}
 function registerProfileCameras(entries,ctx){
  const estimate=sideRegistration(entries.filter(e=>['side','right'].includes(e.key)).map(e=>({...e,model:autoModelMask(refs[e.key],ctx,W,H),dx:refs[e.key].camera.dx,locked:locked(refs[e.key],'camera')})),W,H);
  const details=[];
@@ -1056,6 +1174,9 @@ async function alignSideViews(){
 function renderDirectFit(panel){
  const part=make('section','fit-workflow');
  part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Inspect the head and body overlays before optionally fitting marked facial geometry separately. Arms, fingers, hair and hidden surfaces are not reconstructed.'));
+ const edit=make('div','card');edit.append(make('h3','','Shared fine geometry'),make('p','note','Tap any visible mesh surface and drag the teal handle. Switch views and use Focus point to locate the same point; each edit changes the shared mesh, not the camera or pose. Arrow buttons nudge 1 mm. One stroke is applied on release. Brush radius and mirror symmetry are adjustable in the preview.'));
+ button(edit,fineMode?'Finish fine editing':'Fine edit shared mesh',()=>setFineMode(!fineMode),fineMode?'selected':'primary').disabled=!fineEnabled();
+ part.append(edit);
  button(part,'Align side views',alignSideViews).disabled=busy||!['side','right'].some(k=>levelReference(refs[k])&&!locked(refs[k],'camera'));
  button(part,directFitActive()?'Recalculate direct fit':'Fit geometry directly',runDirectFit,'primary').disabled=busy||!!autoShapeProposal||sharedLocks.shape||sharedLocks.scale||!['front','back','side','right'].some(k=>refs[k].img);
  if(directFitActive()){
@@ -1102,7 +1223,7 @@ function markedFaceViews(){
  return {views,rejected};
 }
 async function runMarkedFaceFit(){
- if(busy||sharedLocks.shape||autoShapeProposal)return;flush();
+ if(busy||sharedLocks.shape||autoShapeProposal)return;clearFineHistory();flush();
  const previous=human.targets.experimentalDirectFit||null;
  setBusy(true);status('Fitting marked face in native mesh…');await new Promise(r=>setTimeout(r,25));
  try{
@@ -1160,7 +1281,7 @@ async function runMarkedFaceFit(){
  finally{setBusy(false);scheduleRecovery();renderPanel();}
 }
 async function runDirectFit(){
- if(busy||sharedLocks.shape||sharedLocks.scale||autoShapeProposal)return;
+ if(busy||sharedLocks.shape||sharedLocks.scale||autoShapeProposal)return;clearFineHistory();
  flush();const previous=human.targets.experimentalDirectFit||null;
  const keys=['front','back','side','right'].filter(k=>refs[k].img&&refs[k].camera.projection!=='perspective');
  const heightKeys=keys.filter(k=>validHeightPoints(refs[k].head,refs[k].floor));
@@ -1550,7 +1671,7 @@ function renderExport(panel){
  panel.append(make('p','note','Send transfers the character and photos directly. The project + photos JSON opens in Character Studio using Open. Reference pose and camera fitting stay in Reference Studio; save the full workspace to preserve them.'));
  
 }
-function setTab(t){if(t!==tab&&expanded)setDockOpen(true);if(t!=='calibrate')cancelHeight(refs[active]);if(t!=='camera'&&refs[active].stage&&!(t==='calibrate'&&['head','floor'].includes(refs[active].stage))){refs[active].stage=null;updateView(refs[active]);}if(t!=='pose'&&refs[active].dragMode){finishMeshDrag(refs[active]);refs[active].dragMode=false;updateView(refs[active]);}tab=t;updateDock();document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===t));renderPanel();updateExpanded();queue();}
+function setTab(t){if(t!=='reconstruct'&&fineMode){fineMode=false;fineDrag=null;}if(t!==tab&&expanded)setDockOpen(true);if(t!=='calibrate')cancelHeight(refs[active]);if(t!=='camera'&&refs[active].stage&&!(t==='calibrate'&&['head','floor'].includes(refs[active].stage))){refs[active].stage=null;updateView(refs[active]);}if(t!=='pose'&&refs[active].dragMode){finishMeshDrag(refs[active]);refs[active].dragMode=false;updateView(refs[active]);}tab=t;for(const r of Object.values(refs))updateFineControls(r);updateDock();document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===t));renderPanel();updateExpanded();queue();}
 let renderedTab=null;
 const lockLabels={photo:'Photo',scale:'Scale',camera:'Camera',placement:'Position',pose:'Pose',shape:'Shape'};
 const lockHints={photo:'Register the photo (and optionally mark known full height) before locking. Preview pan and zoom stay free.',scale:'Set a known or approximate reference height and match the mesh before locking.',camera:'Match perspective, distance and framing before locking the camera.',placement:'Set the whole character heading from the pelvis or torso. Position the figure relative to the ground; feet and head can turn separately in Pose.',pose:'Fit joints with the camera fixed, then lock the pose.',shape:'Refine body proportions, then lock the shared shape.'};
@@ -1560,6 +1681,7 @@ function toggleWorkflowLock(key){
  if(on&&key==='scale'){flush();lockedHeight=measurements.height;lastScaleShape=characterData();if(!Number.isFinite(lockedHeight))return;}
  if(!on&&key==='scale'){lockedHeight=null;lastScaleShape=null;}
  if(on&&(key==='photo'||key==='camera'))cancelHeight(r);
+ if(on&&key==='shape'){fineMode=false;fineDrag=null;}
  if(on&&key==='pose'){finishMeshDrag(r);r.dragMode=false;}
  obj[key]=on;status(lockLabels[key]+(on?' locked':' unlocked'));for(const v of Object.values(refs))updateView(v);renderPanel();queue();
 }
@@ -1684,7 +1806,7 @@ async function newWorkspace(){
   for(const r of Object.values(refs)){if(r.img)r.img.src='';Object.assign(r,newReferenceState(r.key),{depthSession:null,meshCacheKey:null,meshCache:null});}
   sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;
   targetHeight=170;$('height').value=targetHeight;skin=ALIGNED_SKIN;linked=true;
-  human.targets.experimentalDirectFit=null;directFitReport='';faceFitUndo=null;faceFitReport='';human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);dirtyMesh=true;
+  clearFineHistory();fineMode=false;human.targets.experimentalDirectFit=null;directFitReport='';faceFitUndo=null;faceFitReport='';human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);dirtyMesh=true;
   autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';active='front';display='overlay';tab='references';cameraMode='setup';lastLandmark={};markerDiameter=30;fitMode='quick';filter='';
   inspectorKey=null;inspectorDrag=null;inspectorHistory=[];inspectorAxis='world';inspectorChanged=false;
   $('opacity').value=55;$('guides').checked=true;$('joint-controls').open=false;
@@ -1726,6 +1848,7 @@ async function prepareViews(data){
  return result;
 }
 function applyCharacter(shape,flushNow=true){
+ clearFineHistory();fineMode=false;
  human.targets.experimentalDirectFit=normalizeDirectFit(shape.experimentalDirectFit);
  const children=human.modifiers.children,entries=Object.entries(shape.modifiers).filter(([k,v])=>Object.hasOwn(children,k)&&Number.isFinite(v));
  if(!entries.length)throw Error('No compatible shape modifiers in this file');

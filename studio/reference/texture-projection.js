@@ -37,6 +37,22 @@ export function posedVertices(mesh,origin,midY){
   return out.applyMatrix4(mesh.matrixWorld).sub(origin).sub(new THREE.Vector3(0,midY,0));
  });
 }
+// The linear response at one vertex maps a neutral-space displacement into
+// the current reference pose/placement. Used only by the geometry brush.
+export function posedVertexFrame(mesh,origin,midY,i){
+ const g=mesh.geometry,s=mesh.skeleton,v=g.vertices[i],js=g.skinIndices[i],ws=g.skinWeights[i];
+ const matrices=s.bones.map((bone,j)=>new THREE.Matrix4().multiplyMatrices(bone.matrixWorld,s.boneInverses[j]));
+ const evaluate=offset=>{
+  const p=v.clone().add(new THREE.Vector3(...offset));let out=p.clone();
+  if(js&&ws){p.applyMatrix4(mesh.bindMatrix);const sum=new THREE.Vector3(),tmp=new THREE.Vector3();let total=0;
+   for(const k of ['x','y','z','w'])if(ws[k]>0&&matrices[js[k]]){sum.addScaledVector(tmp.copy(p).applyMatrix4(matrices[js[k]]),ws[k]);total+=ws[k];}
+   if(total)out=sum.applyMatrix4(mesh.bindMatrixInverse);
+  }
+  return out.applyMatrix4(mesh.matrixWorld).sub(origin).sub(new THREE.Vector3(0,midY,0)).toArray();
+ };
+ const point=evaluate([0,0,0]),axes=[[1,0,0],[0,1,0],[0,0,1]].map(offset=>evaluate(offset).map((x,j)=>x-point[j]));
+ return {point,axes};
+}
 export function viewProjection(vertices,faces,r,frame,t,mirrorMap=null){
  const b=basis(r.key,r.camera),perspective=r.camera.projection==='perspective',dist=perspective?perspectiveDistance(r.camera):100;
  const eye=new THREE.Vector3(...b.direction).multiplyScalar(dist);
