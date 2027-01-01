@@ -798,6 +798,7 @@ function renderCalibration(panel){
  panel.append(make('h2','','Reference alignment'),make('p','note','Full-body or cropped photos are both supported. Photos stay on this device. Full workspace saves include them; character exports do not.'));
  button(panel,'Import / export reference set',()=>setTab('export'));
  if(!expanded)viewSelect(panel);const r=refs[active];
+ if(r.img){panel.append(make('p','note',titles[active]+': '+(r.name||'Reference photo')+' · '+Object.values(refs).filter(v=>v.img).length+' views loaded'));button(panel,'Apply T-pose to all loaded overlays',()=>applyReferencePresetAll('t-pose'));}
  if(!r.img){panel.append(make('p','note','Load a '+titles[active].toLowerCase()+' photo. Use any visible, identifiable part of the body.'));button(panel,'Load '+titles[active].toLowerCase()+' photo',()=>r.importBtn.click(),'primary');return;}
  const card=make('div','card');card.append(make('strong','',r.stage==='head'?'Tap the crown':r.stage==='floor'?'Tap the floor beneath the feet':r.floor?'Height calibrated':'Choose how to calibrate this photo'));
  card.append(make('p','note',r.floor?'Known-height calibration is available. You can still fit the camera from landmarks.':'No crown or floor required. Visible landmarks can estimate camera scale and orientation from the current mesh. Use full-height calibration only when both endpoints are visible.'));
@@ -961,6 +962,7 @@ function renderPosePanel(panel){
   if(cameraPairs(r).length<4)actions.append(make('p','note','Automatic pose fitting needs four marked landmarks.'));button(actions,r.dragMode?'Stop dragging mesh':'Drag joints over photo',()=>setDragMode(r,!r.dragMode),r.dragMode?'selected':'');
  }
  button(actions,'Relaxed standing pose',()=>{if(locked(r,'pose')||!poseRig)return;saveJointUndo(r);r.pose=relaxedStandingPose(poseRig);r.fitResult=null;status('Relaxed standing pose · camera and shape unchanged');renderPanel();queue();}).disabled=!poseRig;
+ button(actions,'Apply T-pose to all loaded overlays',()=>applyReferencePresetAll('t-pose')).disabled=!poseRig||!Object.values(refs).some(v=>v.img);
  panel.append(actions);poseOptions(panel,r);
  const copy=make('div','workflow-actions');button(copy,'Copy left → right',()=>copyPoseSide(r,'L'));button(copy,'Copy right → left',()=>copyPoseSide(r,'R'));panel.append(copy);
  panel.append(make('p','note','Mirror joints links changes on both sides without erasing existing asymmetry. Copy a side to make angles symmetrical. The anatomical guard discourages extreme combined rotations and deep forearm / torso and leg intersections; turn it off only if it obstructs a deliberate pose.'));
@@ -1030,12 +1032,16 @@ function launchTextureProjection(){
  }catch(e){status(e.message);console.error(e);}
 }
 
+async function referenceFileBytes(file){
+ try{return new Uint8Array(await file.arrayBuffer());}
+ catch(e){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(new Uint8Array(reader.result));reader.onerror=()=>reject(reader.error||e);reader.readAsArrayBuffer(file);});}
+}
 async function referenceSetEntries(files){
  const entries=Object.create(null);
  if(files.length===1&&/\.zip$/i.test(files[0].name)){
   if(files[0].size>MAX_PACK)throw Error('ZIP exceeds 64 MB');
   let total=0,count=0;
-  const unpacked=unzipSync(new Uint8Array(await files[0].arrayBuffer()),{filter:f=>{
+  const unpacked=unzipSync(await referenceFileBytes(files[0]),{filter:f=>{
    if(!imageType(f.name)&&!/(^|\/)reference-set\.json$/i.test(f.name))return false;
    if(f.originalSize>MAX_IMAGE||(total+=f.originalSize)>MAX_PACK||++count>24)throw Error('Reference package is too large');
    return true;
@@ -1048,7 +1054,7 @@ async function referenceSetEntries(files){
    if(!imageType(f.name)&&f.name.toLowerCase()!=='reference-set.json')throw Error('Choose JPG, PNG, WebP or a reference ZIP');
    if(Object.hasOwn(entries,f.name))throw Error('Duplicate file name: '+f.name);
    if(f.size>MAX_IMAGE||(total+=f.size)>MAX_PACK)throw Error('Reference photographs are too large');
-   entries[f.name]=new Uint8Array(await f.arrayBuffer());
+   entries[f.name]=await referenceFileBytes(f);
   }
  }
  return entries;
@@ -1069,14 +1075,14 @@ async function workingReferencePhoto(bytes,type,metadata){
 }
 async function importReferenceSet(files,fallbackPreset){
  if(!loaded||busy||!files.length)return;
- if(Object.values(refs).some(r=>!replaceAllowed(r))){status('Unlock all reference photos, cameras, positions and poses before importing a set');return;}
  setBusy(true);status('Preparing reference set locally…');
  try{
   flush();
   const entries=await referenceSetEntries(files),manifest=readReferenceSet(entries),hasManifest=Object.keys(entries).some(n=>/(^|\/)reference-set\.json$/i.test(n));
   const preset=hasManifest?(manifest.posePreset||'rest'):fallbackPreset;
   const keys=Object.keys(manifest.views);
-  if(Object.values(refs).some(r=>r.photo)&&!confirm('Replace all current reference photos and alignments with this '+keys.length+'-view set? Omitted views will be cleared. Character shape and materials stay unchanged.'))return;
+  const lockedViews=Object.values(refs).filter(r=>!replaceAllowed(r));
+  if((Object.values(refs).some(r=>r.photo)||lockedViews.length)&&!confirm('Replace all current reference photos and alignments with this '+keys.length+'-view set? Omitted views will be cleared. '+(lockedViews.length?'This also resets the reference locks on '+lockedViews.map(r=>titles[r.key]).join(', ')+'. ':'')+'Character shape and materials stay unchanged.')){status('Reference set import cancelled; existing views retained');return;}
   const pose=preset==='rest'?[]:relaxedStandingPose(poseRig,preset);
   const views={};
   for(const key of keys){
@@ -1091,11 +1097,11 @@ async function importReferenceSet(files,fallbackPreset){
    Object.assign(r,newReferenceState(key),v,{pose:decodePose(poseRig,v.pose),previousPose:null,depthSession:null,meshCacheKey:null,meshCache:null});
   }
   if(workspaceDownloadURL){URL.revokeObjectURL(workspaceDownloadURL);workspaceDownloadURL=null;workspaceDownloadName=null;}
-  active=keys.includes('front')?'front':keys[0];setLayout(expanded?active:'all');setActive(active);setTab('calibrate');
-  for(const r of Object.values(refs))updateView(r);
+  active=keys.includes('front')?'front':keys[0];showReferenceOverlays();setLayout(expanded?active:'all');setActive(active);setTab('calibrate');
+  for(const r of Object.values(refs))updateView(r);flush();
   recoveryDirty=true;await saveRecovery(true);
   status('Imported '+keys.length+' reference view(s) · '+preset+' · character unchanged. Check alignment before baking.');
- }catch(e){status('Reference import failed: '+e.message);}finally{setBusy(false);queue(false,false);scheduleRecovery();}
+ }catch(e){console.error(e);const message='Reference import failed: '+e.message;status(message);alert(message);}finally{setBusy(false);queue(false,false);scheduleRecovery();}
 }
 async function exportReferenceSet(){
  if(!loaded||busy||!Object.values(refs).some(r=>r.photo))return;
@@ -1117,13 +1123,37 @@ async function exportReferenceSet(){
   status('Reference set saved · photographs, poses and camera alignment');
  }catch(e){status('Reference export failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
 }
+function showReferenceOverlays(){
+ display='overlay';document.querySelectorAll('[data-display]').forEach(b=>b.classList.toggle('selected',b.dataset.display==='overlay'));
+ const opacity=$('opacity');if(Number(opacity.value)<10||Number(opacity.value)>90)opacity.value=55;
+ if(expanded)setFocusMode('split');
+}
+function applyReferencePresetAll(preset){
+ if(!loaded||busy||!poseRig)return;
+ const selected=Object.values(refs).filter(r=>r.img);
+ if(!selected.length){status('Load reference photographs first');return;}
+ const lockedViews=selected.filter(r=>locked(r,'pose'));
+ if(!confirm('Apply '+preset+' to the mesh overlays in all '+selected.length+' loaded reference views? '+(lockedViews.length?'Unlock Pose in '+lockedViews.map(r=>titles[r.key]).join(', ')+'. ':'')+'Photos, camera, placement and character shape remain unchanged.'))return;
+ const pose=preset==='rest'?zeroPose(poseRig):relaxedStandingPose(poseRig,preset);
+ for(const r of selected){saveJointUndo(r);r.locks.pose=false;r.pose=pose.slice();r.fitResult=null;r.drag=null;r.dragMode=false;r.stage=null;r.depthSession=null;r.meshCacheKey=null;r.meshCache=null;updateView(r);}
+ showReferenceOverlays();renderPanel();queue();status('Applied '+preset+' to all '+selected.length+' mesh overlays');
+}
+let referenceSetPicker=null;
+function openReferenceSetPicker(preset){
+ if(busy||!loaded)return;
+ // Keep the picker attached to the document even when the workflow panel rerenders.
+ if(!referenceSetPicker){
+  const input=make('input');input.type='file';input.accept='.zip,application/zip,.json,.jpg,.jpeg,.png,.webp';input.multiple=true;input.hidden=true;document.body.append(input);referenceSetPicker=input;
+ }
+ referenceSetPicker.onchange=()=>{const files=Array.from(referenceSetPicker.files||[]);void importReferenceSet(files,preset).finally(()=>{referenceSetPicker.value='';});};
+ referenceSetPicker.click();
+}
 function renderReferenceSets(panel){
  const box=make('div','card');box.append(make('h3','','Reference sets'),make('p','note','Import one ZIP or select named photos together. A set replaces the reference views, not the character. No images are uploaded.'));
  const preset=make('select');for(const [value,label] of [['t-pose','T-pose (arms horizontal)'],['a-pose','A-pose (arms lowered 45°)'],['relaxed-standing','Relaxed standing'],['rest','Base mesh rest pose']]){const o=make('option','',label);o.value=value;preset.append(o);}
  const label=make('label','','Initial pose for files without a manifest');label.append(preset);box.append(label);
- const input=make('input');input.type='file';input.accept='.zip,.json,.jpg,.jpeg,.png,.webp';input.multiple=true;input.hidden=true;box.append(input);
- input.onchange=()=>{const files=[...input.files];input.value='';void importReferenceSet(files,preset.value);};
- button(box,'Import reference set',()=>input.click(),'primary');
+ button(box,'Import reference set',()=>openReferenceSetPicker(preset.value),'primary');
+ button(box,'Apply selected pose to all loaded overlays',()=>applyReferencePresetAll(preset.value)).disabled=!Object.values(refs).some(r=>r.img);
  button(box,'Export reference set ZIP',exportReferenceSet).disabled=!Object.values(refs).some(r=>r.photo);
  button(box,'Download generation brief',()=>download('reference-set-generation-brief.txt',generationBrief,'text/plain'));
  box.append(make('p','note','Name the photos front, back, side-left-facing and side-right-facing (JPG, PNG or WebP). One side is sufficient for symmetric projection. A manifest can supply exact view alignment, or normalized crown/floor anchors. Check the overlays before projection.'));
