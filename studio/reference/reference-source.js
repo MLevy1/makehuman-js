@@ -1,5 +1,6 @@
 import {captureProjectionMesh,correctionForMesh} from '../projection-mesh.mjs';
 import {pickSurface,neutralDelta,sculptOffsets} from './shared-sculpt.mjs';
+import {partTypes,partMask,partOffsets} from './whole-part.mjs';
 import {facialMarks,fitFaceLandmarks,checkFaceEdges} from './face-landmark-fit.mjs';
 import {zipSync,unzipSync} from 'fflate';
 import {pipelineStages,manualStages,isPipelineStage,restoreStage,nextStage} from './reconstruction-workflow.mjs';
@@ -161,10 +162,30 @@ function undoReference(r){
 // character between views. A stroke commits once on release so the phone
 // doesn't rebuild the skeleton on every pointer event.
 let fineMode=false,fineRadius=.5,fineMirror=true,fineSelected=null,fineDrag=null,fineUndo=[],fineRedo=[];
+let finePart='brush',finePartSide=null,fineBlend=1,partCache=null;
+function getPartMask(side){
+ const key=JSON.stringify([meshRevision,finePart,side,fineBlend]);
+ if(!partCache||partCache.revision!==meshRevision)partCache={revision:meshRevision,masks:new Map()};
+ if(!partCache.masks.has(key)){
+  const mesh=human.mesh,g=mesh.geometry;
+  partCache.masks.set(key,partMask({vertices:g.vertices,faces:nativeFaces(mesh),bones:mesh.skeleton.bones,skinIndices:g.skinIndices,skinWeights:g.skinWeights,jointGroups:human.metadata.joint_pos_idxs},finePart,side,fineBlend));
+ }
+ return partCache.masks.get(key);
+}
+function chooseFinePart(index){
+ if(finePart==='brush')return null;
+ const sides=partTypes[finePart].central?['C']:['L','R'];
+ let best=null;for(const side of sides){const w=getPartMask(side).weights[index];if(!best||w>best.w)best={side,w};}
+ if(!best||best.w<.95)throw Error('Tap the '+partTypes[finePart].label.toLowerCase()+' itself, not the surrounding area.');
+ return best.side;
+}
+function finePartLabel(){return (finePartSide==='L'?'Left ':finePartSide==='R'?'Right ':'')+(partTypes[finePart]?.label||'').toLowerCase();}
+function changeFinePart(value){finePart=value;finePartSide=null;fineSelected=null;fineDrag=null;partCache=null;for(const r of Object.values(refs))updateFineControls(r);queue(false,false);status(value==='brush'?'Tap a surface to edit locally.':'Tap the '+partTypes[value].label.toLowerCase()+' to move the entire part.');}
+
 const fineEnabled=()=>loaded&&!busy&&!sharedLocks.shape&&!autoShapeProposal;
 function fineSignature(){return JSON.stringify(shapeValues());}
 function fineHistoryOK(entry,undo){return !!entry&&entry.signature===fineSignature()&&sameFaceFit(undo?entry.after:entry.before);}
-function clearFineHistory(){fineUndo=[];fineRedo=[];fineSelected=null;fineDrag=null;}
+function clearFineHistory(){fineUndo=[];fineRedo=[];fineSelected=null;fineDrag=null;finePartSide=null;partCache=null;}
 function withFinePose(r,fn){
  const origin=human.position.clone(),rotation=human.quaternion.clone(),frame=cameraFrame();
  try{const t=objectPlacement(r.placement,neutralFloor(),frame.midY,origin);human.position.copy(t.position);human.quaternion.copy(t.q);applyPose(poseRig,r.pose);human.updateMatrixWorld(true);
@@ -200,7 +221,7 @@ function beginFineDrag(r,p,id){
    selected=pickSurface(points,nativeFaces(human.mesh),q)?.id??null;
   }
   if(selected===null)return false;
-  fineSelected=selected;const f=fineFrame(r,selected);
+  const side=chooseFinePart(selected);fineSelected=selected;finePartSide=side;const f=fineFrame(r,selected);
   fineDrag={view:r.key,id,index:selected,start:q,target:q,axes:f.axes,origin:projectPoint(f.point,r.key,r.camera,frame),scale:frame.ppm*r.camera.zoom,basis:b};
   for(const v of Object.values(refs))updateFineControls(v);queue(false,false);return true;
  }catch(e){status('Fine selection stopped: '+e.message);return false;}
@@ -211,11 +232,15 @@ function applyFineEdit(r,index,dx,dy,axes=null,b=null,scale=null){
  try{
   const frame=cameraFrame(),v=human.mesh.geometry.vertices,vertices=v.map(q=>[q.x,q.y,q.z]),previous=human.targets.experimentalDirectFit||null;
   const delta=neutralDelta(dx,dy,scale??frame.ppm*r.camera.zoom,b||basis(r.key,r.camera),axes||fineFrame(r,index).axes);
-  const fit=sculptOffsets(vertices,vertices[index],delta,fineRadius,fineMirror);
+  const whole=finePart!=='brush'&&finePartSide!==null;
+  const mask=whole?getPartMask(finePartSide).weights:null,opposite=whole&&fineMirror&&finePartSide!=='C'?getPartMask(finePartSide==='L'?'R':'L').weights:null;
+  // Whole-part translations preserve every core vertex's relative position.
+  let fit=whole?partOffsets(mask,opposite,delta):sculptOffsets(vertices,vertices[index],delta,fineRadius,fineMirror);
+  const faces=nativeFaces(human.mesh);let edge=checkFaceEdges(vertices,faces,fit.offsets);
+  if(whole&&!edge.ok){for(let j=0;j<5&&!edge.ok;j++){fit=partOffsets(mask,opposite,fit.delta.map(x=>x*.5));fit.limited=true;edge=checkFaceEdges(vertices,faces,fit.offsets);}}
   if(Math.hypot(...fit.delta)<.002)return;
   if(!fit.offsets.some(a=>a.some(x=>Math.abs(x)>.0001))){status('No movement with this brush · try Mirror off.');return;}
-  const edge=checkFaceEdges(vertices,nativeFaces(human.mesh),fit.offsets);
-  if(!edge.ok)throw Error('Local geometry would stretch too much. Use a smaller movement or a larger brush.');
+  if(!edge.ok)throw Error(whole?'Joint transition would stretch too much. Use a smaller move or softer blend.':'Local geometry would stretch too much. Use a smaller movement or a larger brush.');
   const target=vertices.map((p,i)=>({x:p[0]+fit.offsets[i][0],y:p[1]+fit.offsets[i][1],z:p[2]+fit.offsets[i][2]}));
   if(sharedLocks.scale){let lo=Infinity,hi=-Infinity;for(const i of body){lo=Math.min(lo,target[i].y);hi=Math.max(hi,target[i].y);}if(Math.abs((hi-lo)-(bounds.maxY-bounds.minY))>.001)throw Error('Height is locked. Unlock Scale to edit the crown or soles vertically.');}
   const snapshot=captureProjectionMesh({faces:human.mesh.geometry.faces,vertices:target});
@@ -223,7 +248,7 @@ function applyFineEdit(r,index,dx,dy,axes=null,b=null,scale=null){
   setDirectFit(candidate);fineUndo.push({before:previous,after:human.targets.experimentalDirectFit,signature});if(fineUndo.length>25)fineUndo.shift();fineRedo=[];
   faceFitUndo=null;faceFitReport='';directFitReport='Shared fine geometry edited · rebake texture before transfer.';
   dirtyMesh=true;flush();renderPanel();for(const v of Object.values(refs))updateFineControls(v);scheduleRecovery();
-  status('Shared geometry adjusted '+(Math.hypot(...fit.delta)*10).toFixed(2)+' cm'+(fit.limited?' · safe stroke limit':'')+' · all views updated · rebake before transfer.');
+  status((whole?finePartLabel()+' moved':'Shared geometry adjusted')+' '+(Math.hypot(...fit.delta)*10).toFixed(2)+' cm'+(fit.limited?' · safe stroke limit':'')+' · all views updated · rebake before transfer.');
  }catch(e){status('Fine edit stopped: '+e.message);}
 }
 function finishFineDrag(r,commit=true){
@@ -251,17 +276,18 @@ function updateFineControls(r){
  if(!r.fineBtn)return;
  r.fineBtn.hidden=!r.img||tab!=='reconstruct';r.fineBtn.disabled=!fineEnabled()||r.camera.projection==='perspective';
  r.fineBtn.classList.toggle('selected',fineMode);r.fineBtn.setAttribute('aria-pressed',String(fineMode));r.fineBtn.textContent=fineMode?'Done editing':'Fine edit';
- r.fineBar.hidden=!fineMode||tab!=='reconstruct'||active!==r.key;r.fineRadius.value=String(fineRadius);r.fineSym.textContent=fineMirror?'Mirror on':'Mirror off';r.fineSym.classList.toggle('selected',fineMirror);
+ r.fineBar.hidden=!fineMode||tab!=='reconstruct'||active!==r.key;r.fineRadius.value=String(fineRadius);
+ r.finePart.value=finePart;r.fineBlend.value=String(fineBlend);r.fineRadius.hidden=finePart!=='brush';r.fineBlend.hidden=finePart==='brush';r.finePart.disabled=r.fineBlend.disabled=!fineEnabled();r.fineSym.textContent=fineMirror?'Mirror on':'Mirror off';r.fineSym.classList.toggle('selected',fineMirror);
  const enabled=fineEnabled()&&fineSelected!==null&&r.camera.projection!=='perspective';
- for(const e of r.fineNudges)e.disabled=!enabled;r.fineFocus.disabled=!enabled;r.fineRadius.disabled=r.fineSym.disabled=!fineEnabled();
+ for(const e of r.fineNudges)e.disabled=!enabled;r.fineFocus.disabled=!enabled;r.fineRadius.disabled=r.fineSym.disabled=!fineEnabled();if(finePart==='head')r.fineSym.disabled=true;
  r.fineUndo.disabled=!fineEnabled()||!fineHistoryOK(fineUndo.at(-1),true);r.fineRedo.disabled=!fineEnabled()||!fineHistoryOK(fineRedo.at(-1),false);
 }
 function drawFineSelection(r,ctx,screenScale){
  if(!fineMode||tab!=='reconstruct'||fineSelected===null||display==='photo'||r.camera.projection==='perspective')return;
  const frame=fineFrame(r,fineSelected),q=viewportPoint(projectPoint(frame.point,r.key,r.camera,cameraFrame()),r.viewport);
  const radius=fineRadius*cameraFrame().ppm*r.camera.zoom*r.viewport.zoom;
- ctx.save();ctx.strokeStyle='#80d0bf';ctx.lineWidth=1.5/screenScale;ctx.setLineDash([4/screenScale,4/screenScale]);ctx.beginPath();ctx.arc(q.x,q.y,radius,0,Math.PI*2);ctx.stroke();ctx.restore();
- markPoint(ctx,q,'','#80d0bf',screenScale,25);
+ if(finePart==='brush'){ctx.save();ctx.strokeStyle='#80d0bf';ctx.lineWidth=1.5/screenScale;ctx.setLineDash([4/screenScale,4/screenScale]);ctx.beginPath();ctx.arc(q.x,q.y,radius,0,Math.PI*2);ctx.stroke();ctx.restore();}
+ markPoint(ctx,q,finePart==='brush'?'':finePartLabel(),'#80d0bf',screenScale,25);
  if(fineDrag?.view===r.key){const d=fineDrag,target=viewportPoint({x:d.origin.x+d.target.x-d.start.x,y:d.origin.y+d.target.y-d.start.y},r.viewport);ctx.save();ctx.strokeStyle='#fff';ctx.lineWidth=2/screenScale;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(target.x,target.y);ctx.stroke();ctx.restore();markPoint(ctx,target,'','#fff',screenScale,18);}
 }
 function installNavigation(r){
@@ -420,12 +446,14 @@ function makeViews(){
  out.setAttribute('aria-label','Zoom out '+titles[r.key]);plus.setAttribute('aria-label','Zoom in '+titles[r.key]);fit.setAttribute('aria-label','Fit '+titles[r.key]+' preview');
  out.onclick=()=>{setActive(r.key);changeViewport(r,zoomViewport(r.viewport,1/1.3));};plus.onclick=()=>{setActive(r.key);changeViewport(r,zoomViewport(r.viewport,1.3));};fit.onclick=()=>{setActive(r.key);changeViewport(r,defaultViewport());};const expandBtn=make('button','expand-button','Expand');expandBtn.setAttribute('aria-label','Toggle expanded preview');expandBtn.setAttribute('aria-expanded','false');expandBtn.onclick=()=>toggleExpanded(r);nav.append(out,value,plus,fit,expandBtn);
  const fineBar=make('div','fine-toolbar');fineBar.hidden=true;
+ const part=make('select');part.setAttribute('aria-label','Geometry editing mode');part.add(new Option('Local brush','brush'));for(const [key,spec] of Object.entries(partTypes))part.add(new Option('Move '+spec.label.toLowerCase(),key));part.onchange=()=>changeFinePart(part.value);
+ const blend=make('select');blend.setAttribute('aria-label','Joint transition softness');for(const [label,n] of [['Firm blend',.65],['Smooth blend',1],['Soft blend',1.6],['Wide blend',2.2]])blend.add(new Option(label,String(n)));blend.value='1';blend.hidden=true;blend.onchange=()=>{fineBlend=Number(blend.value);partCache=null;for(const v of Object.values(refs))updateFineControls(v);queue(false,false);};
  const fineRadius=make('select');fineRadius.setAttribute('aria-label','Brush radius');for(const n of [2,3,5,8,12])fineRadius.add(new Option(n+' cm radius',String(n/10)));fineRadius.onchange=()=>{globalFineRadius(Number(fineRadius.value));};
  const fineSym=button(fineBar,'Mirror on',()=>{fineMirror=!fineMirror;for(const v of Object.values(refs))updateFineControls(v);queue(false,false);});
- fineBar.prepend(fineRadius);
+ fineBar.prepend(part,fineRadius,blend);
  const fineNudges=[['←',-1,0],['→',1,0],['↑',0,-1],['↓',0,1]].map(([label,x,y])=>{const b=button(fineBar,label,()=>fineNudge(r,x,y));b.setAttribute('aria-label','Move 1 mm '+(x<0?'left':x>0?'right':y<0?'up':'down'));return b;});
  const focus=button(fineBar,'Focus point',()=>fineFocus(r));const fineUndo=button(fineBar,'Undo',()=>fineUndoRedo(true)),fineRedo=button(fineBar,'Redo',()=>fineUndoRedo(false));
- card.append(head,wrap,nav,fineBar,foot);$('views').append(card);Object.assign(r,{card,cv,info,cal,zoomValue:value,zoomIn:plus,zoomOut:out,expandBtn,dragBtn,undoBtn,importBtn,fineBtn,fineBar,fineRadius,fineSym,fineNudges,fineFocus:focus,fineUndo,fineRedo});installNavigation(r);updateNavigation(r);}
+ card.append(head,wrap,nav,fineBar,foot);$('views').append(card);Object.assign(r,{card,cv,info,cal,zoomValue:value,zoomIn:plus,zoomOut:out,expandBtn,dragBtn,undoBtn,importBtn,fineBtn,fineBar,finePart:part,fineBlend:blend,fineRadius,fineSym,fineNudges,fineFocus:focus,fineUndo,fineRedo});installNavigation(r);updateNavigation(r);}
  setActive('front');if(matchMedia('(max-width:600px) and (orientation:portrait)').matches)setLayout('front');
 }
 function calcBounds(measure=true){
@@ -1174,7 +1202,7 @@ async function alignSideViews(){
 function renderDirectFit(panel){
  const part=make('section','fit-workflow');
  part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Inspect the head and body overlays before optionally fitting marked facial geometry separately. Arms, fingers, hair and hidden surfaces are not reconstructed.'));
- const edit=make('div','card');edit.append(make('h3','','Shared fine geometry'),make('p','note','Tap any visible mesh surface and drag the teal handle. Switch views and use Focus point to locate the same point; each edit changes the shared mesh, not the camera or pose. Arrow buttons nudge 1 mm. One stroke is applied on release. Brush radius and mirror symmetry are adjustable in the preview.'));
+ const edit=make('div','card');edit.append(make('h3','','Shared fine geometry'),make('p','note','Tap any visible mesh surface and drag the teal handle. Switch views and use Focus point to locate the same point; each edit changes the shared mesh, not the camera or pose. Arrow buttons nudge 1 mm. One stroke is applied on release. Choose Local brush for fine changes or Move hand, foot, limb or head to translate the entire part while blending into the connected joint. Brush size, joint blend and mirror symmetry are adjustable in the preview.'));
  button(edit,fineMode?'Finish fine editing':'Fine edit shared mesh',()=>setFineMode(!fineMode),fineMode?'selected':'primary').disabled=!fineEnabled();
  part.append(edit);
  button(part,'Align side views',alignSideViews).disabled=busy||!['side','right'].some(k=>levelReference(refs[k])&&!locked(refs[k],'camera'));

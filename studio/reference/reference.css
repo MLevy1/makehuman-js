@@ -304,3 +304,5 @@ body:not(.manual-workflow) .scale-readout{display:none!important}
 .fine-toolbar[hidden]{display:none!important}
 .fine-toolbar select,.fine-toolbar button{min-height:34px;padding:4px 7px;font-size:12px}
 .fine-toolbar select{width:auto;min-width:60px}
+
+.fine-toolbar select[hidden]{display:none!important}
