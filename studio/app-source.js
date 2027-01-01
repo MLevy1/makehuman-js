@@ -1,3 +1,4 @@
+import {snapshotVertices,meshDisplacement} from './reference/shape-fit.mjs';
 import {STRESS_POSES,stressSnapshot,restoreStress,applyStress,stressClips} from './stress-poses.mjs';
 import {captureStressGeometry,inspectStress} from './stress-check.js';
 import {setupReferenceComparison} from './reference-comparison.js';
@@ -734,8 +735,8 @@ function assignProjectionShape(values){
  if(all){const f=human.factors,old=f.blockEthnicUpdates;f.blockEthnicUpdates=true;try{for(const k of ancestry)children[k].setValue(Math.max(0,Math.min(1,values[k])));}finally{f.blockEthnicUpdates=old;}}
  for(const [k,v] of Object.entries(values)){const m=children[k];if(m&&Number.isFinite(v)&&!(all&&ancestry.includes(k)))m.setValue(Math.max(m.min,Math.min(m.max,v)));}
 }
-function applyProjectionShape(values){const before=human.modifiers.exportConfig();assignProjectionShape(values);flush();sync();const after=human.modifiers.exportConfig();return {changed:shapeDifferences(before,after),remaining:shapeDifferences(after,values)};}
-function projectionResult(result,prefix){const n=result.changed.length,extra=result.remaining.length?' · '+result.remaining.length+' requested values still differ':'';const largest=result.changed.slice(0,4).map(x=>(modifierCatalog.find(d=>d.mod===x.key)?.label||x.key)+' '+(x.delta>0?'+':'')+x.delta.toFixed(3));return prefix+' · '+(n?n+' sliders changed'+(largest.length?' ('+largest.join(', ')+')':''):'0 sliders changed; shape already matched')+extra;}
+function applyProjectionShape(values){const before=human.modifiers.exportConfig(),vertices=snapshotVertices(human.mesh.geometry.vertices,bodyIndices);assignProjectionShape(values);flush();sync();const after=human.modifiers.exportConfig();return {changed:shapeDifferences(before,after),remaining:shapeDifferences(after,values),motion:meshDisplacement(vertices,human.mesh.geometry.vertices,bodyIndices)};}
+function projectionResult(result,prefix){const n=result.changed.length,extra=result.remaining.length?' · '+result.remaining.length+' requested values still differ':'';const largest=result.changed.slice(0,4).map(x=>(modifierCatalog.find(d=>d.mod===x.key)?.label||x.key)+' '+(x.delta>0?'+':'')+x.delta.toFixed(3));return prefix+' · '+(n?n+' sliders changed'+(largest.length?' ('+largest.join(', ')+')':''):'0 sliders changed; '+(result.remaining.length?'requested shape not applied':'shape already matched'))+(n?' · '+(result.motion.moved?result.motion.moved+' vertices moved, maximum '+result.motion.maxCm.toFixed(2)+' cm':'WARNING: no measurable vertex movement'):'')+extra;}
 function renderAppearance(){
  if(projectionReceipt)$('panel').append(make('p','preview-note','Last projection transfer: '+projectionReceipt));
  generatedHairControls($('panel'));

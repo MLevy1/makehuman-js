@@ -76,6 +76,14 @@ function span(mask,w,h,p,n,limit){
  }
  if(ends.length<2)return null;ends.sort((a,b)=>a-b);return ends[Math.floor(ends.length/2)];
 }
+function nearbyArmWidth(mask,w,h,center,n,limit,expected){
+ const direct=rayWidth(mask,w,h,center,n,limit);if(direct!==null)return direct;
+ // A small perpendicular offset is alignment/pose, not thickness. Only use
+ // an isolated nearby run, not a connected torso or distant limb.
+ const max=Math.min(7,Math.floor(expected*.32),Math.floor(limit*.30));
+ for(let d=1;d<=max;d++)for(const sign of [-1,1]){const p={x:center.x+n.x*d*sign,y:center.y+n.y*d*sign};const v=rayWidth(mask,w,h,p,n,limit);if(v!==null&&v>=expected*.55&&v<=expected*1.65)return v;}
+ return null;
+}
 function localRun(mask,w,y,c){return nearest(runs(mask,w,y),c);}
 export function detailEvidence(photo,model,w,h,view,points,mode='detail'){
  const bounds=maskBounds(model,w,h),pb=maskBounds(photo,w,h);if(!bounds||!pb)return [];
@@ -97,7 +105,7 @@ export function detailEvidence(photo,model,w,h,view,points,mode='detail'){
    const len=length(p,q);if(len<height*.075)continue;
    const n={x:-(q.y-p.y)/len,y:(q.x-p.x)/len},limit=Math.floor(Math.min(len*.58,height*.07)),group=[];
    for(const t of [.36,.48,.60,.72,.82]){
-    const center=mix(p,q,t),mw=rayWidth(model,w,h,center,n,limit),pw=rayWidth(photo,w,h,center,n,limit);
+    const center=mix(p,q,t),mw=rayWidth(model,w,h,center,n,limit),pw=mw===null?null:nearbyArmWidth(photo,w,h,center,n,limit,mw);
     if(mw===null||pw===null||mw<4||pw/mw<.55||pw/mw>1.65||Math.max(mw,pw)>len*.58)continue;
     group.push({region:part,kind:'ray',a:side+'-'+a,b:side+'-'+b,t,center,n,limit,base:mw,value:pw});
    }
@@ -108,7 +116,7 @@ export function detailEvidence(photo,model,w,h,view,points,mode='detail'){
   const nose=points.nose,chin=points.chin,eyes=[points['l-eye'],points['r-eye']].filter(finitePoint);
   if(finitePoint(nose)&&finitePoint(chin)&&eyes.length){
    const eye=eyes.reduce((a,p)=>({x:a.x+p.x/eyes.length,y:a.y+p.y/eyes.length}),{x:0,y:0}),lower=chin.y-nose.y,head=chin.y-eye.y;
-   if(lower>height*.022&&head>height*.035&&head<height*.135){
+   if(lower>height*.017&&head>height*.028&&head<height*.15){
     const center=profile?(eye.x+nose.x)/2:eye.x;
     const ranges=profile?[['nose',nose.y-head*.15,nose.y+head*.12],['mouth',nose.y+lower*.33,nose.y+lower*.60],['chin',nose.y+lower*.68,nose.y+lower*.88]]:[['cheek',nose.y+lower*.10,nose.y+lower*.42],['jaw',nose.y+lower*.48,nose.y+lower*.79]];
     for(const [region,lo,hi] of ranges){const group=[];
@@ -152,25 +160,42 @@ export function detailLoss(mask,w,h,rows,points,region){
 }
 // Resolve actual engine keys, never rely on a guessed slider existing.
 export function detailCandidates(keys,available,linked){
+ // Names taken from the actual MakeHuman modifier definitions (not UI labels).
  const rules=[
- ['upperarm',/^armslegs\/(?:r-)?upperarm-(?:skinny|scale-(?:horiz|depth)|circum)/,3],
- ['forearm',/^armslegs\/(?:r-)?lowerarm-(?:skinny|scale-(?:horiz|depth)|circum)/,3],
- ['upperarm',/^measure\/measure-upperarm-(?:circ|circumference)/,1],
- ['forearm',/^measure\/measure-(?:lowerarm|forearm)-(?:circ|circumference)/,1],
+ ['upperarm',/^armslegs\/(?:r-)?upperarm-(?:skinny|scale-(?:horiz|depth)|muscle)/,4],
+ ['forearm',/^armslegs\/(?:r-)?lowerarm-(?:skinny|scale-(?:horiz|depth)|muscle)/,4],
+ ['upperarm',/^measure\/measure-upperarm-decrease/,1],
  ['upperarm-length',/^armslegs\/(?:r-)?upperarm-scale-vert/,1],
  ['forearm-length',/^armslegs\/(?:r-)?lowerarm-scale-vert/,1],
  ['arm-span',/^armslegs\/(?:r-)?(?:upperarm|lowerarm)-scale-vert/,2],
  ['shoulder-width',/^measure\/measure-shoulder-/,1],
- ['nose',/^nose\/nose-(?:scale-depth|trans-(?:backward|forward)|prominent|projection|tip-(?:depth|trans))/,3],
- ['mouth',/^mouth\/mouth-(?:scale-depth|trans-(?:backward|forward)|prominent)/,2],
- ['chin',/^chin\/chin-(?:prominent|scale-depth|trans-(?:backward|forward))/,3],
- ['cheek',/^(?:cheek|head)\/(?:r-)?(?:cheek|head)-(?:scale-horiz|width|volume)/,2],
- ['jaw',/^(?:chin|head|jaw)\/(?:chin|head|jaw)-(?:scale-horiz|width|jaw-width|jaw-scale-horiz|trans-in)/,3],
- ['eye-spacing',/^eyes\/(?:r-)?eye-(?:trans-in|trans-out|distance)/,1],
- ['lower-face',/^(?:chin|head)\/(?:chin|head)-(?:scale-vert|trans-up|trans-down|chin-height)/,2]
+ ['nose',/^nose\/nose-(?:scale-depth|trans-depth|curve|hump|point-(?:down|up)|volume)/,5],
+ ['mouth',/^mouth\/mouth-(?:scale-depth|trans-backward|(?:upper|lower)lip-volume)/,4],
+ ['chin',/^chin\/chin-(?:prominent|prognathism|jaw-drop|height)/,4],
+ ['cheek',/^cheek\/(?:r-)?cheek-(?:volume|bones|inner)/,3],
+ ['cheek',/^head\/head-scale-horiz/,1],
+ ['jaw',/^chin\/chin-(?:width|bones|jaw-drop)/,3],
+ ['jaw',/^head\/head-scale-horiz/,1],
+ ['eye-spacing',/^eyes\/(?:r-)?eye-move-in/,1],
+ ['lower-face',/^chin\/chin-(?:height|jaw-drop)/,2]
  ];
  const out=[],used=new Set();for(const [region,re,cap] of rules){if(!available.has(region))continue;
   const matches=keys.filter(k=>re.test(k)&&!used.has(k)&&(!/\/r-/.test(k)||linked)).slice(0,cap);
   for(const k of matches){out.push([k,region]);used.add(k);}
  }return out;
+}
+// Prefer actual local improvement, allowing small trade-offs in neighboring
+// regions. A large local gain should not be blocked by sub-pixel changes in
+// an unrelated contour. Never improve by losing a substantial other feature.
+export function detailStep(next,best,region,delta,range){
+ const gain=best[region]-next[region];if(!Number.isFinite(gain)||gain<=.000015+.0005*(delta/range)**2)return false;
+ let downside=0;for(const k of Object.keys(best)){if(k===region)continue;const loss=next[k]-best[k];if(!Number.isFinite(loss)||loss>Math.max(.012,best[k]*.60))return false;downside+=Math.max(0,loss);}
+ return gain*3>downside+.00001;
+}
+export function snapshotVertices(vertices,ids){
+ const out=new Float32Array(ids.length*3);for(let j=0;j<ids.length;j++){const p=vertices[ids[j]];out[j*3]=p.x;out[j*3+1]=p.y;out[j*3+2]=p.z;}return out;
+}
+export function meshDisplacement(before,vertices,ids){
+ let maxCm=0,sum=0,moved=0;for(let j=0;j<ids.length;j++){const p=vertices[ids[j]],d=Math.hypot(p.x-before[j*3],p.y-before[j*3+1],p.z-before[j*3+2])*10;if(d>.02)moved++;maxCm=Math.max(maxCm,d);sum+=d*d;}
+ return {maxCm,rmsCm:Math.sqrt(sum/Math.max(1,ids.length)),moved,total:ids.length};
 }
