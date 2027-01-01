@@ -1,3 +1,5 @@
+import {zipSync,unzipSync} from 'fflate';
+import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,normalizedAnchor,generationBrief} from './reference-pack.mjs';
 import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
 import {buildMirrorMap} from './texture-bake.mjs';
 let textureMirrorMap=null;
@@ -794,6 +796,7 @@ function renderScalePanel(panel){
 }
 function renderCalibration(panel){
  panel.append(make('h2','','Reference alignment'),make('p','note','Full-body or cropped photos are both supported. Photos stay on this device. Full workspace saves include them; character exports do not.'));
+ button(panel,'Import / export reference set',()=>setTab('export'));
  if(!expanded)viewSelect(panel);const r=refs[active];
  if(!r.img){panel.append(make('p','note','Load a '+titles[active].toLowerCase()+' photo. Use any visible, identifiable part of the body.'));button(panel,'Load '+titles[active].toLowerCase()+' photo',()=>r.importBtn.click(),'primary');return;}
  const card=make('div','card');card.append(make('strong','',r.stage==='head'?'Tap the crown':r.stage==='floor'?'Tap the floor beneath the feet':r.floor?'Height calibrated':'Choose how to calibrate this photo'));
@@ -1026,9 +1029,111 @@ function launchTextureProjection(){
   });
  }catch(e){status(e.message);console.error(e);}
 }
+
+async function referenceSetEntries(files){
+ const entries=Object.create(null);
+ if(files.length===1&&/\.zip$/i.test(files[0].name)){
+  if(files[0].size>MAX_PACK)throw Error('ZIP exceeds 64 MB');
+  let total=0,count=0;
+  const unpacked=unzipSync(new Uint8Array(await files[0].arrayBuffer()),{filter:f=>{
+   if(!imageType(f.name)&&!/(^|\/)reference-set\.json$/i.test(f.name))return false;
+   if(f.originalSize>MAX_IMAGE||(total+=f.originalSize)>MAX_PACK||++count>24)throw Error('Reference package is too large');
+   return true;
+  }});
+  Object.assign(entries,unpacked);
+ }else{
+  let total=0;
+  if(files.length>5)throw Error('Select up to four photographs and an optional reference-set.json');
+  for(const f of files){
+   if(!imageType(f.name)&&f.name.toLowerCase()!=='reference-set.json')throw Error('Choose JPG, PNG, WebP or a reference ZIP');
+   if(Object.hasOwn(entries,f.name))throw Error('Duplicate file name: '+f.name);
+   if(f.size>MAX_IMAGE||(total+=f.size)>MAX_PACK)throw Error('Reference photographs are too large');
+   entries[f.name]=new Uint8Array(await f.arrayBuffer());
+  }
+ }
+ return entries;
+}
+async function workingReferencePhoto(bytes,type,metadata){
+ const blob=new Blob([bytes],{type}),img=await decodeImage(blob);
+ const w=img.naturalWidth,h=img.naturalHeight;
+ if(!w||!h)throw Error('Empty reference image');
+ const scale=Math.min(1,2000/Math.max(w,h));
+ // Preserve exact pixel-coordinate alignments when reimporting a saved set.
+ const calibrated=metadata.head||metadata.floor||Object.keys(metadata.marks||{}).length||metadata.contours?.length||Object.keys(metadata.sceneMarks||{}).length;
+ if(calibrated&&Math.max(w,h)>2400){img.src='';throw Error('An aligned image exceeds 2400 pixels; resize it before creating alignment metadata');}
+ const c=make('canvas');c.width=calibrated?w:Math.max(1,Math.round(w*scale));c.height=calibrated?h:Math.max(1,Math.round(h*scale));
+ const ctx=c.getContext('2d');ctx.fillStyle='#202630';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);img.src='';
+ const head=metadata.head||normalizedAnchor(metadata.headNormalized,c.width,c.height),floor=metadata.floor||normalizedAnchor(metadata.floorNormalized,c.width,c.height);
+ const photo=calibrated||scale===1?await blobDataUrl(blob):c.toDataURL('image/jpeg',.92);c.width=c.height=1;
+ return {photo,head,floor};
+}
+async function importReferenceSet(files,fallbackPreset){
+ if(!loaded||busy||!files.length)return;
+ if(Object.values(refs).some(r=>!replaceAllowed(r))){status('Unlock all reference photos, cameras, positions and poses before importing a set');return;}
+ setBusy(true);status('Preparing reference set locally…');
+ try{
+  flush();
+  const entries=await referenceSetEntries(files),manifest=readReferenceSet(entries),hasManifest=Object.keys(entries).some(n=>/(^|\/)reference-set\.json$/i.test(n));
+  const preset=hasManifest?(manifest.posePreset||'rest'):fallbackPreset;
+  const keys=Object.keys(manifest.views);
+  if(Object.values(refs).some(r=>r.photo)&&!confirm('Replace all current reference photos and alignments with this '+keys.length+'-view set? Omitted views will be cleared. Character shape and materials stay unchanged.'))return;
+  const pose=preset==='rest'?[]:relaxedStandingPose(poseRig,preset);
+  const views={};
+  for(const key of keys){
+   const metadata=manifest.views[key],pic=await workingReferencePhoto(entries[metadata.file],imageType(metadata.file),metadata);
+   const {file,name,headNormalized,floorNormalized,...saved}=metadata;
+   views[key]={...saved,...pic,name:typeof name==='string'?name:file.split('/').pop(),photoId:newPhotoIdentity(),locks:null,previousPose:null,previousCamera:null,previousPlacement:null,dragMode:false,stage:null,draftHead:null,pose:saved.pose||encodePose(poseRig,pose)};
+  }
+  const prepared=await prepareViews({views});
+  // Everything has been decoded and validated before replacing the live views.
+  for(const key of viewKeys){
+   const v=prepared[key],r=refs[key];if(r.img)r.img.src='';
+   Object.assign(r,newReferenceState(key),v,{pose:decodePose(poseRig,v.pose),previousPose:null,depthSession:null,meshCacheKey:null,meshCache:null});
+  }
+  if(workspaceDownloadURL){URL.revokeObjectURL(workspaceDownloadURL);workspaceDownloadURL=null;workspaceDownloadName=null;}
+  active=keys.includes('front')?'front':keys[0];setLayout(expanded?active:'all');setActive(active);setTab('calibrate');
+  for(const r of Object.values(refs))updateView(r);
+  recoveryDirty=true;await saveRecovery(true);
+  status('Imported '+keys.length+' reference view(s) · '+preset+' · character unchanged. Check alignment before baking.');
+ }catch(e){status('Reference import failed: '+e.message);}finally{setBusy(false);queue(false,false);scheduleRecovery();}
+}
+async function exportReferenceSet(){
+ if(!loaded||busy||!Object.values(refs).some(r=>r.photo))return;
+ setBusy(true);
+ try{
+  flush();const snapshot=snapshotWorkspace(),manifest={format:PACK_FORMAT,name:'Reference set',views:{}},entries={};
+  for(const k of viewKeys){
+   if(!refs[k].photo)continue;
+   const image=await livePhotoData(refs[k]),mime=image.slice(5,image.indexOf(';')),ext=mime==='image/png'?'png':mime==='image/webp'?'webp':'jpg';
+   const file=PACK_NAMES[k]+'.'+ext;
+   const {photo,photoId,locks,previousPose,previousCamera,previousPlacement,stage,draftHead,dragMode,...meta}=snapshot.views[k];
+   // Original raster bytes keep calibrated landmarks pixel-exact.
+   const raw=atob(image.slice(image.indexOf(',')+1)),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+   if(!['image/jpeg','image/png','image/webp'].includes(mime))throw Error('Unsupported stored image type; reload the photo as JPG, PNG or WebP');
+   entries[file]=bytes;manifest.views[k]={file,...meta};
+  }
+  entries['reference-set.json']=new TextEncoder().encode(JSON.stringify(manifest,null,2));
+  download('reference-set.zip',zipSync(entries,{level:0}),'application/zip');
+  status('Reference set saved · photographs, poses and camera alignment');
+ }catch(e){status('Reference export failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
+}
+function renderReferenceSets(panel){
+ const box=make('div','card');box.append(make('h3','','Reference sets'),make('p','note','Import one ZIP or select named photos together. A set replaces the reference views, not the character. No images are uploaded.'));
+ const preset=make('select');for(const [value,label] of [['t-pose','T-pose (arms horizontal)'],['a-pose','A-pose (arms lowered 45°)'],['relaxed-standing','Relaxed standing'],['rest','Base mesh rest pose']]){const o=make('option','',label);o.value=value;preset.append(o);}
+ const label=make('label','','Initial pose for files without a manifest');label.append(preset);box.append(label);
+ const input=make('input');input.type='file';input.accept='.zip,.json,.jpg,.jpeg,.png,.webp';input.multiple=true;input.hidden=true;box.append(input);
+ input.onchange=()=>{const files=[...input.files];input.value='';void importReferenceSet(files,preset.value);};
+ button(box,'Import reference set',()=>input.click(),'primary');
+ button(box,'Export reference set ZIP',exportReferenceSet).disabled=!Object.values(refs).some(r=>r.photo);
+ button(box,'Download generation brief',()=>download('reference-set-generation-brief.txt',generationBrief,'text/plain'));
+ box.append(make('p','note','Name the photos front, back, side-left-facing and side-right-facing (JPG, PNG or WebP). One side is sufficient for symmetric projection. A manifest can supply exact view alignment, or normalized crown/floor anchors. Check the overlays before projection.'));
+ panel.append(box);
+}
+
 function renderExport(panel){
  panel.append(make('h2','','Save and export'));
  button(panel,'Texture Projection · photo to UV',launchTextureProjection,'primary');
+ renderReferenceSets(panel);
  const workspace=make('div','card');workspace.append(make('h3','','Continue later'),make('p','note','A workspace file contains the character, photos, landmarks, contours, camera alignment, poses and view settings. Keep it private if your photos are private.'));
  button(workspace,'Download workspace JSON',saveWorkspace,'primary');
  if(workspaceDownloadURL){const a=make('a','button-link','Download prepared file: '+workspaceDownloadName);a.href=workspaceDownloadURL;a.download=workspaceDownloadName;workspace.append(a);}
