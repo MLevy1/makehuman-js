@@ -731,29 +731,4 @@ Bake at 1024, 2048 or 4096 pixels (start at 1K on phones). Inspect the raw trans
 Rasterizer regression test: `node studio/reference/texture-bake.test.mjs`.
 
 
-### Reference Studio — Texture Projection / Reconstruction v2
-
-Open Texture Projection as before, choose aligned photographs, and select **Bake & reconstruct** at 1K or 2K. The selected native MakeHuman skin is automatically loaded as a base; use another matching UV PNG or remove the base if desired. The original 4K option remains raw projection plus confidence only, to limit mobile memory.
-
-- **Source masks:** white = automatic classification, orange = skin, blue = fabric, green = hair, black = exclude. Paint over questionable source areas and rebake. Source masks are recovered locally for matching photo IDs and can be independently exported/imported. The automatic material guess uses color and approximate scalp anatomy, not a learned semantic segmentation model; dark skin, dark fabric, colored lighting, makeup and background can be misclassified. Use the photographic material map to verify.
-- **Surface reconstruction:** the baker preserves photographic observations, partitions conflicting observations by material, links UV islands along shared native mesh edges, and reconstructs nearby repetitive fabric in missing areas using bounded donor texture variation and same-material smoothing. It does not invent unique seams, prints or garment anatomy; material boundaries in unseen areas are inferred. Garment spans are only extended up to a bounded atlas-graph distance. Long hair painted over the body is excluded from combined projection; projected scalp hair is available separately. There is no replacement for Hair Studio geometry.
-- **Skin:** the separate underlying skin is based on the selected native UV, adjusted toward observed skin colors by region. Skin beneath clothing is inferred, not observed. Native differentiated pigment is retained where unobserved. The optional review overrides for lip and areola pigment apply to the underlying texture only; eye color and other decisions can be recorded as notes for Character Studio. Photographic illumination is not removed.
-- **Evidence:** Combined and underlying skin have separate evidence maps (red unresolved, green observed, blue reconstructed, gold inferred/base, purple manual color override). Source and reconstructed material maps distinguish unclassified, skin, fabric and hair. The raw confidence map describes projection quality rather than reconstruction provenance.
-- **Outputs:** choose a view, download its PNG, export a single ZIP with all layers, evidence maps, masks and the JSON review report, or install the combined result / underlying skin as a MakeHuman skin. Bakes are saved locally using matching photo IDs and recovered when opening the dialog again. A recovered bake may be older than current alignment, shape or review settings; use Bake & reconstruct to update it. Export a ZIP for portable backup.
-
-The native mesh, UV topology, pose and geometry fitting are unchanged. Test with `node studio/reference/texture-bake.test.mjs` and `node studio/reference/texture-reconstruct.test.mjs`.
-
-#### Material reconstruction v3
-
-- Garment completion uses body-part and height profiles from the photographed front/back fabric, with recorded visibility and arm/hand occlusion plus mesh-neighbor continuity. Weak or missing side evidence no longer defaults directly to skin where the garment is supported. Manual classifications retain priority.
-- Scalp reconstruction learns a hair palette from confident scalp observations and extends plausible hair over unobserved hair-bearing scalp. The separate underlying skin excludes projected hair and fabric.
-- Skin synthesis fits robust regional color corrections to the chosen base, smooths those corrections along the mesh, and selectively transfers photographed detail. Lighting reduction is adjustable (balanced by default); this is an approximation, not intrinsic albedo recovery.
-- An occlusion map distinguishes ordinary blockers and arm/hand occlusion; the underlying-skin preview now reports its own evidence percentages. Recovered v2 bakes need to be baked again for the new reconstruction. Try 1K first on mobile; 2K uses more memory. Raw projection still supports 4K.
-- All changes are texture-only: the slider fit, hair mesh and native UV topology remain untouched. The tests cover depth occlusion, cross-section garment completion, warm scalp hair and continuous skin synthesis with synthetic cases.
-
-#### Material reconstruction v4
-
-- Neutral, border-connected studio backdrops can be rejected before the classified bake. This is a conservative flood-fill heuristic, not person segmentation. Turn it off for nonstudio photos or if light material touches the background; manual masks override it. 4K raw-only projection remains unfiltered.
-- Distinct body-part depth blockers use a tighter tolerance. Strong opposing-view garment/skin profiles may repair inconsistent automatic side samples even at high projection confidence; explicit masks retain priority. Unclassified pixels no longer overwrite the reconstructed material with raw color.
-- Photographed hanging hair is separated from skin/fabric evidence. A rear-central scalp-color heuristic and explicit Hair masks identify the overlay; preserve photographed hair (default) composites its original color onto the combined texture, or remove it for separate Hair Studio geometry. The hair layer retains the identified overlay either way. This does not recreate ponytail volume or independent animation.
-- The diagnostic map and report show rejected backdrop and hanging hair coverage. Rebake older results to apply these options. Synthetic regression tests cover backdrop connectivity, strongly conflicting side pixels, and hair-overlay preservation.
+The classic photographic projection is restored on the main branch. The experimental material reconstruction v4 remains available in the `texture-reconstruction-v4` branch. Use independently aligned references and a side T-pose to avoid arm occlusions; no material synthesis is applied.
