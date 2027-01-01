@@ -152,7 +152,7 @@ export async function inspectMaterialFiles(files,{onRecord}={}){
  if(!paths.length)errors.push('No .mhmat files found. Select a material and its referenced images, or a ZIP.');
  return {records,errors};
 }
-function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
+function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',hasReferenceShape:!!r.referenceShape,category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
 export class AssetLibrary{
  constructor(){this.records=new Map();this.db=null;}
  async open(){
