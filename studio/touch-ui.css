@@ -1,0 +1,43 @@
+
+/* App chrome behaves like a native editor, not a selectable document.
+   manipulation allows page pinch/scroll but removes double-tap zoom.
+   The individual 3D/photo canvases retain their existing touch-action:none. */
+html, body {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body, button, a, summary, label, dialog,
+[role="button"], [role="tab"], [role="menuitem"] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+button, a, summary, label, select, dialog,
+[role="button"], [role="tab"], [role="menuitem"] {
+  touch-action: manipulation;
+}
+
+/* Text entry and deliberately copyable output retain ordinary selection,
+   clipboard menus, keyboard navigation and long-press behavior. */
+:is(input:not([type]), input[type="text"], input[type="search"],
+    input[type="number"], input[type="email"], input[type="password"],
+    input[type="url"], input[type="tel"], input[type="date"],
+    input[type="time"], textarea, [contenteditable]:not([contenteditable="false"]),
+    pre, code, [data-selectable], .selectable) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* WebKit auto-zooms the page when a focused form field's computed font
+   size is below 16px. Keep desktop density; only enlarge touch fields.
+   Native sliders, checkboxes, buttons, and canvas gestures are unchanged. */
+@media (any-pointer: coarse) {
+  :is(input:not([type]), input[type="text"], input[type="search"],
+      input[type="number"], input[type="email"], input[type="password"],
+      input[type="url"], input[type="tel"], input[type="date"],
+      input[type="time"], textarea, select, [contenteditable]:not([contenteditable="false"])) {
+    font-size: max(16px, 1em) !important;
+  }
+}

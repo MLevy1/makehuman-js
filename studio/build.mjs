@@ -31,7 +31,8 @@ await build({entryPoints:[join(dir,'app-source.js')],bundle:true,format:'esm',ta
 // combined with the HTML from a newer deployment. Data paths stay stable.
 const appName='app-'+hash(await readFile(join(dist,'app.js')))+'.js';
 await rename(join(dist,'app.js'),join(dist,appName));
-const style=await readFile(join(dir,'studio.css'));
+const touchStyle=await readFile(join(dir,'touch-ui.css'));
+const style=Buffer.concat([await readFile(join(dir,'studio.css')),touchStyle]);
 const styleName='studio-'+hash(style)+'.css';
 await writeFile(join(dist,styleName),style);
 const html=await readFile(join(dir,'index.html'),'utf8');
@@ -40,7 +41,7 @@ const refDir=join(dist,'reference');await mkdir(refDir,{recursive:true});
 await build({entryPoints:[join(dir,'reference','reference-source.js')],bundle:true,format:'esm',target:'safari15',outfile:join(refDir,'reference.js'),nodePaths:[modules],minify:true});
 const refName='reference-'+hash(await readFile(join(refDir,'reference.js')))+'.js';
 await rename(join(refDir,'reference.js'),join(refDir,refName));
-const refStyle=await readFile(join(dir,'reference','reference.css'));const refStyleName='reference-'+hash(refStyle)+'.css';
+const refStyle=Buffer.concat([await readFile(join(dir,'reference','reference.css')),touchStyle]);const refStyleName='reference-'+hash(refStyle)+'.css';
 await writeFile(join(refDir,refStyleName),refStyle);
 const refHTML=await readFile(join(dir,'reference','index.html'),'utf8');
 await writeFile(join(refDir,'index.html'),refHTML.replace('./reference.js','./'+refName).replace('./reference.css','./'+refStyleName));
