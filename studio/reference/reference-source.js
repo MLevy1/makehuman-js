@@ -1,4 +1,5 @@
-import {captureProjectionMesh} from '../projection-mesh.mjs';
+import {captureProjectionMesh,correctionForMesh} from '../projection-mesh.mjs';
+import {facialMarks,fitFaceLandmarks,checkFaceEdges} from './face-landmark-fit.mjs';
 import {zipSync,unzipSync} from 'fflate';
 import {pipelineStages,manualStages,isPipelineStage,restoreStage,nextStage} from './reconstruction-workflow.mjs';
 import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,normalizedAnchor,generationBrief} from './reference-pack.mjs';
@@ -48,7 +49,7 @@ const marks=[
  ['l-ear','Left ear center',[12018,12040,12022,12044,12039],'head'],
  ['r-ear','Right ear center',[5419,5441,5423,5445,5440],'head'],
  ['l-eye','Left eye center','eye.L____tail','head'],['r-eye','Right eye center','eye.R____tail','head'],
- ['chin','Chin',5296,'head'],
+ ['chin','Chin',5296,'head'],['mouth','Lip seam center',[474,493],'head'],
  ['l-nipple','Left nipple',[8450,8451,8452,8453,8454,8455,8456,8457,8458,8459,8460,8461,8462,8463,8464,8465],'spine02'],
  ['r-nipple','Right nipple',[1778,1779,1780,1781,1782,1783,1784,1785,1786,1787,1788,1789,1790,1791,1792,1793],'spine02'],
  ['navel','Navel',4121,'spine04'],['crotch','Crotch / inseam',4374,'root']
@@ -941,7 +942,7 @@ function renderLandmarks(panel,r){
  const count=make('p','note');count.id='fit-count';card.append(count);
  const select=make('select');select.setAttribute('aria-label','Landmark to mark');select.add(new Option('Choose landmark…',''));
  // Group landmarks by body region rather than showing dozens of buttons.
- const groups=[['Head & neck',k=>/crown|nose|chin|ear|eye|neck/.test(k)],['Shoulders & arms',k=>/shoulder|elbow|wrist/.test(k)],['Torso & pelvis',k=>/hip|navel|crotch|nipple|chest|waist|sternum/.test(k)],['Legs & feet',k=>/knee|ankle|heel|toe/.test(k)],['Other landmarks',()=>true]];
+ const groups=[['Head & neck',k=>/crown|nose|chin|ear|eye|neck|mouth/.test(k)],['Shoulders & arms',k=>/shoulder|elbow|wrist/.test(k)],['Torso & pelvis',k=>/hip|navel|crotch|nipple|chest|waist|sternum/.test(k)],['Legs & feet',k=>/knee|ankle|heel|toe/.test(k)],['Other landmarks',()=>true]];
  const added=new Set();for(const [label,matches] of groups){const options=document.createElement('optgroup');options.label=label;for(const [key,name] of marks)if(!added.has(key)&&matches(key)){options.append(new Option((r.marks[key]?'✓ ':'')+name,key));added.add(key);}if(options.children.length)select.append(options);}
  const choose=key=>{if(!key)return;lastLandmark[r.key]=key;r.stage=key;setLayout(r.key);updateView(r);renderPanel();collapseForMark();queue();};
  const selected=marks.some(([k])=>k===r.stage)?r.stage:lastLandmark[r.key]||'';select.value=selected;
@@ -1027,10 +1028,10 @@ function modifierSlider(parent,{mod,label}){
  input.oninput=()=>{out.textContent=Number(input.value).toFixed(2);apply(Number(input.value));};reset.onclick=()=>{apply(m.defaultValue,true);};
 }
 // Geometry fit is a dry run until the user explicitly accepts the proposal.
-let autoShapeProposal=null,autoShapeUndo=null,autoShapeReport='',directFitReport='';
+let autoShapeProposal=null,autoShapeUndo=null,autoShapeReport='',directFitReport='',faceFitUndo=null,faceFitReport='';
 const directFitActive=()=>!!human?.targets?.experimentalDirectFit;
 function setDirectFit(fit){human.targets.experimentalDirectFit=normalizeDirectFit(fit);refreshFitMesh();}
-function clearDirectFit(){if(busy||sharedLocks.shape)return;setDirectFit(null);directFitReport='Direct fit removed · original modifier shape restored.';dirtyMesh=true;flush();renderPanel();scheduleRecovery();status(directFitReport);}
+function clearDirectFit(){if(busy||sharedLocks.shape)return;faceFitUndo=null;faceFitReport='';setDirectFit(null);directFitReport='Direct fit removed · original modifier shape restored.';dirtyMesh=true;flush();renderPanel();scheduleRecovery();status(directFitReport);}
 function registerProfileCameras(entries,ctx){
  const estimate=sideRegistration(entries.filter(e=>['side','right'].includes(e.key)).map(e=>({...e,model:autoModelMask(refs[e.key],ctx,W,H),dx:refs[e.key].camera.dx,locked:locked(refs[e.key],'camera')})),W,H);
  const details=[];
@@ -1052,7 +1053,7 @@ async function alignSideViews(){
 }
 function renderDirectFit(panel){
  const part=make('section','fit-workflow');
- part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Fine face, arms, fingers, hair and hidden surfaces are not reconstructed.'));
+ part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Fine face is fitted next when front and side facial marks are available. Arms, fingers, hair and hidden surfaces are not reconstructed.'));
  button(part,'Align side views',alignSideViews).disabled=busy||!['side','right'].some(k=>levelReference(refs[k])&&!locked(refs[k],'camera'));
  button(part,directFitActive()?'Recalculate direct fit':'Fit geometry directly',runDirectFit,'primary').disabled=busy||!!autoShapeProposal||sharedLocks.shape||sharedLocks.scale||!['front','back','side','right'].some(k=>refs[k].img);
  if(directFitActive()){
@@ -1060,8 +1061,90 @@ function renderDirectFit(panel){
   button(part,'Remove direct fit / compare original',clearDirectFit).disabled=sharedLocks.shape;
  }
  if(directFitReport)part.append(make('p','note',directFitReport));
+ const face=make('section','fit-workflow');
+ face.append(make('h3','','Direct facial alignment'),make('p','note','After body fit and camera alignment, mark the eye centers, nose tip, lip seam center, chin and visible ears on front and side photos. The fit moves the native face and eye helpers directly, not the sliders. Unmarked features are interpolated; this is not automatic facial recognition.'));
+ const levels=['front','side','right'].filter(k=>levelReference(refs[k]));
+ const counts=levels.map(k=>titles[k]+': '+facialMarks.filter(m=>refs[k].marks[m]).length+' marked');
+ if(counts.length)face.append(make('p','note',counts.join(' · ')));
+ button(face,'Mark facial points',()=>setCameraMode('landmarks')).disabled=busy||!refs[active].img;
+ button(face,'Fit marked facial geometry',runMarkedFaceFit,'primary').disabled=busy||sharedLocks.shape||!!autoShapeProposal||!levels.includes('front')||!levels.some(k=>k!=='front');
+ if(faceFitReport)face.append(make('p','note',faceFitReport));
+ if(faceFitUndo&&sameFaceFit(faceFitUndo.applied))button(face,'Undo facial fit',()=>{if(busy||sharedLocks.shape)return;setDirectFit(faceFitUndo.previous);faceFitUndo=null;faceFitReport='Facial correction undone.';dirtyMesh=true;flush();scheduleRecovery();renderPanel();status(faceFitReport);});
+ part.append(face);
  if(sharedLocks.scale||sharedLocks.shape)part.append(make('p','note','Unlock Scale and Shape in Advanced tools to run the experiment.'));
  panel.append(part);
+}
+const sameFaceFit=fit=>JSON.stringify(human?.targets?.experimentalDirectFit||null)===JSON.stringify(fit);
+function markedFaceViews(){
+ const keys=['front','side','right'].filter(k=>levelReference(refs[k]));
+ const frame=cameraFrame(),views=[],rejected=[];
+ for(const key of keys){
+  const r=refs[key],posed=referencePoints(r);
+  // A rigid placement translation is harmless. Reject a turned/tilted head:
+  // screen-space deltas are then not neutral-space axis measurements.
+  const n=landmarkPoint(297),p=posed.nose;
+  if(!n||!p){rejected.push(key+' head unavailable');continue;}
+  const drift=facialMarks.filter(k=>posed[k]).map(k=>{
+   const def=marks.find(m=>m[0]===k),q=landmarkPoint(def[2]),v=posed[k];
+   return q?Math.hypot(...v.map((x,i)=>x-p[i]-(q[i]-n[i]))):Infinity;
+  });
+  if(drift.some(d=>d>.045)){rejected.push(key+' head pose is not neutral');continue;}
+  const targets=fitPhotoMarks(r,W,H);
+  const visible=facialMarks.filter(k=>targets[k]&&posed[k]&&!(key==='side'&&/^r-(eye|ear)$/.test(k))&&!(key==='right'&&/^l-(eye|ear)$/.test(k)));
+  if(visible.length<3)continue;
+  views.push({key,targets,visible,scale:frame.ppm*(r.camera.zoom||1),basis:basis(key,r.camera)});
+ }
+ return {views,rejected};
+}
+async function runMarkedFaceFit(){
+ if(busy||sharedLocks.shape||autoShapeProposal)return;flush();
+ const previous=human.targets.experimentalDirectFit||null;
+ setBusy(true);status('Fitting marked face in native mesh…');await new Promise(r=>setTimeout(r,25));
+ try{
+  const {views,rejected}=markedFaceViews();
+  if(!views.some(v=>v.key==='front')||!views.some(v=>v.key!=='front'))throw Error('Use the aligned front and at least one side with visible facial marks. '+rejected.join('; '));
+  const geometry=human.mesh.geometry,vertices=geometry.vertices.map(v=>[v.x,v.y,v.z]),frame=cameraFrame();
+  const anchors=Object.fromEntries(facialMarks.map(k=>{const mark=marks.find(m=>m[0]===k),p=landmarkPoint(mark[2]);return [k,p?[p[0],p[1]+frame.midY,p[2]]:null];}));
+  const observations=[];
+  for(const v of views){
+   const points=fitScreenPoints(refs[v.key],W,H);
+   for(const key of v.visible){
+    const t=v.targets[key],p=points[key];if(!p)continue;
+    for(const [dir,delta] of [[v.basis.right,(t.x-p.x)/v.scale],[v.basis.up,-(t.y-p.y)/v.scale]]){
+     const axis=dir.findIndex(x=>Math.abs(x)>.995);if(axis>=0)observations.push({key,axis,delta:delta*dir[axis]});
+    }
+   }
+  }
+  const height=bounds.maxY-bounds.minY,fit=fitFaceLandmarks(vertices,anchors,observations,{fadeStart:bounds.minY+height*.817,fadeEnd:bounds.minY+height*.856,radius:height*.12});
+  // Only accepted axes are evaluated, to avoid rewarding contradictory marks.
+  const accepted=new Set(fit.accepted.map(a=>a.key+'/'+a.axis));
+  const errors=()=>{
+   const out={};for(const v of views){const points=fitScreenPoints(refs[v.key],W,H),values=[];
+    for(const key of v.visible){const p=points[key],t=v.targets[key];if(!p)continue;
+     const x=v.basis.right.findIndex(q=>Math.abs(q)>.995),y=v.basis.up.findIndex(q=>Math.abs(q)>.995);
+     if(accepted.has(key+'/'+x))values.push((t.x-p.x)**2);
+     if(accepted.has(key+'/'+y))values.push((t.y-p.y)**2);
+    }if(values.length)out[v.key]={sum:values.reduce((a,b)=>a+b,0),count:values.length,rms:Math.sqrt(values.reduce((a,b)=>a+b,0)/values.length)};
+   }return out;
+  };
+  const rms=e=>Math.sqrt(Object.values(e).reduce((s,v)=>s+v.sum,0)/Math.max(1,Object.values(e).reduce((s,v)=>s+v.count,0)));
+  const before=errors(),beforeRms=rms(before),faces=nativeFaces(human.mesh);
+  let best=null,bestRms=beforeRms,bestStrength=0;
+  for(const strength of [1,.75,.5]){
+   const edge=checkFaceEdges(vertices,faces,fit.offsets,strength);if(!edge.ok)continue;
+   setDirectFit(previous);
+   const snapshot=captureProjectionMesh({faces:human.mesh.geometry.faces,vertices:vertices.map((v,i)=>({x:v[0]+fit.offsets[i][0]*strength,y:v[1]+fit.offsets[i][1]*strength,z:v[2]+fit.offsets[i][2]*strength}))});
+   const candidate=correctionForMesh(human.mesh.geometry,snapshot,previous);setDirectFit(candidate);
+   const after=errors(),score=rms(after);
+   if(Number.isFinite(score)&&score<bestRms&&Object.keys(before).every(k=>after[k]&&after[k].rms<=before[k].rms+.5)){best=candidate;bestRms=score;bestStrength=strength;}
+   await new Promise(r=>setTimeout(r,0));
+  }
+  if(!best||bestRms>=beforeRms*.95||beforeRms-bestRms<.15)throw Error('No verified facial improvement; check marks and profile origin. Original geometry retained.');
+  setDirectFit(best);faceFitUndo={previous,applied:human.targets.experimentalDirectFit};
+  faceFitReport='Facial geometry applied · '+fit.accepted.length+' supported landmark axes · projected RMS '+beforeRms.toFixed(1)+' → '+bestRms.toFixed(1)+' px · up to '+(fit.max*10*bestStrength).toFixed(1)+' cm maximum movement. '+[...rejected,...fit.rejected].join('; ')+' Rebake the texture before transfer.';
+  dirtyMesh=true;flush();status(faceFitReport);
+ }catch(e){setDirectFit(previous);dirtyMesh=true;flush();faceFitReport='Facial fit stopped: '+e.message;status(faceFitReport);console.error(e);}
+ finally{setBusy(false);scheduleRecovery();renderPanel();}
 }
 async function runDirectFit(){
  if(busy||sharedLocks.shape||sharedLocks.scale||autoShapeProposal)return;
@@ -1072,7 +1155,7 @@ async function runDirectFit(){
  const eligible=heightKeys.filter(k=>levelReference(refs[k]));
  if(!eligible.length){status('Direct fit needs a level, height-calibrated orthographic overlay without large camera offsets. Use the imported calibration or reset the camera first.');return;}
  setBusy(true);status('Calibrating direct geometry…');await new Promise(r=>setTimeout(r,30));
- const c=make('canvas');c.width=W;c.height=H;const ctx=c.getContext('2d',{willReadFrequently:true});
+ let bodyFitSucceeded=false;const c=make('canvas');c.width=W;c.height=H;const ctx=c.getContext('2d',{willReadFrequently:true});
  try{
   setDirectFit(null);const baseline=snapshotVertices(human.mesh.geometry.vertices,body),minY=bounds.minY,maxY=bounds.maxY,scale=targetHeight/((maxY-minY)*10);
   if(scale<.55||scale>1.8)throw Error('Reference height is outside the safe experimental range');
@@ -1094,13 +1177,14 @@ async function runDirectFit(){
   let best=heightFit,bestError=alignedError;
   for(const fit of candidates){setDirectFit(fit);const error=contourMetric(sample(),W,H);if(error!==null&&(bestError===null||error<bestError-.0005)){best=fit;bestError=error;}await new Promise(r=>setTimeout(r,0));}
   if(bestError===null||baseError===null||bestError>=baseError-.001)throw Error('No validated broad silhouette improvement; original geometry retained.');
-  setDirectFit(best);
+  setDirectFit(best);faceFitUndo=null;faceFitReport='';
   const motion=meshDisplacement(baseline,human.mesh.geometry.vertices,body),supported=evidence.regions.filter(e=>e.verified),uncertain=evidence.regions.filter(e=>!e.verified).map(e=>e.region+' '+e.axis);
   if(!motion.moved)throw Error('No measurable direct vertex movement');
   directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Not inferred: '+(uncertain.join(', ')||'none')+'. '+evidence.rejected.join('; ')+' '+registration;
-  dirtyMesh=true;flush();status(directFitReport);
+  dirtyMesh=true;flush();status(directFitReport);bodyFitSucceeded=true;
  }catch(e){setDirectFit(previous);dirtyMesh=true;flush();directFitReport='Direct fit stopped: '+e.message+' Any validated side-camera alignment is retained.';status(directFitReport);console.error(e);}
  finally{c.width=c.height=1;setBusy(false);scheduleRecovery();}
+ if(bodyFitSucceeded&&facialMarks.filter(k=>refs.front.marks[k]).length>=4&&['side','right'].some(k=>levelReference(refs[k])&&facialMarks.filter(m=>refs[k].marks[m]).length>=3))await runMarkedFaceFit();
 }
 
 const fitShapeSignature=()=>JSON.stringify([Object.fromEntries(Object.entries(characterData().modifiers).map(([k,v])=>[k,Number.isFinite(v)?Math.round(v*1e5)/1e5:v])),linked,targetHeight,sharedLocks,lockedHeight,Object.values(refs).map(r=>[r.photoId,r.name,r.head,r.floor,r.dx,r.dy,r.zoom,r.angle,r.flip,r.camera,r.pose,r.placement,r.marks])]);
@@ -1355,7 +1439,7 @@ async function importReferenceSet(files,fallbackPreset){
   for(const key of keys){
    const metadata=manifest.views[key],pic=await workingReferencePhoto(entries[metadata.file],imageType(metadata.file),metadata);
    const {file,name,headNormalized,floorNormalized,marksNormalized,...saved}=metadata;
-   views[key]={...saved,...pic,name:typeof name==='string'?name:file.split('/').pop(),photoId:newPhotoIdentity(),locks:null,previousPose:null,previousCamera:null,previousPlacement:null,dragMode:false,stage:null,draftHead:null,pose:saved.pose||encodePose(poseRig,pose)};
+   views[key]={...saved,...pic,name:typeof name==='string'?name:file.split('/').pop(),photoId:newPhotoIdentity(),locks:metadata.lockCameraOrigin===true?{camera:true}:null,previousPose:null,previousCamera:null,previousPlacement:null,dragMode:false,stage:null,draftHead:null,pose:saved.pose||encodePose(poseRig,pose)};
   }
   const prepared=await prepareViews({views});
   if(Number.isFinite(manifest.heightCm)&&!sharedLocks.scale){targetHeight=manifest.heightCm;$('height').value=targetHeight;calcBounds();}
@@ -1580,7 +1664,7 @@ async function newWorkspace(){
   for(const r of Object.values(refs)){if(r.img)r.img.src='';Object.assign(r,newReferenceState(r.key),{depthSession:null,meshCacheKey:null,meshCache:null});}
   sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;
   targetHeight=170;$('height').value=targetHeight;skin=ALIGNED_SKIN;linked=true;
-  human.targets.experimentalDirectFit=null;directFitReport='';human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);dirtyMesh=true;
+  human.targets.experimentalDirectFit=null;directFitReport='';faceFitUndo=null;faceFitReport='';human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);dirtyMesh=true;
   autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';active='front';display='overlay';tab='references';cameraMode='setup';lastLandmark={};markerDiameter=30;fitMode='quick';filter='';
   inspectorKey=null;inspectorDrag=null;inspectorHistory=[];inspectorAxis='world';inspectorChanged=false;
   $('opacity').value=55;$('guides').checked=true;$('joint-controls').open=false;
@@ -1641,7 +1725,7 @@ function applyCharacter(shape,flushNow=true){
  return entries.length;
 }
 async function restoreWorkspace(data,prepared){
- autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';directFitReport='';const settings=data.settings||{};sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;targetHeight=finite(settings.targetHeight,170,100,230);$('height').value=targetHeight;
+ autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';directFitReport='';faceFitUndo=null;faceFitReport='';const settings=data.settings||{};sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;targetHeight=finite(settings.targetHeight,170,100,230);$('height').value=targetHeight;
  applyCharacter(data.character);
  sharedLocks=normalizeLocks(settings.sharedLocks,sharedLockKeys);if(sharedLocks.scale){lockedHeight=Number.isFinite(settings.lockedHeight)?settings.lockedHeight:measurements.height;lastScaleShape=characterData();}
  for(const key of viewKeys){const v=prepared[key];Object.assign(refs[key],v,{pose:decodePose(poseRig,v.pose),previousPose:v.previousPose?decodePose(poseRig,v.previousPose):null});if(refs[key].locks.pose)refs[key].dragMode=false;}
