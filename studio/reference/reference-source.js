@@ -1,3 +1,4 @@
+import {limbKey,armEvidence,fitSharedPose,planarRegistration,sharedAxisDelta,armFrame,legEvidence} from './anatomy-fit.mjs';
 import {captureProjectionMesh,correctionForMesh,decodeMeshValues} from '../projection-mesh.mjs';
 import {smoothCorrections} from './smooth-correction.mjs';
 import {pickSurface,neutralDelta,sculptOffsets} from './shared-sculpt.mjs';
@@ -45,6 +46,8 @@ const marks=[
  ['l-shoulder','Left shoulder','upperarm01.L____head'],['r-shoulder','Right shoulder','upperarm01.R____head'],
  ['l-elbow','Left elbow','lowerarm01.L____head'],['r-elbow','Right elbow','lowerarm01.R____head'],
  ['l-wrist','Left wrist','wrist.L____head'],['r-wrist','Right wrist','wrist.R____head'],
+ ['l-palm','Left middle knuckle','finger3-1.L____head','wrist.L'],['r-palm','Right middle knuckle','finger3-1.R____head','wrist.R'],
+ ['l-tip','Left middle fingertip','finger3-3.L____tail','finger3-3.L'],['r-tip','Right middle fingertip','finger3-3.R____tail','finger3-3.R'],
  ['l-hip','Left hip','upperleg01.L____head'],['r-hip','Right hip','upperleg01.R____head'],
  ['l-knee','Left knee','lowerleg01.L____head'],['r-knee','Right knee','lowerleg01.R____head'],
  ['l-ankle','Left ankle','foot.L____head'],['r-ankle','Right ankle','foot.R____head'],
@@ -69,7 +72,7 @@ let human,scene,renderer,camera,perspectiveCamera,body=[],bounds,measurements={}
 let recoveryDB=null,recoveryEnabled=true,restoring=true,recoveryTimer=null,recoveryWriting=null,recoveryDirty=false,recoveryFirst=0,recoveryRevision=0,recoveryPhotoKeys=null,recoveryJournalPending=false,contextLost=false,meshRevision=0,lastFrame=0,lastResidual=0;
 let expanded=false,dockOpen=true,focusMode='split',dockFocus='split',previousLayout='all',markerDiameter=30,poseRig=null;
 let sharedLocks=normalizeLocks(null,sharedLockKeys),lockedHeight=null,lastScaleShape=null;
-const newReferenceState=key=>({key,topWristStep:false,locks:normalizeLocks(null,viewLockKeys),img:null,photo:null,photoId:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},contours:[],showContours:true,contourSelection:null,sceneMarks:{},ground:defaultGround(),stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,showMarkers:true,fitResult:null,previousCamera:null,placement:defaultPlacement(),previousPlacement:null,pose:[],previousPose:null,poseSymmetry:false,anatomical:true,dragMode:false,drag:null,jointKey:''});
+const newReferenceState=key=>({key,roughAnatomyRegistration:false,topWristStep:false,locks:normalizeLocks(null,viewLockKeys),img:null,photo:null,photoId:null,name:'',head:null,floor:null,draftHead:null,dx:0,dy:0,zoom:1,angle:0,flip:false,marks:{},contours:[],showContours:true,contourSelection:null,sceneMarks:{},ground:defaultGround(),stage:null,camera:defaultCamera(),viewport:defaultViewport(),includeCrown:true,fitScale:true,showMarkers:true,fitResult:null,previousCamera:null,placement:defaultPlacement(),previousPlacement:null,pose:[],previousPose:null,poseSymmetry:false,anatomical:true,dragMode:false,drag:null,jointKey:''});
 const refs=Object.fromEntries(Object.keys(titles).map(key=>[key,newReferenceState(key)]));
 const locked=(r,key)=>isLocked(sharedLocks,r?.locks,key);
 const replaceAllowed=r=>canReplacePhoto(r.locks);
@@ -998,6 +1001,7 @@ function renderCalibration(panel){
   const topCard=make('div','card');topCard.append(make('strong','',r.key==='top'?'Overhead registration':'Underside registration'),make('p','note',(r.key==='top'?'True overhead camera: nose points toward the bottom of the photo.':'True underside camera: toes and nose point toward the top of the photo, palms and sole surfaces face the camera.')+' Height calibration does not apply. Mark each wrist to align rotation, scale and position without changing the character.'));
   button(topCard,r.topWristStep?'Restart wrist alignment':'Align by two wrists',()=>startCal(r),'primary').disabled=locked(r,'photo')||locked(r,'camera');
   if(r.topWristStep)button(topCard,'Cancel wrist alignment',()=>{cancelHeight(r);renderPanel();queue();});
+  button(topCard,'Mark additional depth points',()=>setCameraMode('landmarks'));
   button(topCard,'Manual camera & framing',()=>setCameraMode('setup'));
   button(topCard,'Remove photo',()=>{if(confirm('Remove '+titles[r.key]+' reference?'))clearRef(r);}).disabled=!replaceAllowed(r);panel.append(topCard);
   if(!locked(r,'photo')){
@@ -1110,7 +1114,7 @@ function renderLandmarks(panel,r){
  const count=make('p','note');count.id='fit-count';card.append(count);
  const select=make('select');select.setAttribute('aria-label','Landmark to mark');select.add(new Option('Choose landmark…',''));
  // Group landmarks by body region rather than showing dozens of buttons.
- const groups=[['Head & neck',k=>/crown|nose|chin|ear|eye|neck|mouth/.test(k)],['Shoulders & arms',k=>/shoulder|elbow|wrist/.test(k)],['Torso & pelvis',k=>/hip|navel|crotch|nipple|chest|waist|sternum/.test(k)],['Legs & feet',k=>/knee|ankle|heel|toe/.test(k)],['Other landmarks',()=>true]];
+ const groups=[['Head & neck',k=>/crown|nose|chin|ear|eye|neck|mouth/.test(k)],['Shoulders & arms',k=>/shoulder|elbow|wrist|palm|tip/.test(k)],['Torso & pelvis',k=>/hip|navel|crotch|nipple|chest|waist|sternum/.test(k)],['Legs & feet',k=>/knee|ankle|heel|toe/.test(k)],['Other landmarks',()=>true]];
  const added=new Set();for(const [label,matches] of groups){const options=document.createElement('optgroup');options.label=label;for(const [key,name] of marks)if(!added.has(key)&&matches(key)){options.append(new Option((r.marks[key]?'✓ ':'')+name,key));added.add(key);}if(options.children.length)select.append(options);}
  const choose=key=>{if(!key)return;lastLandmark[r.key]=key;r.stage=key;setLayout(r.key);updateView(r);renderPanel();collapseForMark();queue();};
  const selected=marks.some(([k])=>k===r.stage)?r.stage:lastLandmark[r.key]||'';select.value=selected;
@@ -1197,6 +1201,7 @@ function modifierSlider(parent,{mod,label}){
 }
 // Geometry fit is a dry run until the user explicitly accepts the proposal.
 let autoShapeProposal=null,autoShapeUndo=null,autoShapeReport='',directFitReport='',faceFitUndo=null,faceFitReport='';
+let anatomyReport='',anatomyUndo=null,clothedFit=true;
 const directFitActive=()=>!!human?.targets?.experimentalDirectFit;
 function setDirectFit(fit){human.targets.experimentalDirectFit=normalizeDirectFit(fit);refreshFitMesh();}
 function clearDirectFit(){if(busy||sharedLocks.shape)return;clearFineHistory();faceFitUndo=null;faceFitReport='';setDirectFit(null);directFitReport='Direct fit removed · original modifier shape restored.';dirtyMesh=true;flush();renderPanel();scheduleRecovery();status(directFitReport);}
@@ -1219,12 +1224,181 @@ async function alignSideViews(){
  }catch(e){directFitReport='Profile alignment: '+e.message;status(directFitReport);}
  finally{c.width=c.height=1;setBusy(false);scheduleRecovery();}
 }
+// Stage separate from broad fit: never clear existing direct deformation.
+const anatomySignature=()=>JSON.stringify([fitShapeSignature(),human.targets.experimentalDirectFit||null]);
+function anatomySnapshot(){return {fit:human.targets.experimentalDirectFit||null,views:Object.fromEntries(Object.values(refs).filter(r=>r.img).map(r=>[r.key,{camera:{...r.camera},pose:r.pose.slice(),rough:!!r.roughAnatomyRegistration}]))};}
+function restoreAnatomy(snapshot){
+ setDirectFit(snapshot.fit);
+ for(const [key,v] of Object.entries(snapshot.views)){const r=refs[key];r.camera={...v.camera};r.pose=v.pose.slice();r.roughAnatomyRegistration=v.rough;r.fitResult=null;r.meshCacheKey=null;updateView(r);}
+ dirtyMesh=true;flush();
+}
+function anatomyProject(v,pose){
+ const r=refs[v.key],points=posedPoints(poseRig,pose,r.placement,neutralFloor()),frame=cameraFrame();
+ return Object.fromEntries(Object.entries(points).filter(([,p])=>p).map(([key,p])=>[key,projectPoint(p,r.key,r.camera,frame)]));
+}
+const nominalAnatomy=r=>r.img&&r.camera.projection!=='perspective'&&Math.abs(r.camera.yaw||0)<3&&Math.abs(r.camera.pitch||0)<3&&Math.abs(r.camera.roll||0)<11;
+function anatomyMarks(r){
+ const points=fitPhotoMarks(r,W,H),profile=r.key==='side'||r.key==='right';
+ return Object.entries(points).filter(([key])=>limbKey(key)&&(!profile||key.startsWith(r.key==='side'?'l-':'r-'))).map(([key,photo])=>({key,photo,weight:1,estimated:false}));
+}
+// Read unclipped reference silhouettes at working resolution, then map
+// their span back into the shared canvas. This does not use mesh dimensions.
+function photoArmFrame(r,ctx){
+ if(!r.img||Math.abs(r.angle||0)>1||r.flip)return null;
+ const scale=Math.min(W/r.img.width,H/r.img.height),x=(W-r.img.width*scale)/2,y=(H-r.img.height*scale)/2;
+ ctx.clearRect(0,0,W,H);ctx.drawImage(r.img,x,y,r.img.width*scale,r.img.height*scale);
+ const mask=foregroundMask(ctx.getImageData(0,0,W,H).data,W,H,{vertical:verticalReference(r.key)}),a=armFrame(mask,W,H);
+ if(!a)return null;const t=transform(r),p=toCanvas({x:(a.x-x)/scale,y:(a.y-y)/scale},t);
+ return {...p,span:a.span*t.s/scale};
+}
+async function registerVerticalViews(){
+ if(busy)return;flush();const previous=anatomySnapshot(),c=make('canvas');c.width=W;c.height=H;
+ setBusy(true);try{
+  const ctx=c.getContext('2d',{willReadFrequently:true}),notes=[],frame=cameraFrame();
+  const front=['front','back'].filter(k=>levelReference(refs[k])).map(k=>photoArmFrame(refs[k],ctx)).filter(Boolean);
+  const span=front.length&&front.reduce((s,a)=>s+a.span,0)/front.length;
+  for(const r of [refs.top,refs.bottom].filter(nominalAnatomy)){
+   if(locked(r,'camera')){notes.push(titles[r.key]+': locked; unlock Camera in Advanced tools to re-register.');continue;}
+   const marks=fitPhotoMarks(r,W,H),points=referencePoints(r);
+   const pairs=Object.entries(marks).filter(([k])=>points[k]&&/wrist|heel|toe|nose/.test(k)).map(([key,photo])=>({key,photo,point:points[key]}));
+   const exact=planarRegistration(pairs,frame,r.camera,(p,c)=>projectPoint(p,r.key,c,frame));
+   if(exact){r.camera=exact.camera;r.roughAnatomyRegistration=false;notes.push(titles[r.key]+': landmark registration '+exact.rms.toFixed(1)+' px');}
+   else{
+    const a=photoArmFrame(r,ctx),lw=points['l-wrist'],rw=points['r-wrist'];
+    if(!span||!a||!lw||!rw||front.some(f=>Math.abs(f.span-span)>span*.035)){notes.push(titles[r.key]+': no consistent uncropped arm span; mark wrists and nose/heel.');continue;}
+    const zoom=a.span/span,cam={...r.camera,yaw:0,pitch:0,roll:0,zoom,dx:0,dy:0};
+    if(zoom<.1||zoom>12){notes.push(titles[r.key]+': unsupported scale');continue;}
+    const p=projectPoint(lw,r.key,cam,frame),q=projectPoint(rw,r.key,cam,frame);
+    cam.dx=a.x-(p.x+q.x)/2;cam.dy=a.y-(p.y+q.y)/2;
+    r.camera=cam;r.roughAnatomyRegistration=true;notes.push(titles[r.key]+': rough framing from calibrated arm span; depth origin estimated, verify with a third landmark.');
+   }
+   r.meshCacheKey=null;r.fitResult=null;updateView(r);
+  }
+  anatomyReport=notes.join(' · ')||'No vertical reference loaded.';dirtyMesh=true;flush();anatomyUndo={previous,signature:anatomySignature()};status(anatomyReport);
+ }catch(e){restoreAnatomy(previous);anatomyReport=e.message;status(anatomyReport);}
+ finally{c.width=c.height=1;setBusy(false);scheduleRecovery();renderPanel();}
+}
+async function runAnatomyFit(){
+ if(busy||sharedLocks.shape||autoShapeProposal)return;
+ flush();const previous=anatomySnapshot(),notes=[],views=[],frame=cameraFrame();
+ setBusy(true);status('Checking calibration and shared limb evidence…');await new Promise(r=>setTimeout(r,30));
+ const c=make('canvas');c.width=W;c.height=H;const ctx=c.getContext('2d',{willReadFrequently:true});
+ try{
+  const present=Object.values(refs).filter(nominalAnatomy);
+  const anchor=present.find(r=>r.key==='front')||present.find(r=>r.key==='back');
+  if(!anchor)throw Error('A level front or back T-pose reference is needed.');
+  const pose0=zeroPose(poseRig).map((_,i)=>anchor.pose[i]||0);
+  const samePose=(a,b)=>pose0.every((_,i)=>Math.abs((a[i]||0)-(b[i]||0))<.1);
+  // Registration uses the same reference pose, not a separately fitted pose in each camera.
+  for(const r of present.filter(r=>verticalReference(r.key)&&samePose(r.pose,pose0))){
+   const marks=fitPhotoMarks(r,W,H),points=referencePoints(r);
+   const pairs=Object.entries(marks).filter(([k])=>points[k]&&(/wrist|heel|toe|nose/.test(k))).map(([key,photo])=>({key,photo,point:points[key]}));
+   if(locked(r,'camera')){notes.push(titles[r.key]+' camera locked (retained)');continue;}
+   const fit=planarRegistration(pairs,frame,r.camera,(p,c)=>projectPoint(p,r.key,c,frame));
+   if(fit){r.camera=fit.camera;r.roughAnatomyRegistration=false;r.meshCacheKey=null;notes.push(titles[r.key]+' registered · '+fit.rms.toFixed(1)+' px');}
+   else notes.push(titles[r.key]+' registration unverified: mark both wrists and a visible nose, heel or forefoot.');
+  }
+  for(const r of present){
+   if(!samePose(r.pose,pose0)){notes.push(titles[r.key]+' has a different pose; excluded (apply shared T-pose first)');continue;}
+   const points=anatomyProject(r,pose0),manual=anatomyMarks(r);
+   // Do not infer joints from the silhouette of a fore-shortened profile,
+   // or from an unregistered vertical image.
+   const vertical=verticalReference(r.key),registered=!vertical||locked(r,'camera')||r.roughAnatomyRegistration||notes.some(n=>n.startsWith(titles[r.key]+' registered'));
+   if(!registered)continue;
+   const photo=autoPhotoMask(r,ctx,W,H,true),model=photo&&autoModelMask(r,ctx,W,H);
+   const auto=[...(['front','back','top','bottom'].includes(r.key)?armEvidence(photo,model,W,H,points):[]),...(!vertical?legEvidence(photo,model,W,H,points,r.key):[])];
+   const observations=[...manual,...auto.filter(o=>!manual.some(m=>m.key===o.key))];
+   if(observations.length)views.push({key:r.key,observations,rough:vertical&&r.roughAnatomyRegistration&&!locked(r,'camera')});
+   else notes.push(titles[r.key]+' has no reliable limb evidence');
+  }
+  if(views.length<2)throw Error('Need usable limb evidence in at least two views; mark visible joints if the silhouette cannot be separated. '+notes.join(' · '));
+  const projected=(v,pose)=>anatomyProject(v,pose);
+  const poseBlocked=present.some(r=>locked(r,'pose')||!samePose(r.pose,pose0));
+  let poseResult=null;
+  if(!poseBlocked){
+   status('Fitting one common arm, leg and foot pose…');await new Promise(r=>setTimeout(r,0));
+   poseResult=fitSharedPose(pose0,poseRig.params,views,projected,{steps:[10,4,1.5],sweeps:2});
+   if(poseResult.accepted){
+    const safe=constrainPoseChange(poseRig,pose0,poseResult.pose,true);
+    // Constraint helper returns the accepted pose; check actual result before committing.
+    const candidate=Array.isArray(safe)?safe:safe?.pose;
+    if(candidate&&candidate.length===pose0.length){
+     const loss=p=>views.map(v=>{const pts=projected(v,p);return Math.sqrt(v.observations.reduce((sum,o)=>sum+(pts[o.key]?Math.hypot(o.yOnly?0:pts[o.key].x-o.photo.x,o.xOnly?0:pts[o.key].y-o.photo.y)**2:0),0)/v.observations.length);});
+     const a=loss(pose0),b=loss(candidate);
+     if(b.reduce((s,x)=>s+x,0)<a.reduce((s,x)=>s+x,0)*.95&&b.every((x,i)=>x<=a[i]+1.5)){
+      for(const r of present){r.pose=candidate.slice();r.meshCacheKey=null;r.fitResult=null;}
+      notes.push('Shared pose improved '+a.map((x,i)=>titles[views[i].key]+' '+x.toFixed(1)+' → '+b[i].toFixed(1)+' px').join(', '));
+     }else notes.push('Pose correction withheld by anatomical or per-view validation.');
+    }
+   }else notes.push('No validated shared pose improvement.');
+  }else notes.push('Pose locked or inconsistent; shared pose unchanged.');
+  // Solve length/position residuals after pose. Move a complete descendant
+  // chain in neutral space, blending the joint and preserving digits.
+  const stages=[['shoulder','arm',null],['elbow','forearm','shoulder'],['wrist','hand','elbow'],['hip','leg',null],['knee','shin','hip'],['ankle','foot','knee']];
+  const getErrors=()=>Object.fromEntries(views.map(v=>{const pts=fitScreenPoints(refs[v.key],W,H);return [v.key,Math.sqrt(v.observations.reduce((s,o)=>s+(pts[o.key]?Math.hypot(o.yOnly?0:pts[o.key].x-o.photo.x,o.xOnly?0:pts[o.key].y-o.photo.y)**2:0)*(o.weight||1),0)/v.observations.reduce((s,o)=>s+(o.weight||1),0))];}));
+  let moved=0;
+  status('Checking residual limb proportions and joint transitions…');await new Promise(r=>setTimeout(r,0));
+  for(const [name,type,parent] of stages)for(const side of ['l','r']){
+   const key=side+'-'+name,used=views.filter(v=>!v.rough&&v.observations.some(o=>o.key===key));
+   const planes=new Set(used.map(v=>verticalReference(v.key)?'vertical':v.key==='front'||v.key==='back'?'frontal':'profile'));
+   if(planes.size<2)continue;
+   const observations=[];
+   for(const v of used){
+    const r=refs[v.key],o=v.observations.find(o=>o.key===key),p=fitScreenPoints(r,W,H)[key],b=basis(r.key,r.camera),scale=cameraFrame().ppm*r.camera.zoom;
+    if(!p)continue;
+    // Inverse the parent rotation so a rest-space translation follows the
+    // limb's actual pose. Collect only sufficiently axis-aligned equations.
+    const local=parent?landmarkAxes(poseRig,r.pose,side+'-'+parent,r.placement):[[1,0,0],[0,1,0],[0,0,1]];
+    for(const [dir,d] of [...(o.yOnly?[]:[[b.right,(o.photo.x-p.x)/scale]]),...(o.xOnly?[]:[[b.up,-(o.photo.y-p.y)/scale]])]){
+     const row=local.map(a=>a.reduce((s,x,i)=>s+x*dir[i],0)),axis=row.findIndex(x=>Math.abs(x)>.985);
+     if(axis>=0)observations.push({axis,delta:d/row[axis]});
+    }
+   }
+   const {delta,supported}=sharedAxisDelta(observations);
+   if(supported.length<2||Math.hypot(...delta)<.035)continue;
+   const mesh=human.mesh,g=mesh.geometry,vertices=g.vertices.map(v=>[v.x,v.y,v.z]),faces=nativeFaces(mesh),beforeFit=human.targets.experimentalDirectFit||null;
+   const mask=partMask({vertices:g.vertices,faces,bones:mesh.skeleton.bones,skinIndices:g.skinIndices,skinWeights:g.skinWeights,jointGroups:human.metadata.joint_pos_idxs},type,side.toUpperCase(),1.5);
+   const before=getErrors(),beforeSum=Object.values(before).reduce((s,x)=>s+x,0);
+   for(const factor of [1,.5,.25]){
+    const correction=partOffsets(mask.weights,null,delta.map(x=>x*factor)),edge=checkFaceEdges(vertices,faces,correction.offsets);
+    if(!edge.ok||edge.minRatio<.76||edge.maxRatio>1.32)continue;
+    const target=vertices.map((p,i)=>({x:p[0]+correction.offsets[i][0],y:p[1]+correction.offsets[i][1],z:p[2]+correction.offsets[i][2]}));
+    const snapshot=captureProjectionMesh({faces:g.faces,vertices:target});
+    setDirectFit(correctionForMesh(g,snapshot,beforeFit));
+    const after=getErrors(),sum=Object.values(after).reduce((s,x)=>s+x,0);
+    if(sum<beforeSum-.08&&Object.keys(before).every(k=>after[k]<=before[k]+.5)){
+     if(sharedLocks.scale){const ys=body.map(i=>target[i].y);if(Math.abs(Math.max(...ys)-Math.min(...ys)-(Math.max(...body.map(i=>vertices[i][1]))-Math.min(...body.map(i=>vertices[i][1]))))>.001){setDirectFit(beforeFit);continue;}}
+     moved++;break;
+    }
+    setDirectFit(beforeFit);
+   }
+   await new Promise(r=>setTimeout(r,0));
+  }
+  const still=getErrors();
+  anatomyReport='Limb fit · '+views.length+' views · '+moved+' shared part corrections · '+Object.entries(still).map(([k,e])=>titles[k]+' '+e.toFixed(1)+' px').join(', ')+'. '+notes.join(' · ')+'. Estimated contour points are approximate; hands and shoe-covered feet are not individually reconstructed. Rebake before transfer.';
+  dirtyMesh=true;flush();anatomyUndo={previous,signature:anatomySignature()};status(anatomyReport);
+ }catch(e){restoreAnatomy(previous);anatomyReport='Limb fit stopped: '+e.message;status(anatomyReport);console.error(e);}
+ finally{c.width=c.height=1;setBusy(false);scheduleRecovery();renderPanel();}
+}
+function renderAnatomyFit(part){
+ const card=make('section','fit-workflow');
+ card.append(make('h3','','Multi-view limb alignment'),make('p','note','Fits one shared pose from visible arm and lower-leg contours and marked shoulder, elbow, wrist, middle knuckle, fingertip, hip, knee, ankle, heel and forefoot points. It then checks remaining length / position errors and adjusts whole native parts only when views agree. For top and bottom registration, mark both wrists and a visible third depth point. Locked cameras are retained.'));
+ const count=Object.values(refs).filter(r=>r.img).map(r=>titles[r.key]+': '+anatomyMarks(r).length+' limb marks');
+ if(count.length)card.append(make('p','note',count.join(' · ')));
+ button(card,'Register top / bottom views',registerVerticalViews).disabled=busy||![refs.top,refs.bottom].some(r=>r.img);
+ button(card,'Align limbs across views',runAnatomyFit,'primary').disabled=busy||sharedLocks.shape||!!autoShapeProposal;
+ button(card,'Mark a joint in current view',()=>setCameraMode('landmarks')).disabled=busy||!refs[active].img;
+ if(anatomyReport)card.append(make('p','note',anatomyReport));
+ if(anatomyUndo&&anatomyUndo.signature===anatomySignature())button(card,'Undo limb alignment',()=>{if(busy||sharedLocks.shape)return;restoreAnatomy(anatomyUndo.previous);anatomyUndo=null;anatomyReport='Limb alignment undone.';scheduleRecovery();renderPanel();status(anatomyReport);});
+ part.append(card);
+}
 function renderDirectFit(panel){
  const part=make('section','fit-workflow');
- part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Inspect the head and body overlays before optionally fitting marked facial geometry separately. Arms, fingers, hair and hidden surfaces are not reconstructed.'));
+ part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Inspect the head and body overlays before optionally fitting marked facial geometry separately. The separate limb alignment pass handles supported arm and leg evidence; fingers, hair and hidden surfaces are not reconstructed.'));
  const edit=make('div','card');edit.append(make('h3','','Shared fine geometry'),make('p','note','Tap any visible mesh surface and drag the teal handle. Switch views and use Focus point to locate the same point; each edit changes the shared mesh, not the camera or pose. Arrow buttons nudge 1 mm. One stroke is applied on release. Choose Local brush for fine changes or Move hand, foot, limb or head to translate the entire part while blending into the connected joint. Use Smooth corrections to relax an uneven previous edit without smoothing away the underlying anatomy. Brush size, joint blend and mirror symmetry are adjustable in the preview.'));
  button(edit,fineMode?'Finish fine editing':'Fine edit shared mesh',()=>setFineMode(!fineMode),fineMode?'selected':'primary').disabled=!fineEnabled();
  part.append(edit);
+ check(part,'Fitted shirt / shorts: treat clothing as an outer envelope',clothedFit,v=>{clothedFit=v;scheduleRecovery();});
  button(part,'Align side views',alignSideViews).disabled=busy||!['side','right'].some(k=>levelReference(refs[k])&&!locked(refs[k],'camera'));
  button(part,directFitActive()?'Recalculate direct fit':'Fit geometry directly',runDirectFit,'primary').disabled=busy||!!autoShapeProposal||sharedLocks.shape||sharedLocks.scale||!['front','back','side','right'].some(k=>refs[k].img);
  if(directFitActive()){
@@ -1232,6 +1406,7 @@ function renderDirectFit(panel){
   button(part,'Remove direct fit / compare original',clearDirectFit).disabled=sharedLocks.shape;
  }
  if(directFitReport)part.append(make('p','note',directFitReport));
+ renderAnatomyFit(part);
  const face=make('section','fit-workflow');
  face.append(make('h3','','Direct facial alignment'),make('p','note','After body fit and camera alignment, mark the eye centers, nose tip, lip seam center, chin and visible ears on front and side photos. The fit moves the native face and eye helpers directly, not the sliders. Unmarked features are interpolated; this is not automatic facial recognition.'));
  const levels=['front','side','right'].filter(k=>levelReference(refs[k]));
@@ -1329,7 +1504,8 @@ async function runMarkedFaceFit(){
  finally{setBusy(false);scheduleRecovery();renderPanel();}
 }
 async function runDirectFit(){
- if(busy||sharedLocks.shape||sharedLocks.scale||autoShapeProposal)return;clearFineHistory();
+ if(busy||sharedLocks.shape||sharedLocks.scale||autoShapeProposal)return;
+ if(directFitActive()&&!confirm('Recalculate broad geometry from the base mesh? This replaces previous direct and fine geometry edits. Use Align limbs across views to retain them.'))return;clearFineHistory();
  flush();const previous=human.targets.experimentalDirectFit||null;
  const keys=['front','back','side','right'].filter(k=>refs[k].img&&refs[k].camera.projection!=='perspective');
  const heightKeys=keys.filter(k=>validHeightPoints(refs[k].head,refs[k].floor));
@@ -1350,10 +1526,11 @@ async function runDirectFit(){
   // Compare geometry at the same registered camera offsets.
   const registration=registerProfileCameras(candidatesPhotos,ctx);
   setDirectFit(null);
-  const baseError=contourMetric(sample(),W,H);
+  const options={clothed:clothedFit,heightCm:targetHeight};
+  const baseError=contourMetric(sample(),W,H,options);
   setDirectFit(heightFit);
-  const aligned=sample(),alignedError=contourMetric(aligned,W,H),evidence=directEvidence(aligned,W,H);
-  const perView=Object.fromEntries(aligned.map(v=>[v.key,contourMetric([v],W,H)]));
+  const aligned=sample(),alignedError=contourMetric(aligned,W,H,options),evidence=directEvidence(aligned,W,H,options);
+  const perView=Object.fromEntries(aligned.map(v=>[v.key,contourMetric([v],W,H,options)]));
   const headBefore=Object.fromEntries(aligned.map(v=>[v.key,headContourErrors(v,W,H)]));
   if(!evidence.valid)throw Error('Height alone could not register the reference silhouettes. Check pose, camera and crown/floor calibration.');
   status('Fitting broad silhouette regions…');await new Promise(r=>setTimeout(r,0));
@@ -1362,11 +1539,11 @@ async function runDirectFit(){
    depth:evidence.depth.map(([t,v])=>[t,1+(v-1)*strength*(head||t>.112?1:0)]),
    depthOffset:evidence.depthOffset.map(([t,v])=>[t,v*strength*(head||t>.112?1:0)])})));
   let best=heightFit,bestError=alignedError;
-  for(const fit of candidates){setDirectFit(fit);const measured=sample(),error=contourMetric(measured,W,H);if(error!==null&&(bestError===null||error<bestError-.0005)&&measured.every(v=>{const next=contourMetric([v],W,H);return (next===null||perView[v.key]===null||next<=perView[v.key]+.015)&&(!headBefore[v.key]||headContourSafe(headBefore[v.key],headContourErrors(v,W,H)));})){best=fit;bestError=error;}await new Promise(r=>setTimeout(r,0));}
+  for(const fit of candidates){setDirectFit(fit);const measured=sample(),error=contourMetric(measured,W,H,options);if(error!==null&&(bestError===null||error<bestError-.0005)&&measured.every(v=>{const next=contourMetric([v],W,H,options);return (next===null||perView[v.key]===null||next<=perView[v.key]+.015)&&(!headBefore[v.key]||headContourSafe(headBefore[v.key],headContourErrors(v,W,H)));})){best=fit;bestError=error;}await new Promise(r=>setTimeout(r,0));}
   if(bestError===null||baseError===null||bestError>=baseError-.001)throw Error('No validated broad silhouette improvement; original geometry retained.');
   setDirectFit(best);faceFitUndo=null;faceFitReport='';
   const finalMasks=sample();const headMetrics=finalMasks.map(v=>{const a=headBefore[v.key],b=headContourErrors(v,W,H);return a&&b?titles[v.key]+' skull '+a.cranial.toFixed(1)+' → '+b.cranial.toFixed(1)+' px':'';}).filter(Boolean);
-  const profileMetrics=finalMasks.filter(v=>['side','right'].includes(v.key)).map(v=>{const a=perView[v.key],b=contourMetric([v],W,H);return a===null||b===null?'':titles[v.key]+' '+(a*100).toFixed(1)+'% → '+(b*100).toFixed(1)+'%';}).filter(Boolean);
+  const profileMetrics=finalMasks.filter(v=>['side','right'].includes(v.key)).map(v=>{const a=perView[v.key],b=contourMetric([v],W,H,options);return a===null||b===null?'':titles[v.key]+' '+(a*100).toFixed(1)+'% → '+(b*100).toFixed(1)+'%';}).filter(Boolean);
   const motion=meshDisplacement(baseline,human.mesh.geometry.vertices,body),supported=evidence.regions.filter(e=>e.verified),uncertain=evidence.regions.filter(e=>!e.verified).map(e=>e.region+' '+e.axis);
   if(!motion.moved)throw Error('No measurable direct vertex movement');
   directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Profile fit: '+supported.filter(r=>r.axis!=='width').map(r=>r.region).join(', ')+'. Not inferred: '+(uncertain.join(', ')||'none')+'. '+profileMetrics.join(' · ')+'. '+headMetrics.join(' · ')+'. '+evidence.rejected.join('; ')+' '+registration;
@@ -1381,7 +1558,7 @@ const shapeValues=()=>Object.fromEntries(Object.entries(human.modifiers.children
 function setShapeValues(values){const children=human.modifiers.children;for(const [k,v] of Object.entries(values)){const m=children[k];if(m&&Number.isFinite(v)&&Math.abs(m.getValue()-v)>1e-7)m.setValue(v);}}
 function refreshFitMesh(){bakeShape();calcBounds(false);rebuildPoseRig();}
 function autoModelMask(r,ctx,w,h){if(contextLost)throw Error('Graphics context lost');ctx.clearRect(0,0,w,h);ctx.drawImage(meshRender(r.key,pixelsPerDM(targetHeight),FLOOR,r.camera,defaultViewport(),r.pose,r.placement),0,0,w,h);return alphaMask(ctx.getImageData(0,0,w,h).data,w,h);}
-function autoPhotoMask(r,ctx,w,h,allowArmClip=false){const t=transform(r);ctx.clearRect(0,0,w,h);ctx.save();ctx.scale(w/W,h/H);ctx.translate(t.x,t.y);ctx.rotate(t.angle);ctx.scale(t.s*t.sign,t.s);ctx.drawImage(r.img,-t.anchorX,-t.anchorY);ctx.restore();return foregroundMask(ctx.getImageData(0,0,w,h).data,w,h,{allowArmClip});}
+function autoPhotoMask(r,ctx,w,h,allowArmClip=false){const t=transform(r);ctx.clearRect(0,0,w,h);ctx.save();ctx.scale(w/W,h/H);ctx.translate(t.x,t.y);ctx.rotate(t.angle);ctx.scale(t.s*t.sign,t.s);ctx.drawImage(r.img,-t.anchorX,-t.anchorY);ctx.restore();return foregroundMask(ctx.getImageData(0,0,w,h).data,w,h,{allowArmClip,vertical:verticalReference(r.key)});}
 const fitCandidates=[
  ['torso/torso-scale-horiz-decr|incr','chest','Torso width'],['torso/torso-scale-depth-decr|incr','chest','Torso depth'],
  ['measure/measure-waist-decrease|increase','waist','Waist'],['measure/measure-underbust-decrease|increase','waist','Underbust'],
@@ -1494,7 +1671,7 @@ function renderPipeline(panel){
   button(gen,'Download generation brief',()=>download('reference-set-generation-brief.txt',generationBrief,'text/plain'));
   button(gen,'Export current reference set ZIP',exportReferenceSet).disabled=!present.length;card.append(gen);
  }else if(tab==='reconstruct'){
-  const card=stageCard(panel,'Reconstruct geometry','Compare experimental broad direct deformation with the existing slider-based fit. Review the overlay before baking.');
+  const card=stageCard(panel,'Reconstruct geometry','Fit broad geometry, register top and bottom, then align limbs and facial landmarks. Review the shared mesh before baking.');
   if(!horizontal.length){card.append(make('p','note','No horizontal reference photographs loaded.'));button(card,'Load reference images',()=>setTab('references'),'primary');}
   else{renderDirectFit(card);renderAutoShape(card,true);button(card,'Continue to texture',()=>setTab('surface'),'primary').disabled=!!autoShapeProposal;}
  }else if(tab==='surface'){
@@ -1777,9 +1954,9 @@ async function sendToCharacterStudio(){
 }
 function snapshotWorkspace(){
  const views=Object.fromEntries(Object.values(refs).map(r=>[r.key,{
-  photo:r.photo,photoId:photoIdentity(r),locks:{...r.locks},name:r.name,head:r.head,floor:r.floor,draftHead:r.draftHead,stage:r.stage,dx:r.dx,dy:r.dy,zoom:r.zoom,angle:r.angle,flip:r.flip,marks:{...r.marks},contours:r.contours,showContours:r.showContours,contourSelection:r.contourSelection,sceneMarks:{...r.sceneMarks},ground:normalizeGround(r.ground),camera:{...r.camera},placement:{...r.placement},previousPlacement:r.previousPlacement,viewport:{...r.viewport},pose:encodePose(poseRig,r.pose),previousPose:r.previousPose?encodePose(poseRig,r.previousPose):null,previousCamera:r.previousCamera,includeCrown:r.includeCrown,fitScale:r.fitScale,showMarkers:r.showMarkers,dragMode:r.dragMode,jointKey:r.jointKey,poseSymmetry:r.poseSymmetry,anatomical:r.anatomical
+  photo:r.photo,roughAnatomyRegistration:!!r.roughAnatomyRegistration,photoId:photoIdentity(r),locks:{...r.locks},name:r.name,head:r.head,floor:r.floor,draftHead:r.draftHead,stage:r.stage,dx:r.dx,dy:r.dy,zoom:r.zoom,angle:r.angle,flip:r.flip,marks:{...r.marks},contours:r.contours,showContours:r.showContours,contourSelection:r.contourSelection,sceneMarks:{...r.sceneMarks},ground:normalizeGround(r.ground),camera:{...r.camera},placement:{...r.placement},previousPlacement:r.previousPlacement,viewport:{...r.viewport},pose:encodePose(poseRig,r.pose),previousPose:r.previousPose?encodePose(poseRig,r.previousPose):null,previousCamera:r.previousCamera,includeCrown:r.includeCrown,fitScale:r.fitScale,showMarkers:r.showMarkers,dragMode:r.dragMode,jointKey:r.jointKey,poseSymmetry:r.poseSymmetry,anatomical:r.anatomical
  }]));
- return {format:FORMAT,savedAt:new Date().toISOString(),character:characterData(),views,settings:{targetHeight,sharedLocks:{...sharedLocks},lockedHeight,active,layout,tab,workflowUI:1,cameraMode,display,expanded,dockOpen,focusMode,dockFocus,previousLayout,markerDiameter,opacity:Number($('opacity').value),guides:$('guides').checked,fitMode,filter,jointControls:$('joint-controls').open}};
+ return {format:FORMAT,savedAt:new Date().toISOString(),character:characterData(),views,settings:{targetHeight,clothedFit,sharedLocks:{...sharedLocks},lockedHeight,active,layout,tab,workflowUI:1,cameraMode,display,expanded,dockOpen,focusMode,dockFocus,previousLayout,markerDiameter,opacity:Number($('opacity').value),guides:$('guides').checked,fitMode,filter,jointControls:$('joint-controls').open}};
 }
 function recoveryStatus(message){const e=$('recovery-state');if(e.textContent!==message)e.textContent=message;}
 function currentRecovery(){
@@ -1854,7 +2031,7 @@ async function newWorkspace(){
   for(const r of Object.values(refs)){if(r.img)r.img.src='';Object.assign(r,newReferenceState(r.key),{depthSession:null,meshCacheKey:null,meshCache:null});}
   sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;
   targetHeight=170;$('height').value=targetHeight;skin=ALIGNED_SKIN;linked=true;
-  clearFineHistory();fineMode=false;human.targets.experimentalDirectFit=null;directFitReport='';faceFitUndo=null;faceFitReport='';human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);dirtyMesh=true;
+  clearFineHistory();fineMode=false;anatomyUndo=null;anatomyReport='';clothedFit=true;human.targets.experimentalDirectFit=null;directFitReport='';faceFitUndo=null;faceFitReport='';human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(0);dirtyMesh=true;
   autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';active='front';display='overlay';tab='references';cameraMode='setup';lastLandmark={};markerDiameter=30;fitMode='quick';filter='';
   inspectorKey=null;inspectorDrag=null;inspectorHistory=[];inspectorAxis='world';inspectorChanged=false;
   $('opacity').value=55;$('guides').checked=true;$('joint-controls').open=false;
@@ -1891,7 +2068,7 @@ async function prepareViews(data){
   const marksOut={};for(const [k] of marks){const q=point(v.marks?.[k]);if(q)marksOut[k]=q;}
   const sceneMarks={};for(const k of sceneKeys){const q=point(v.sceneMarks?.[k]);if(q)sceneMarks[k]=q;}
   const stage=img&&((parseContourStage(v.stage))||['head','floor',...marks.map(m=>m[0]),...sceneKeys.map(k=>'scene:'+k)].includes(v.stage))?v.stage:null;
-  result[key]={photo,img,photoId:photo?photoIdentity(v):null,locks:normalizeLocks(v.locks,viewLockKeys),name:typeof v.name==='string'?v.name.slice(0,256):'',head:verticalReference(key)?null:point(v.head),floor:verticalReference(key)?null:point(v.floor),draftHead:verticalReference(key)?null:point(v.draftHead),stage,marks:marksOut,contours:normalizeContours(v.contours,point),showContours:v.showContours!==false,contourSelection:null,sceneMarks,ground:normalizeGround(v.ground),dx:finite(v.dx,0),dy:finite(v.dy,0),zoom:finite(v.zoom,1,.1,10),angle:finite(v.angle,0,-180,180),flip:!!v.flip,camera:cameraState(v.camera),placement:normalizePlacement(v.placement),previousPlacement:v.previousPlacement?normalizePlacement(v.previousPlacement):null,viewport:{zoom:finite(v.viewport?.zoom,1,MIN_ZOOM,MAX_ZOOM),dx:finite(v.viewport?.dx,0),dy:finite(v.viewport?.dy,0)},pose:v.pose,previousPose:v.previousPose,previousCamera:v.previousCamera?cameraState(v.previousCamera):null,includeCrown:v.includeCrown!==false,fitScale:v.fitScale!==false,showMarkers:v.showMarkers!==false,dragMode:!!v.dragMode,poseSymmetry:!!v.poseSymmetry,anatomical:v.anatomical!==false,jointKey:isDraggable(typeof v.jointKey==='string'?v.jointKey:'')?v.jointKey:'',drag:null,fitResult:null,meshCacheKey:null};
+  result[key]={photo,img,roughAnatomyRegistration:v.roughAnatomyRegistration===true,photoId:photo?photoIdentity(v):null,locks:normalizeLocks(v.locks,viewLockKeys),name:typeof v.name==='string'?v.name.slice(0,256):'',head:verticalReference(key)?null:point(v.head),floor:verticalReference(key)?null:point(v.floor),draftHead:verticalReference(key)?null:point(v.draftHead),stage,marks:marksOut,contours:normalizeContours(v.contours,point),showContours:v.showContours!==false,contourSelection:null,sceneMarks,ground:normalizeGround(v.ground),dx:finite(v.dx,0),dy:finite(v.dy,0),zoom:finite(v.zoom,1,.1,10),angle:finite(v.angle,0,-180,180),flip:!!v.flip,camera:cameraState(v.camera),placement:normalizePlacement(v.placement),previousPlacement:v.previousPlacement?normalizePlacement(v.previousPlacement):null,viewport:{zoom:finite(v.viewport?.zoom,1,MIN_ZOOM,MAX_ZOOM),dx:finite(v.viewport?.dx,0),dy:finite(v.viewport?.dy,0)},pose:v.pose,previousPose:v.previousPose,previousCamera:v.previousCamera?cameraState(v.previousCamera):null,includeCrown:v.includeCrown!==false,fitScale:v.fitScale!==false,showMarkers:v.showMarkers!==false,dragMode:!!v.dragMode,poseSymmetry:!!v.poseSymmetry,anatomical:v.anatomical!==false,jointKey:isDraggable(typeof v.jointKey==='string'?v.jointKey:'')?v.jointKey:'',drag:null,fitResult:null,meshCacheKey:null};
  }
  return result;
 }
@@ -1916,7 +2093,7 @@ function applyCharacter(shape,flushNow=true){
  return entries.length;
 }
 async function restoreWorkspace(data,prepared){
- autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';directFitReport='';faceFitUndo=null;faceFitReport='';const settings=data.settings||{};sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;targetHeight=finite(settings.targetHeight,170,100,230);$('height').value=targetHeight;
+ autoShapeProposal=null;autoShapeUndo=null;autoShapeReport='';directFitReport='';faceFitUndo=null;faceFitReport='';const settings=data.settings||{};clothedFit=settings.clothedFit!==false;anatomyReport='';anatomyUndo=null;sharedLocks=normalizeLocks(null,sharedLockKeys);lockedHeight=null;lastScaleShape=null;targetHeight=finite(settings.targetHeight,170,100,230);$('height').value=targetHeight;
  applyCharacter(data.character);
  sharedLocks=normalizeLocks(settings.sharedLocks,sharedLockKeys);if(sharedLocks.scale){lockedHeight=Number.isFinite(settings.lockedHeight)?settings.lockedHeight:measurements.height;lastScaleShape=characterData();}
  for(const key of viewKeys){const v=prepared[key];Object.assign(refs[key],v,{pose:decodePose(poseRig,v.pose),previousPose:v.previousPose?decodePose(poseRig,v.previousPose):null});if(refs[key].locks.pose)refs[key].dragMode=false;}

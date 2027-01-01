@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {armEvidence,armFrame,fitSharedPose,sharedAxisDelta,planarRegistration} from './anatomy-fit.mjs';
+import {directEvidence,contourMetric} from './direct-fit-evidence.mjs';
+const w=200,h=200;
+function arms(shift=0){const a=new Uint8Array(w*h);for(let x=9;x<191;x++)for(let y=75+shift;y<85+shift;y++)a[y*w+x]=1;for(let x=85;x<115;x++)for(let y=15;y<185;y++)a[y*w+x]=1;return a;}
+const points={'l-shoulder':{x:115,y:80},'l-elbow':{x:145,y:80},'l-wrist':{x:175,y:80},'r-shoulder':{x:85,y:80},'r-elbow':{x:55,y:80},'r-wrist':{x:25,y:80}};
+const auto=armEvidence(arms(5),arms(),w,h,points);
+assert.equal(auto.length,4);assert.ok(auto.every(x=>x.photo.y===85&&x.estimated));
+assert.ok(armFrame(arms(),w,h).span>170);
+const params=[{joint:'upperarm01.L',min:-30,max:30}];
+const views=[{key:'front',observations:[{key:'l-wrist',photo:{x:10,y:5}}]},{key:'top',observations:[{key:'l-wrist',photo:{x:10,y:5}}]}];
+const fit=fitSharedPose([0],params,views,(_v,p)=>({'l-wrist':{x:10,y:p[0]}}));
+assert.ok(fit.accepted);assert.ok(Math.abs(fit.pose[0]-5)<.8);
+assert.deepEqual(sharedAxisDelta([{axis:0,delta:1},{axis:0,delta:-1},{axis:1,delta:.2}]),{delta:[0,.2,0],supported:[1]});
+const frame={cx:100,cy:100,ppm:30},state={zoom:1,dx:0,dy:0,roll:0};
+const project=(p,c)=>{const a=c.roll*Math.PI/180,x=p[0]*frame.ppm,y=p[1]*frame.ppm;return {x:100+c.dx+c.zoom*(x*Math.cos(a)-y*Math.sin(a)),y:100+c.dy+c.zoom*(x*Math.sin(a)+y*Math.cos(a))};};
+const expected={zoom:1.2,dx:9,dy:-15,roll:3};
+const pairs=[[-2,0],[2,0],[0,1],[0,-1]].map(p=>({point:p,photo:project(p,expected)}));
+const reg=planarRegistration(pairs,frame,state,project);assert.ok(reg&&reg.rms<.001);assert.ok(Math.abs(reg.camera.zoom-1.2)<.0001);
+assert.equal(planarRegistration(pairs.slice(0,2),frame,state,project),null);
+const mask=n=>{const a=new Uint8Array(w*h);for(let y=12;y<188;y++)for(let x=100-n/2;x<100+n/2;x++)a[y*w+x]=1;return a;};
+const v=[{key:'front',photo:mask(42),model:mask(40)}];
+const plain=directEvidence(v,w,h),clothes=directEvidence(v,w,h,{clothed:true,heightCm:170});
+assert.ok(plain.width.find(([t])=>t===.285)[1]>clothes.width.find(([t])=>t===.285)[1]);
+assert.ok(contourMetric(v,w,h,{clothed:true,heightCm:170})<contourMetric(v,w,h));
+console.log('Shared pose, arm contours, vertical registration and clothed envelope tests passed');

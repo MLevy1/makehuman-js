@@ -13,6 +13,7 @@ import {generateAlignedSkin} from './generate-aligned-skin.mjs';
 await import('./reference/reference-preset.test.mjs');
 await import('./reference/shape-fit.test.mjs');
 await import('./reference/direct-fit.test.mjs');
+await import('./reference/anatomy-fit.test.mjs');
 await import('./reference/face-landmark-fit.test.mjs');
 await import('./reference/shared-sculpt.test.mjs');
 await import('./reference/whole-part.test.mjs');

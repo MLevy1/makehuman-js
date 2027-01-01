@@ -8,7 +8,13 @@ const bands=[
 ];
 // Only broad silhouettes, not internal face details. No arms or hands;
 // profile neck/head can include a ponytail and are explicitly uncertain.
-export function directEvidence(views,w,h){
+// Fitted clothing is an outer envelope, not a direct skin measurement.
+const garmentAllowance={chest:1.0,waist:.8,hips:1.2};
+function envelope(value,base,allowance){
+ return base>value?value:base<value-allowance?value-allowance:base;
+}
+export function directEvidence(views,w,h,{clothed=false,heightCm=170}={}){
+ const allowance=(region,height)=>clothed?(garmentAllowance[region]||0)*height/heightCm:0;
  const output={width:[[0,1]],depth:[[0,1]],depthOffset:[[0,0]],regions:[],rejected:[]};
  const valid=[];
  for(const {key,photo,model} of views){
@@ -32,7 +38,7 @@ export function directEvidence(views,w,h){
      // Refuse misregistered silhouettes and disconnected arms/legs at torso rows.
      if(Math.abs((a.l+a.r-b.l-b.r)/2)>v.height*.045)continue;
      if(!['thighs','calves'].includes(region)&&(a.n/a.width<.84||b.n/b.width<.84))continue;
-     const ratio=a.width/b.width;if(ratio>=.55&&ratio<=1.75)values.push(ratio);
+     const ratio=envelope(a.width,b.width,2*allowance(region,v.height))/b.width;if(ratio>=.55&&ratio<=1.75)values.push(ratio);
     }
     if(values.length>=3&&(Math.max(...values)-Math.min(...values))<=.48)estimates.push(median(values));
    }
@@ -56,9 +62,9 @@ export function directEvidence(views,w,h){
     const p=boundsAt(v.photo,w,y),m=boundsAt(v.model,w,y);if(!p||!m||m.width<5||m.width>v.height*.29)continue;
     const front=sign<0?p.l:p.r,modelFront=sign<0?m.l:m.r;
     if(Math.abs(front-modelFront)>v.height*.085)continue;
-    if(anteriorOnly){rows.push({ratio:1,shift:sign*(front-modelFront)/v.height});continue;}
+    if(anteriorOnly){const a=sign*(front-modelFront),gap=allowance(region,v.height);rows.push({ratio:1,shift:envelope(a,0,gap)/v.height});continue;}
     if(p.width>v.height*.30||p.n/p.width<.80||m.n/m.width<.80)continue;
-    const ratio=p.width/m.width;if(ratio<.55||ratio>1.75)continue;
+    const ratio=envelope(p.width,m.width,2*allowance(region,v.height))/m.width;if(ratio<.55||ratio>1.75)continue;
     const pc=(p.l+p.r)/2-origin,mc=(m.l+m.r)/2-origin;
     rows.push({ratio,shift:sign*(pc-ratio*mc)/v.height});
    }
@@ -111,10 +117,17 @@ export function headContourSafe(before,after,tolerance=.75){
 
 // Compare broad visible body areas while excluding the T-pose arm band,
 // fingers and feet. The same metric is evaluated before and after.
-export function contourMetric(views,w,h){
+export function contourMetric(views,w,h,{clothed=false,heightCm=170}={}){
  let diff=0,union=0;
  for(const {key,photo,model} of views){if(!photo||!model)continue;const b=maskBounds(photo,w,h);if(!b)continue;
   for(let y=b.top;y<=b.bottom;y++){const t=(y-b.top)/Math.max(1,b.bottom-b.top);if(t>.175&&t<.255||t>.94)continue;
+   if(clothed&&t>.255&&t<.50){
+    const p=boundsAt(photo,w,y),m=boundsAt(model,w,y);if(!p||!m)continue;
+    const gap=(t<.40?1:1.2)*(b.bottom-b.top)/heightCm;
+    const edge=(a,z)=>Math.abs(envelope(a,z,gap)-z);
+    diff+=(key==='side'||key==='right')&&t<.42?edge(key==='side'?-p.l:p.r,key==='side'?-m.l:m.r):edge(-p.l,-m.l)+edge(p.r,m.r);
+    union+=Math.max(1,p.width,m.width);continue;
+   }
    // Hair may extend behind the neck and torso. Compare the visible
    // anterior edge there; do not reward making the body match a ponytail.
    if((key==='side'||key==='right')&&t<.42){
