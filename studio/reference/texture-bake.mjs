@@ -13,10 +13,10 @@ export function raster(a,b,c,w,h,visit){
   const t=1-u-v;if(u>=-1e-7&&v>=-1e-7&&t>=-1e-7)visit(y*w+x,u,v,t);
  }
 }
-export function createBake(size,faces){
+export function createBake(size,faces,classification=false){
  const n=size*size,domain=new Uint8Array(n);
  for(const f of faces){const q=f.uv.map(p=>[p[0]*size,(1-p[1])*size]);raster(...q,size,size,i=>domain[i]=1);}
- return {size,domain,rgba:new Uint8ClampedArray(n*4),weights:new Uint16Array(n)};
+ return {size,domain,rgba:new Uint8ClampedArray(n*4),weights:new Uint16Array(n),classes:classification?new Uint8Array(n):null,manual:classification?new Uint8Array(n):null};
 }
 function sample(photo,x,y,out){
  // Source coordinates correspond to pixel centers.
@@ -27,7 +27,7 @@ function sample(photo,x,y,out){
  for(let k=0;k<4;k++)out[k]=(d[a+k]*(1-u)+d[b+k]*u)*(1-v)+(d[c+k]*(1-u)+d[e+k]*u)*v;
 }
 export function addView(bake,faces,view,opts={}){
- const {size,rgba,weights}=bake,{photo,points,perspective,mask}=view;
+ const {size,rgba,weights,classes,manual}=bake,{photo,points,perspective,mask}=view;
  const scale=Math.min(1,1400/Math.max(photo.width,photo.height)),dw=Math.max(1,Math.ceil(photo.width*scale)),dh=Math.max(1,Math.ceil(photo.height*scale));
  const depth=new Float32Array(dw*dh);depth.fill(Infinity);
  const owner=new Int32Array(dw*dh);owner.fill(-1);
@@ -57,10 +57,25 @@ export function addView(bake,faces,view,opts={}){
    if(x<0||y<0||x>=photo.width||y>=photo.height)return;
    const di=Math.min(dh-1,Math.floor(y*scale))*dw+Math.min(dw-1,Math.floor(x*scale));
    if(owner[di]<0||(owner[di]!==id&&z>depth[di]+.035))return;
-   let m=1;if(mask)m=mask.data[(Math.min(mask.height-1,Math.floor(y/photo.height*mask.height))*mask.width+Math.min(mask.width-1,Math.floor(x/photo.width*mask.width)))*4]/255;
+   let m=1,mark=0;if(mask){const mi=(Math.min(mask.height-1,Math.floor(y/photo.height*mask.height))*mask.width+Math.min(mask.width-1,Math.floor(x/photo.width*mask.width)))*4;
+    if(opts.maskClass){mark=opts.maskClass(mask.data[mi],mask.data[mi+1],mask.data[mi+2]);if(mark===4)return;}
+    else m=mask.data[mi]/255;
+   }
    if(m<.05)return;
    sample(photo,x,y,rgbaSample);if(rgbaSample[3]<16)return;
-   const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255)),prior=weights[i],sum=prior+w,off=i*4;
+   const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255)),off=i*4;
+   let prior=weights[i];
+   if(classes&&opts.classify){
+    const cat=mark||opts.classify(rgbaSample,i,f),isManual=mark>0;
+    if(prior&&(classes[i]!==cat)){
+     // Do not average different materials. Explicit classification wins over
+     // heuristic classification; otherwise keep the strongest accumulated view.
+     if((manual[i]&&!isManual)||((!isManual||manual[i])&&w<=prior))return;
+     prior=0;rgba[off+3]=0;
+    }
+    classes[i]=cat;manual[i]=prior?Math.max(manual[i],Number(isManual)):Number(isManual);
+   }
+   const sum=prior+w;
    for(let k=0;k<3;k++)rgba[off+k]=(rgba[off+k]*prior+rgbaSample[k]*w)/sum;
    rgba[off+3]=Math.max(rgba[off+3],Math.round(255*angle*m));
    weights[i]=Math.min(65535,sum);hits++;
