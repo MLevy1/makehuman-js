@@ -19,3 +19,11 @@ bake=createBake(32,faces);addView(bake,faces,{photo,points:[...front,...back],fa
 // by its camera depth when interpolating in UV space.
 bake=createBake(32,[faces[0]]);addView(bake,[faces[0]],{photo,points:[{x:0,y:16,z:3},{x:16,y:16,z:6},{x:0,y:0,z:3}],perspective:true,facing:[1]});out=finishBake(bake,0);assert(out.covered>0);
 console.log('UV orientation, visible surface, occlusion, masks and perspective passed');
+// A frontmost arm occludes a torso pixel; the raw torso is not contaminated,
+// and reconstruction receives a distinct arm-occlusion flag.
+const occlusionFaces=[{ids:[0,1,2],uv:[[.05,.05],[.45,.05],[.05,.45]],part:1},{ids:[3,4,5],uv:[[.55,.05],[.95,.05],[.55,.45]],part:3}];
+const ob=createBake(32,occlusionFaces,true);
+const op={width:8,height:8,data:new Uint8ClampedArray(8*8*4)};for(let i=0;i<64;i++)op.data.set([120,80,60,255],i*4);
+addView(ob,occlusionFaces,{photo:op,points:[{x:0,y:8,z:5},{x:8,y:8,z:5},{x:0,y:0,z:5},{x:0,y:8,z:3},{x:8,y:8,z:3},{x:0,y:0,z:3}],facing:[1,1]},{classify:()=>1});
+assert(ob.occluded.some((v,i)=>(v&2)&&!ob.weights[i]),'arm-blocked torso tracked, not painted');
+console.log('Arm-occlusion origin tracking passed');
