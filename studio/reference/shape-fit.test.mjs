@@ -33,3 +33,17 @@ const fakeDB={transaction(){const tx={objectStore(){const req=(op)=>{const r={};
 const packet={format:'projection-handoff-1',kind:'skin-shape',skin:'imported/abc/abc.json'};
 await writeCharacterHandoff(fakeDB,{format:'reference-studio-1'});await writeProjectionHandoff(fakeDB,packet);assert.deepEqual(await readProjectionHandoff(fakeDB),packet);await clearProjectionHandoff(fakeDB);assert.equal(await readProjectionHandoff(fakeDB),undefined);assert.equal((await readCharacterHandoff(fakeDB)).format,'reference-studio-1');
 console.log('Exact projection handoff slots and slider-difference tests passed');
+
+import {projectionReplacement,versionedSkinName,restoreProjectionManifest} from '../projection-skin-slot.mjs';
+const slotA={id:'111111111111111111111111',kind:'skin',name:'sfgirl-combined',source:'skins/sfgirl-combined.mhmat',hasReferenceShape:true};
+const slotB={...slotA,id:'222222222222222222222222',projectionSlot:'sfgirl-combined',updatedAt:2};
+const separate={...slotA,id:'333333333333333333333333',name:'Other skin'};
+const newBake={...slotA,id:'444444444444444444444444'};
+assert.equal(projectionReplacement([slotA,slotB,separate],newBake,slotA.id).id,slotA.id);
+assert.equal(projectionReplacement([slotA,slotB,separate],newBake).id,slotB.id);
+assert.equal(projectionReplacement([separate],newBake),null);
+assert.equal(versionedSkinName('sfgirl-combined',[slotA,{...slotA,name:'sfgirl-combined-v2'}]),'sfgirl-combined-v3');
+const manifest={format:'character-studio-projection-1',id:slotA.id,contentId:newBake.id,projectionSlot:'sfgirl-combined',name:slotA.name,referenceShape:{nose:.2,invalid:'x'}};
+assert.equal(restoreProjectionManifest(newBake,{...manifest,contentId:'wrong'},slotA.id),false);
+assert(restoreProjectionManifest(newBake,manifest,slotA.id));assert.equal(newBake.id,slotA.id);assert.deepEqual(newBake.referenceShape,{nose:.2});
+console.log('Stable projection replacement and backup manifest tests passed');

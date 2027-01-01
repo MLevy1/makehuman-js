@@ -1091,6 +1091,14 @@ async function recoverPrevious(){
  try{const j=readRecovery(localStorage);if(!j){updateRecoveryUI('Local autosave enabled');return false;}stage('Restoring previous character','Loading your locally saved shape and attachments.');await restoreProject(j);currentProjectName=cleanProjectName(j.name);lastRecoveredJSON=JSON.stringify(projectSnapshot());updateRecoveryUI('Previous character restored · '+currentProjectName);return true;}
  catch(e){console.error(e);recoveryBlocked=true;updateRecoveryUI('Recovery paused · retry or replace',e.message);return false;}
 }
+let catalogRefreshPending=false;
+async function refreshExternalSkin(){
+ if(!loaded||busy||catalogRefreshPending||!library.db)return;catalogRefreshPending=true;
+ const key=skin,old=assetRecord(key)?.updatedAt;
+ try{await library.refreshCatalog();if(!loaded||busy)return;const updated=assetRecord(key);if(key===skin&&updated?.kind==='skin'&&updated.updatedAt&&updated.updatedAt!==old){await action(()=>changeSkin(key),'Projected skin refreshed · match its shape if needed');}
+ else if(current==='appearance'||current==='library')renderPanel();
+ }catch(e){console.warn('Unable to refresh installed assets',e);}finally{catalogRefreshPending=false;}
+}
 function setupUI(){
  for(const [key,label] of categories){const b=make('button','',label);b.dataset.key=key;b.onclick=()=>showTab(key);$('tabs').append(b);}
  phoneLayout=setupPhoneLayout({showCategory:showTab,searchAll:()=>showTab('all'),onResize:resize});
@@ -1105,7 +1113,7 @@ function setupUI(){
  $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;await action(async()=>{const j=JSON.parse(await f.text());await openAnyProject(j);currentProjectName=cleanProjectName(f.name);recoveryBlocked=false;updateRecoveryUI('Project opened · saving locally');},'Project opened');};
  $('retry-recovery').onclick=()=>action(async()=>{const j=readRecovery(localStorage);if(!j)throw Error('No local character found');await restoreProject(j);currentProjectName=cleanProjectName(j.name);recoveryBlocked=false;lastRecoveredJSON='';updateRecoveryUI('Previous character restored');},'Previous character restored');
  $('replace-recovery').onclick=()=>{if(confirm('Replace the previous local recovery copy with this character?')){try{clearRecovery(localStorage);recoveryBlocked=false;lastRecoveredJSON='';saveRecovery();}catch(e){updateRecoveryUI('Local storage unavailable',e.message);}}};
- window.addEventListener('pagehide',saveRecovery);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveRecovery();});
+ window.addEventListener('pagehide',saveRecovery);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveRecovery();else void refreshExternalSkin();});
  $('glb-rig').onchange=()=>{$('glb-expressions').disabled=!$('glb-rig').checked;};
  $('export').onclick=()=>{$('glb-expressions').disabled=!$('glb-rig').checked;$('glb-name').value=currentProjectName;$('glb-dialog').showModal();};
  $('glb-cancel').onclick=()=>$('glb-dialog').close();

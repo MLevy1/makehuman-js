@@ -1,3 +1,4 @@
+import {restoreProjectionManifest} from './projection-skin-slot.mjs';
 import {normalizeAssetAlpha} from './material-alpha.mjs';
 /* Local MakeHuman attachment library. No asset files are uploaded. */
 import {Zip,ZipPassThrough,strFromU8} from 'fflate';
@@ -91,8 +92,8 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
  const hasObj=[...files.keys()].some(k=>ext(k)==='obj');
  const standalone=materials.filter(p=>/(^|\/)materials\//i.test(p));
  const candidates=materials.filter(p=>!standalone.includes(p)&&(/(^|\/)skins?(\/|$)/i.test(p)||/skin/i.test(stem(p))||(!mappings.length&&!hasObj)));
- const previewPaths=new Map(),manifestPaths=new Map();
- for(const p of files.keys()){if(/\.thumb(?:\.(?:png|jpe?g|webp))?$/i.test(p)){const scope=dir(p);if(!previewPaths.has(scope))previewPaths.set(scope,[]);previewPaths.get(scope).push(p);}const m=p.match(/(?:^|\/)([a-f0-9]{24})\/character-studio-name\.json$/);if(m)manifestPaths.set(m[1],p);}
+ const previewPaths=new Map(),manifestPaths=new Map(),projectionManifests=new Map();
+ for(const p of files.keys()){if(/\.thumb(?:\.(?:png|jpe?g|webp))?$/i.test(p)){const scope=dir(p);if(!previewPaths.has(scope))previewPaths.set(scope,[]);previewPaths.get(scope).push(p);}const m=p.match(/(?:^|\/)([a-f0-9]{24})\/character-studio-name\.json$/);if(m)manifestPaths.set(m[1],p);const projection=p.match(/(?:^|\/)([a-f0-9]{24})\/character-studio-projection\.json$/);if(projection)projectionManifests.set(projection[1],p);}
  const alternatives=[...new Set([...standalone,...(mappings.length?materials.filter(p=>!candidates.includes(p)):[])])];
  let index=0,total=mappings.length+candidates.length+alternatives.length;
  const get=async p=>{const e=files.get(p);return e instanceof Uint8Array?e:await e.read();};
@@ -102,6 +103,7 @@ export async function inspectFiles(files,baseCount,{onRecord,onProgress}={}){
   if(path)try{const entry=files.get(path);if((entry.size??entry.length)<=2*1024*1024)record.preview={path,bytes:await get(path)};}catch{}
   const manifest=manifestPaths.get(record.id);
   if(manifest)try{const entry=files.get(manifest);if((entry.size??entry.length)<=4096){const alias=JSON.parse(await text(manifest));if(alias.id===record.id&&typeof alias.name==='string'&&catalogName(alias.name)){record.originalName=record.name;record.name=catalogName(alias.name);}}}catch{}
+  const stableId=record.source.split('/').find(part=>projectionManifests.has(part));if(stableId&&record.kind==='skin')try{const path=projectionManifests.get(stableId),entry=files.get(path);if((entry.size??entry.length)<=256*1024)restoreProjectionManifest(record,JSON.parse(await text(path)),stableId);}catch{}
   delete record.materialPath;
   if(onRecord)await onRecord(record);else records.push(record);
  }
@@ -152,7 +154,7 @@ export async function inspectMaterialFiles(files,{onRecord}={}){
  if(!paths.length)errors.push('No .mhmat files found. Select a material and its referenced images, or a ZIP.');
  return {records,errors};
 }
-function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',hasReferenceShape:!!r.referenceShape,category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
+function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',hasReferenceShape:!!r.referenceShape,projectionSlot:r.projectionSlot,updatedAt:r.updatedAt,category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
 export class AssetLibrary{
  constructor(){this.records=new Map();this.db=null;}
  async open(){
@@ -161,8 +163,9 @@ export class AssetLibrary{
    q.onupgradeneeded=()=>{const db=q.result,t=q.transaction;const assets=db.objectStoreNames.contains('assets')?t.objectStore('assets'):db.createObjectStore('assets',{keyPath:'id'});const catalog=db.createObjectStore('catalog',{keyPath:'id'});const cursor=assets.openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){catalog.put(summary(c.value));c.continue();}};};
    q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);q.onblocked=()=>rej(Error('Storage is blocked by another tab. Close older Character Studio tabs and reload.'));
   });
-  const all=await new Promise((res,rej)=>{const q=this.db.transaction('catalog').objectStore('catalog').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});for(const r of all)this.records.set(r.id,r);
+  await this.refreshCatalog();
  }
+ async refreshCatalog(){if(!this.db)return;const all=await new Promise((res,rej)=>{const q=this.db.transaction('catalog').objectStore('catalog').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});this.records.clear();for(const r of all)this.records.set(r.id,r);}
  async get(id){if(!this.db)return this.records.get(id);return new Promise((res,rej)=>{const q=this.db.transaction('assets').objectStore('assets').get(id);q.onsuccess=()=>{const r=q.result,c=this.records.get(id);res(r&&c?{...r,name:c.name,originalName:c.originalName||r.originalName||r.name}:r);};q.onerror=()=>rej(q.error);});}
  async write(records){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');for(const r of records){t.objectStore('assets').put(r);t.objectStore('catalog').put(summary(r));}t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});for(const r of records)this.records.set(r.id,this.db?summary(r):r);}
  async rename(id,value){
@@ -174,7 +177,7 @@ export class AssetLibrary{
  async remove(id){if(this.db)await new Promise((res,rej)=>{const t=this.db.transaction(['assets','catalog'],'readwrite');t.objectStore('assets').delete(id);t.objectStore('catalog').delete(id);t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);});this.records.delete(id);}
  async backup(){
   const parts=[];let failure;const zip=new Zip((err,bytes)=>{if(err)failure=err;else if(bytes)parts.push(new Blob([bytes]));});
-  for(const id of this.records.keys()){const r=await this.get(id);const prefix=id+'/'+(r.kind==='skin'?'skins/':r.kind==='material'?'materials/':'');for(const [p,b] of [...r.files,...(r.preview?[[r.preview.path,r.preview.bytes]]:[])]){const entry=new ZipPassThrough(prefix+p);zip.add(entry);entry.push(b,true);}if(r.name!==r.originalName){const entry=new ZipPassThrough(id+'/character-studio-name.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({id,name:r.name})),true);}if(failure)throw failure;}
+  for(const id of this.records.keys()){const r=await this.get(id);const prefix=id+'/'+(r.kind==='skin'?'skins/':r.kind==='material'?'materials/':'');for(const [p,b] of [...r.files,...(r.preview?[[r.preview.path,r.preview.bytes]]:[])]){const entry=new ZipPassThrough(prefix+p);zip.add(entry);entry.push(b,true);}if(r.kind==='skin'&&r.projectionSlot&&r.contentId){const entry=new ZipPassThrough(id+'/character-studio-projection.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({format:'character-studio-projection-1',id,contentId:r.contentId,name:r.name,originalName:r.originalName,projectionSlot:r.projectionSlot,updatedAt:r.updatedAt,referenceShape:r.referenceShape})),true);}if(r.name!==r.originalName){const entry=new ZipPassThrough(id+'/character-studio-name.json');zip.add(entry);entry.push(new TextEncoder().encode(JSON.stringify({id,name:r.name})),true);}if(failure)throw failure;}
   zip.end();if(failure)throw failure;return new Blob(parts,{type:'application/zip'});
  }
 }
