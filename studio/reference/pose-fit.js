@@ -152,17 +152,23 @@ export function relaxedStandingPose(rig,armPreset='relaxed-standing'){
   }
  }
  for(const s of ['L','R']){
-  const side=s==='L'?1:-1,n=name=>name+'.'+s;
-  if(!['upperarm01','lowerarm01','wrist','upperleg01','lowerleg01','foot'].every(a=>byName.has(n(a))))continue;
+  const n=name=>name+'.'+s;
+  const has=names=>names.every(a=>byName.has(n(a)));
+  const side=s==='L'?1:-1;
+  if(has(['upperarm01','lowerarm01','wrist'])){
+  const armSide=Math.sign(rig.joints[byName.get(n('upperarm01'))].p.x)||side;
   const angle=armPreset==='t-pose'?0:Math.PI/4;
-  const target=new THREE.Vector3(side*Math.cos(angle),-Math.sin(angle),0);
+  const target=new THREE.Vector3(armSide*Math.cos(angle),-Math.sin(angle),0);
   const standard=armPreset==='t-pose'||armPreset==='a-pose';
   const armTarget=standard?target:new THREE.Vector3(side*.035,-1,-.07).normalize(),foreTarget=standard?target:new THREE.Vector3(side*.015,-1,.14).normalize();
   adjust([n('upperarm01'),n('lowerarm01')],t=>direction(t,n('upperarm01'),n('lowerarm01')).distanceToSquared(armTarget)+direction(t,n('lowerarm01'),n('wrist')).distanceToSquared(foreTarget));
+  }
+  if(has(['upperleg01','lowerleg01','foot'])){
   const thighTarget=new THREE.Vector3(side*.035,-1,.04).normalize(),shinTarget=new THREE.Vector3(side*.015,-1,-.06).normalize();
   adjust([n('upperleg01'),n('lowerleg01')],t=>direction(t,n('upperleg01'),n('lowerleg01')).distanceToSquared(thighTarget)+direction(t,n('lowerleg01'),n('foot')).distanceToSquared(shinTarget));
   const footIndex=byName.get(n('foot'));
   adjust([n('foot')],t=>1-Math.abs(t.rotations[footIndex].w));
+  }
  }
  // Preserve floor level as bent knees and splayed legs straighten.
  const feet=['foot.L','foot.R'].filter(name=>byName.has(name));
