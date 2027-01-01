@@ -1,7 +1,7 @@
 import {zipSync,unzipSync} from 'fflate';
 import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,normalizedAnchor,generationBrief} from './reference-pack.mjs';
 import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
-import {foregroundMask,alphaMask,silhouetteEvidence,silhouetteLoss,conservativeStep} from './shape-fit.mjs';
+import {foregroundMask,alphaMask,silhouetteEvidence,silhouetteLoss,conservativeStep,detailEvidence,detailLandmarks,detailLoss,detailCandidates} from './shape-fit.mjs';
 import {buildMirrorMap} from './texture-bake.mjs';
 let textureMirrorMap=null;
 import * as THREE from 'three';
@@ -1023,7 +1023,7 @@ function modifierSlider(parent,{mod,label}){
 }
 // Geometry fit is a dry run until the user explicitly accepts the proposal.
 let autoShapeProposal=null,autoShapeUndo=null;
-const fitShapeSignature=()=>JSON.stringify([characterData().modifiers,linked,targetHeight,sharedLocks,lockedHeight,Object.values(refs).map(r=>[r.photoId,r.name,r.head,r.floor,r.dx,r.dy,r.zoom,r.angle,r.flip,r.camera,r.pose,r.placement])]);
+const fitShapeSignature=()=>JSON.stringify([characterData().modifiers,linked,targetHeight,sharedLocks,lockedHeight,Object.values(refs).map(r=>[r.photoId,r.name,r.head,r.floor,r.dx,r.dy,r.zoom,r.angle,r.flip,r.camera,r.pose,r.placement,r.marks])]);
 const shapeValues=()=>Object.fromEntries(Object.entries(human.modifiers.children).map(([k,m])=>[k,m.getValue()]).filter(([,v])=>Number.isFinite(v)));
 function setShapeValues(values){const children=human.modifiers.children;for(const [k,v] of Object.entries(values)){const m=children[k];if(m&&Number.isFinite(v)&&Math.abs(m.getValue()-v)>1e-7)m.setValue(v);}}
 function refreshFitMesh(){bakeShape();calcBounds(false);rebuildPoseRig();}
@@ -1035,42 +1035,54 @@ const fitCandidates=[
  ['hip/hip-scale-horiz-decr|incr','hips','Hip width'],['hip/hip-scale-depth-decr|incr','hips','Hip depth'],
  ['armslegs/r-upperleg-skinny|fat','thigh','Thigh fullness'],['armslegs/r-lowerleg-skinny|fat','calf','Calf fullness']
 ];
+function fitScreenPoints(r,w,h){
+ const posed=referencePoints(r),frame=cameraFrame();
+ return Object.fromEntries(Object.entries(posed).filter(([,p])=>p).map(([key,p])=>{const q=projectPoint(p,r.key,r.camera,frame);return [key,{x:q.x*w/W,y:q.y*h/H}];}));
+}
+function fitPhotoMarks(r,w,h){const t=transform(r);return Object.fromEntries(Object.entries(r.marks||{}).filter(([,p])=>p).map(([key,p])=>{const q=toCanvas(p,t);return [key,{x:q.x*w/W,y:q.y*h/H}];}));}
 function renderAutoShape(panel){
- const section=make('section');section.append(make('h3','','Fit from aligned photographs'),make('p','note','Estimates supported proportions from plain-background front, back and side silhouettes. Hair, shoes, hands, shoulder joints and hidden features are not geometry evidence. Align camera, scale and pose first. Your shape is unchanged until you apply the proposal.'));
+ const section=make('section');section.append(make('h3','','Fit from aligned photographs'),make('p','note','Estimates supported proportions from plain-background front, back and side silhouettes. Use Body for broad proportions, or Face & arms for high-resolution contour refinement. Align camera, scale and pose first. The detail pass uses visible facial contours and arm widths; marked joints and eyes give stronger evidence for lengths and spacing. Your shape is unchanged until you apply the proposal.'));
  const opts=make('div','row'),chosen=new Set();for(const key of ['front','back','side','right'])if(refs[key].img){const label=make('label'),input=make('input');input.type='checkbox';input.checked=true;chosen.add(key);input.onchange=()=>input.checked?chosen.add(key):chosen.delete(key);label.append(input,document.createTextNode(' '+titles[key]));opts.append(label);}section.append(opts);
- const start=button(section,'Estimate shape from photos',()=>runAutoShape([...chosen]),'primary');start.disabled=!chosen.size;
+ const mode=make('select');mode.setAttribute('aria-label','Shape fitting region');for(const [value,label] of [['detail','Face & arms'],['face','Face only'],['arms','Arms only'],['body','Body proportions']]){const opt=make('option','',label);opt.value=value;mode.append(opt);}section.append(mode);
+ const start=button(section,'Estimate shape from photos',()=>runAutoShape([...chosen],mode.value),'primary');start.disabled=!chosen.size;
+ section.append(make('p','note','For detailed facial shape use front and side views. For arm length use straight-arm front/back views or mark shoulders, elbows and wrists. Black fingertips or white strips in the baked texture are not geometry defects.'));
  if(autoShapeProposal){const p=autoShapeProposal;if(p.signature!==fitShapeSignature()){autoShapeProposal=null;}else{section.append(make('p','note',p.report));for(const [key,v] of Object.entries(p.changes))section.append(make('p','note',(catalog.find(d=>d.mod===key)?.label||key)+' · '+p.original[key].toFixed(3)+' → '+v.toFixed(3)));const row=make('div','row');button(row,'Apply proposed shape',()=>{if(sharedLocks.shape||p.signature!==fitShapeSignature()){autoShapeProposal=null;renderPanel();status('Shape or reference changed · estimate again');return;}setShapeValues(p.changes);dirtyMesh=true;flush();autoShapeUndo={original:Object.fromEntries(Object.keys(p.changes).map(k=>[k,p.original[k]])),signature:fitShapeSignature()};autoShapeProposal=null;scheduleRecovery();renderPanel();status('Fitted shape applied · rebake textures before installing.');},'primary');button(row,'Discard proposal',()=>{autoShapeProposal=null;renderPanel();});section.append(row);}}
  if(autoShapeUndo&&autoShapeUndo.signature===fitShapeSignature())button(section,'Undo automatic shape fit',()=>{if(sharedLocks.shape)return;setShapeValues(autoShapeUndo.original);autoShapeUndo=null;dirtyMesh=true;flush();scheduleRecovery();renderPanel();status('Automatic shape changes undone');});
  panel.append(section);
 }
-async function runAutoShape(keys){
+async function runAutoShape(keys,mode='body'){
  if(busy||sharedLocks.shape||!keys.length)return;flush();scheduleRecovery();autoShapeProposal=null;
- const signature=fitShapeSignature(),children=human.modifiers.children,original=shapeValues(),height=rawMeshHeight(),w=Math.round(W/3),h=Math.round(H/3),c=make('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d',{willReadFrequently:true});
+ const signature=fitShapeSignature(),children=human.modifiers.children,original=shapeValues(),height=rawMeshHeight(),detail=mode!=='body',w=detail?W:Math.round(W/3),h=detail?H:Math.round(H/3),c=make('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d',{willReadFrequently:true});
  const dialog=make('dialog');dialog.style.cssText='max-width:min(90vw,440px);padding:22px;background:#222832;color:#edf2f6;border:1px solid #586572;border-radius:12px';dialog.append(make('h2','','Estimating character shape'));const progress=make('p','','Preparing silhouette evidence…');dialog.append(progress);let stopped=false;button(dialog,'Cancel',()=>{stopped=true;progress.textContent='Restoring original shape…';});dialog.addEventListener('cancel',e=>{e.preventDefault();stopped=true;});document.body.append(dialog);setBusy(true);dialog.showModal();
  const tick=()=>new Promise(resolve=>setTimeout(resolve,0));let report='';
  try{
-  const evidence=[];for(const key of keys){const r=refs[key];if(!r.img)continue;const photo=autoPhotoMask(r,ctx,w,h);if(!photo)continue;const model=autoModelMask(r,ctx,w,h);const rows=silhouetteEvidence(photo,model,w,h,key);if(rows.length)evidence.push({r,rows});}
-  if(!evidence.length)throw Error('No reliable silhouette evidence. Use plain-background, full-body references and align the overlays first.');
-  const available=new Set(evidence.flatMap(e=>e.rows.map(r=>r.region))),defs=fitCandidates.filter(([k,region])=>children[k]&&available.has(region)&&(!/\/r-/.test(k)||linked));
-  // Only explicitly supported jaw/chin width sliders, never inferred hidden facial details.
-  const face=catalog.find(d=>/^(chin|cheek)\//.test(d.mod)&&/(width|scale-horiz)/.test(d.mod)&&!/[lr]-/.test(d.mod.split('/')[1]));if(face&&available.has('face'))defs.push([face.mod,'face',face.label]);
-  const current={};let trialCount=0;const loss=()=>{const by={};for(const e of evidence){const m=autoModelMask(e.r,ctx,w,h);for(const region of available){const v=silhouetteLoss(m,w,e.rows,region);if(v!==null)(by[region]??=[]).push(v);}}return Object.fromEntries(Object.entries(by).map(([k,vs])=>[k,vs.reduce((a,b)=>a+b,0)/vs.length]));};
+  const evidence=[];for(const key of keys){const r=refs[key];if(!r.img)continue;if(detail&&((mode==='face'&&key==='back')||(mode==='arms'&&(key==='side'||key==='right'))))continue;
+   const photo=autoPhotoMask(r,ctx,w,h),points=detail?fitScreenPoints(r,w,h):null;let rows=[];
+   if(photo){const model=autoModelMask(r,ctx,w,h);rows=detail?detailEvidence(photo,model,w,h,key,points,mode):silhouetteEvidence(photo,model,w,h,key);}
+   if(detail)rows.push(...detailLandmarks(points,fitPhotoMarks(r,w,h),key,mode));if(rows.length)evidence.push({r,rows});
+  }
+  if(!evidence.length)throw Error(detail?'No reliable face/arm evidence. Align the overlays; use plain-background references or add visible facial/joint landmarks.':'No reliable silhouette evidence. Use plain-background, full-body references and align the overlays first.');
+  const available=new Set(evidence.flatMap(e=>e.rows.map(r=>r.region)));
+  const defs=detail?detailCandidates(Object.keys(children),available,linked).map(([k,region])=>[k,region,catalog.find(d=>d.mod===k)?.label||k]):fitCandidates.filter(([k,region])=>children[k]&&available.has(region)&&(!/\/r-/.test(k)||linked));
+  if(!detail){const face=catalog.find(d=>/^(chin|cheek)\//.test(d.mod)&&/(width|scale-horiz)/.test(d.mod)&&!/[lr]-/.test(d.mod.split('/')[1]));if(face&&available.has('face'))defs.push([face.mod,'face',face.label]);}
+  if(!defs.length)throw Error('Evidence found for '+[...available].join(', ')+' but no compatible enabled shape sliders; enable symmetry for paired arm sliders.');
+  let trialCount=0;const loss=()=>{const by={};for(const e of evidence){const m=autoModelMask(e.r,ctx,w,h),points=detail?fitScreenPoints(e.r,w,h):null;for(const region of available){const v=detail?detailLoss(m,w,h,e.rows,points,region):silhouetteLoss(m,w,e.rows,region);if(v!==null)(by[region]??=[]).push(v);}}return Object.fromEntries(Object.entries(by).map(([k,vs])=>[k,vs.reduce((a,b)=>a+b,0)/vs.length]));};
   const overall=l=>Object.values(l).reduce((a,b)=>a+b,0)/Object.keys(l).length;
   const baseline=loss();let best=baseline;
-  for(const step of [.065,.03])for(const [key,region,label] of defs){
+  for(const step of detail?[.10,.055,.025]:[.065,.03])for(const [key,region,label] of defs){
    if(stopped)break;const m=children[key],range=m.max-m.min,base=m.getValue(),partner=linked?pairs.get(key):null,companion=typeof partner==='string'&&children[partner]?partner:null,snapshot={[key]:base};if(companion)snapshot[companion]=children[companion].getValue();
    let win=null,winLoss=best;for(const sign of [-1,1]){
-    if(stopped)break;const v=Math.max(m.min,Math.min(m.max,base+sign*range*step));if(Math.abs(v-base)<1e-6||Math.abs(v-original[key])>range*.15)continue;
+    if(stopped)break;const v=Math.max(m.min,Math.min(m.max,base+sign*range*step));if(Math.abs(v-base)<1e-6||Math.abs(v-original[key])>range*(detail?.24:.15))continue;
     progress.textContent='Checking '+label+' · '+(++trialCount)+' trials';await tick();if(stopped)break;
     applySymmetricModifier(children,pairs,key,v,linked,false);refreshFitMesh();
     if(sharedLocks.scale&&Math.abs(rawMeshHeight()-height)>.15){setShapeValues(snapshot);refreshFitMesh();continue;}
     const l=loss();
-    if(conservativeStep(l[region],winLoss[region],v-original[key],range)&&overall(l)<overall(winLoss)-.02&&Object.keys(l).every(k=>l[k]<=best[k]+Math.max(.15,best[k]*.08))){win=Object.fromEntries(Object.keys(snapshot).map(k=>[k,children[k].getValue()]));winLoss=l;}
+    if(detail?(l[region]+.002*((v-original[key])/range)**2<winLoss[region]-.000015&&overall(l)<overall(winLoss)-.000005&&Object.keys(l).every(k=>l[k]<=best[k]+Math.max(.0015,best[k]*.20))):(conservativeStep(l[region],winLoss[region],v-original[key],range)&&overall(l)<overall(winLoss)-.02&&Object.keys(l).every(k=>l[k]<=best[k]+Math.max(.15,best[k]*.08)))){win=Object.fromEntries(Object.keys(snapshot).map(k=>[k,children[k].getValue()]));winLoss=l;}
     setShapeValues(snapshot);refreshFitMesh();
    }
    if(win){setShapeValues(win);refreshFitMesh();best=winLoss;}
   }
-  if(!stopped){const final=shapeValues(),changes=Object.fromEntries(Object.entries(final).filter(([k,v])=>Math.abs(v-original[k])>1e-5));const improvement=100*(1-overall(best)/Math.max(.00001,overall(baseline)));report=Object.keys(changes).length?'Proposed '+Object.keys(changes).length+' slider changes · robust silhouette error reduced '+Math.max(0,improvement).toFixed(0)+'% on '+evidence.length+' of '+keys.length+' views. Regions: '+[...available].join(', ')+'.':'No conservative improvement found · original shape retained. Try refining alignment or excluding obstructed views.';if(Object.keys(changes).length)autoShapeProposal={signature,original,changes,report};}
+  if(!stopped){const final=shapeValues(),changes=Object.fromEntries(Object.entries(final).filter(([k,v])=>Math.abs(v-original[k])>1e-5));const improvement=100*(1-overall(best)/Math.max(.00001,overall(baseline)));report=Object.keys(changes).length?'Proposed '+Object.keys(changes).length+' slider changes · robust silhouette error reduced '+Math.max(0,improvement).toFixed(0)+'% on '+evidence.length+' of '+keys.length+' views. Evidence: '+[...available].map(k=>k+' ('+evidence.reduce((n,e)=>n+e.rows.filter(r=>r.region===k).length,0)+')').join(', ')+'.':'No conservative improvement found · original shape retained. Evidence: '+[...available].join(', ')+'. Try refining alignment, marking endpoints, or excluding obstructed views.';if(Object.keys(changes).length)autoShapeProposal={signature,original,changes,report};}
   else report='Automatic fit cancelled · original shape retained.';
  }catch(e){report='Shape estimate unavailable: '+e.message;console.error(e);}
  finally{setShapeValues(original);refreshFitMesh();meshRevision++;for(const r of Object.values(refs))r.meshCacheKey=null;dialog.close();dialog.remove();c.width=c.height=1;setBusy(false);flush();status(report);}
