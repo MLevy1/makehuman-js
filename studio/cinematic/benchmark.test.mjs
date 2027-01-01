@@ -35,3 +35,8 @@ assert.equal(settings({materialMode:'bad'}).materialMode,'original');
 const scene=new THREE.Group(),original=new THREE.MeshStandardMaterial({name:'Skin',roughness:.3}),cloth=new THREE.MeshStandardMaterial({name:'T-shirt',roughness:.96}),body=new THREE.Mesh(new THREE.BoxGeometry(),original),shirt=new THREE.Mesh(new THREE.BoxGeometry(),cloth);
 scene.add(body,shirt);const manager=createMaterialOverrides(scene,'fixture');manager.apply('corrected',defaults);assert.notEqual(body.material,original);assert.equal(body.material.roughness,.58);assert.equal(shirt.material,cloth);assert.equal(original.roughness,.3);manager.apply('enhanced',defaults);assert(body.material.normalMap);assert.equal(body.material.roughness,.58);manager.apply('original',defaults);assert.equal(body.material,original);manager.apply('enhanced',defaults);manager.dispose();assert.equal(body.material,original);assert.equal(shirt.material,cloth);
 console.log('Material classification, preset validation, untouched source and reversible material assignment passed.');
+
+import {photoCamera,photoPresets} from './benchmark.mjs';
+for(const plate of ['beach','dock','custom']){const cfg=settings({...photoPresets[plate],plate});const c=photoCamera(cfg,true);assert.equal(cfg.plate,plate);assert(Math.abs(Math.hypot(c.x-c.targetX,c.z-c.targetZ)-cfg.photoDistance)<1e-9);assert(Math.abs(Math.atan((c.y-c.targetY)/cfg.photoDistance)-Math.atan((1-2*cfg.photoHorizon)*Math.tan(cfg.photoFov*Math.PI/360)))<1e-9);assert.deepEqual(timeline(5,cfg),timeline(5,defaults));}
+assert.equal(settings({plate:'bad'}).plate,'none');assert.equal(settings({photoDistance:-1}).photoDistance,3);
+console.log('Photo camera calibration and motion invariance passed.');

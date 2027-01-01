@@ -69,6 +69,7 @@ const cineStyle=await readFile(join(dir,'cinematic','cinematic.css'));
 const cineStyleName='cinematic-'+hash(cineStyle)+'.css';await writeFile(join(cineDir,cineStyleName),cineStyle);
 const cineHTML=await readFile(join(dir,'cinematic','index.html'),'utf8');
 await writeFile(join(cineDir,'index.html'),cineHTML.replace('./cinematic.js','./'+cineName).replace('./cinematic.css','./'+cineStyleName));
+await cp(join(dir,'cinematic','plates'),join(cineDir,'plates'),{recursive:true});
 await cp(join(dir,'workspace'),join(dist,'workspace'),{recursive:true});
 await writeFile(join(dist,'.nojekyll'),'');
 console.log('Character Studio ready in studio/dist:',appName,styleName);
