@@ -37,3 +37,12 @@ assert.deepEqual(decodePose({params:[...rig.params].reverse()},pose),[45,21]);as
 assert.throws(()=>parseProject({format:'reference-studio-1',character:old}));assert.throws(()=>parseProject({format:'character-studio-1',modifiers:[]}));
 await assert.rejects(photoBlob('https://example.com/photo.png'));
 console.log('Legacy shape, full workspace, portable embedded photo, recovery clone and named pose restoration passed.');
+
+// Existing 3-view local journals recover without losing their alignment;
+// new workspaces retain the independently calibrated second side.
+const {readJournal,writeJournal,mergeRecovery,JOURNAL_KEY,viewKeys}=await import('./workspace-storage.js');
+const store={data:{},setItem(k,v){this.data[k]=v},getItem(k){return this.data[k]}};
+const legacy={format:FORMAT,character:old,recoveryRevision:1,views:{front:{photo:null,photoId:''},side:{photo:null,photoId:''},back:{photo:null,photoId:''}}};
+store.setItem(JOURNAL_KEY,JSON.stringify(legacy));assert.equal(readJournal(store).views.right.photo,null);assert(viewKeys.includes('right'));
+const newer={...legacy,recoveryRevision:2,views:{...legacy.views,right:{photo,photoId:'right1',camera:{yaw:5}}}};writeJournal(store,newer);const journal=readJournal(store);assert.equal(journal.views.right.photoId,'right1');assert.equal(mergeRecovery(newer,journal).views.right.photo,photo);
+console.log('Legacy journal migration and independent second-side recovery passed');
