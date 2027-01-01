@@ -23,7 +23,7 @@ import {W,H,FLOOR,HEAD,pixelsPerDM,calibratedPhoto,toPhoto,toCanvas,validHeightP
 import {defaultCamera,baseYaw,basis,projectPoint,fitCamera,fitOverheadWrists,rmsError,residuals,cameraLimits,perspectiveDistance} from './camera-fit.js';
 import {createPoseRig,zeroPose,relaxedStandingPose,editPoseAngle,symmetricPose,constrainPoseChange,posedPoints,landmarkAxes,applyPose,resetPose,fitCameraAndPose,beginLandmarkDrag,dragLandmark,beginLandmarkPosition,moveLandmarkPosition,isDraggable,twistParameter,fitGroundPose} from './pose-fit.js';
 import {sceneKeys,defaultGround,normalizeGround,sceneEvidence,sceneCost,fitSceneCamera,contactState,supportEstimate} from './scene-fit.js';
-import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys,photoIdentity,newPhotoIdentity,writeJournal,readJournal,clearJournal,mergeRecovery,writeCharacterHandoff} from './workspace-storage.js';
+import {FORMAT,openRecovery,readRecovery,writeRecovery,clearRecovery,parseProject,encodePose,decodePose,finite,normalizePoint,blobDataUrl,photoBlob,viewKeys,photoIdentity,newPhotoIdentity,writeJournal,readJournal,clearJournal,mergeRecovery,writeCharacterHandoff,writeProjectionHandoff,shapeDifferences} from './workspace-storage.js';
 import {defaultViewport,viewportPoint,unviewportPoint,panViewport,zoomViewport,MIN_ZOOM,MAX_ZOOM} from './viewport-navigation.js';
 
 const $=id=>document.getElementById(id);
@@ -1022,8 +1022,8 @@ function modifierSlider(parent,{mod,label}){
  input.oninput=()=>{out.textContent=Number(input.value).toFixed(2);apply(Number(input.value));};reset.onclick=()=>{apply(m.defaultValue,true);};
 }
 // Geometry fit is a dry run until the user explicitly accepts the proposal.
-let autoShapeProposal=null,autoShapeUndo=null;
-const fitShapeSignature=()=>JSON.stringify([characterData().modifiers,linked,targetHeight,sharedLocks,lockedHeight,Object.values(refs).map(r=>[r.photoId,r.name,r.head,r.floor,r.dx,r.dy,r.zoom,r.angle,r.flip,r.camera,r.pose,r.placement,r.marks])]);
+let autoShapeProposal=null,autoShapeUndo=null,autoShapeReport='';
+const fitShapeSignature=()=>JSON.stringify([Object.fromEntries(Object.entries(characterData().modifiers).map(([k,v])=>[k,Number.isFinite(v)?Math.round(v*1e5)/1e5:v])),linked,targetHeight,sharedLocks,lockedHeight,Object.values(refs).map(r=>[r.photoId,r.name,r.head,r.floor,r.dx,r.dy,r.zoom,r.angle,r.flip,r.camera,r.pose,r.placement,r.marks])]);
 const shapeValues=()=>Object.fromEntries(Object.entries(human.modifiers.children).map(([k,m])=>[k,m.getValue()]).filter(([,v])=>Number.isFinite(v)));
 function setShapeValues(values){const children=human.modifiers.children;for(const [k,v] of Object.entries(values)){const m=children[k];if(m&&Number.isFinite(v)&&Math.abs(m.getValue()-v)>1e-7)m.setValue(v);}}
 function refreshFitMesh(){bakeShape();calcBounds(false);rebuildPoseRig();}
@@ -1046,8 +1046,10 @@ function renderAutoShape(panel){
  const mode=make('select');mode.setAttribute('aria-label','Shape fitting region');for(const [value,label] of [['detail','Face & arms'],['face','Face only'],['arms','Arms only'],['body','Body proportions']]){const opt=make('option','',label);opt.value=value;mode.append(opt);}section.append(mode);
  const start=button(section,'Estimate shape from photos',()=>runAutoShape([...chosen],mode.value),'primary');start.disabled=!chosen.size;
  section.append(make('p','note','For detailed facial shape use front and side views. For arm length use straight-arm front/back views or mark shoulders, elbows and wrists. Black fingertips or white strips in the baked texture are not geometry defects.'));
- if(autoShapeProposal){const p=autoShapeProposal;if(p.signature!==fitShapeSignature()){autoShapeProposal=null;}else{section.append(make('p','note',p.report));for(const [key,v] of Object.entries(p.changes))section.append(make('p','note',(catalog.find(d=>d.mod===key)?.label||key)+' · '+p.original[key].toFixed(3)+' → '+v.toFixed(3)));const row=make('div','row');button(row,'Apply proposed shape',()=>{if(sharedLocks.shape||p.signature!==fitShapeSignature()){autoShapeProposal=null;renderPanel();status('Shape or reference changed · estimate again');return;}setShapeValues(p.changes);dirtyMesh=true;flush();autoShapeUndo={original:Object.fromEntries(Object.keys(p.changes).map(k=>[k,p.original[k]])),signature:fitShapeSignature()};autoShapeProposal=null;scheduleRecovery();renderPanel();status('Fitted shape applied · rebake textures before installing.');},'primary');button(row,'Discard proposal',()=>{autoShapeProposal=null;renderPanel();});section.append(row);}}
- if(autoShapeUndo&&autoShapeUndo.signature===fitShapeSignature())button(section,'Undo automatic shape fit',()=>{if(sharedLocks.shape)return;setShapeValues(autoShapeUndo.original);autoShapeUndo=null;dirtyMesh=true;flush();scheduleRecovery();renderPanel();status('Automatic shape changes undone');});
+ if(autoShapeProposal){const p=autoShapeProposal;if(p.signature!==fitShapeSignature()){autoShapeProposal=null;autoShapeReport='Shape or reference changed since the estimate. Estimate again.';}else{section.append(make('p','note',p.report));for(const [key,v] of Object.entries(p.changes))section.append(make('p','note',(catalog.find(d=>d.mod===key)?.label||key)+' · '+p.original[key].toFixed(3)+' → '+v.toFixed(3)));const row=make('div','row');button(row,'Apply proposed shape',()=>{if(sharedLocks.shape||p.signature!==fitShapeSignature()){autoShapeProposal=null;renderPanel();status('Shape or reference changed · estimate again');return;}setShapeValues(p.changes);dirtyMesh=true;flush();const applied=shapeDifferences(p.original,shapeValues());autoShapeReport=applied.length?'Applied '+applied.length+' slider changes · send shape only to inspect geometry, or rebake and send skin + shape. Largest: '+applied.slice(0,4).map(x=>(catalog.find(d=>d.mod===x.key)?.label||x.key)+' '+x.delta.toFixed(3)).join(', '):'No slider values actually changed. Original shape retained.';autoShapeUndo={original:Object.fromEntries(Object.keys(p.changes).map(k=>[k,p.original[k]])),signature:fitShapeSignature()};autoShapeProposal=null;scheduleRecovery();renderPanel();status(autoShapeReport);},'primary');button(row,'Discard proposal',()=>{autoShapeProposal=null;autoShapeReport='Proposal discarded · shape unchanged.';renderPanel();});section.append(row);}}
+ if(!autoShapeProposal&&autoShapeReport)section.append(make('p','note',autoShapeReport));
+ button(section,'Send current shape only to Character Studio',()=>{if(autoShapeProposal){status('Apply or discard the proposal first.');return;}if(confirm('Apply the current Reference Studio geometry to the locally saved Character Studio character? Existing skin, attachments and pose are retained. Rebake the texture afterwards.'))void sendProjectionToCharacter(null).catch(e=>status(e.message));});
+ if(autoShapeUndo&&autoShapeUndo.signature===fitShapeSignature())button(section,'Undo automatic shape fit',()=>{if(sharedLocks.shape)return;setShapeValues(autoShapeUndo.original);autoShapeUndo=null;dirtyMesh=true;flush();autoShapeReport='Automatic shape changes undone.';scheduleRecovery();renderPanel();status(autoShapeReport);});
  panel.append(section);
 }
 async function runAutoShape(keys,mode='body'){
@@ -1085,7 +1087,7 @@ async function runAutoShape(keys,mode='body'){
   if(!stopped){const final=shapeValues(),changes=Object.fromEntries(Object.entries(final).filter(([k,v])=>Math.abs(v-original[k])>1e-5));const improvement=100*(1-overall(best)/Math.max(.00001,overall(baseline)));report=Object.keys(changes).length?'Proposed '+Object.keys(changes).length+' slider changes · robust silhouette error reduced '+Math.max(0,improvement).toFixed(0)+'% on '+evidence.length+' of '+keys.length+' views. Evidence: '+[...available].map(k=>k+' ('+evidence.reduce((n,e)=>n+e.rows.filter(r=>r.region===k).length,0)+')').join(', ')+'.':'No conservative improvement found · original shape retained. Evidence: '+[...available].join(', ')+'. Try refining alignment, marking endpoints, or excluding obstructed views.';if(Object.keys(changes).length)autoShapeProposal={signature,original,changes,report};}
   else report='Automatic fit cancelled · original shape retained.';
  }catch(e){report='Shape estimate unavailable: '+e.message;console.error(e);}
- finally{setShapeValues(original);refreshFitMesh();meshRevision++;for(const r of Object.values(refs))r.meshCacheKey=null;dialog.close();dialog.remove();c.width=c.height=1;setBusy(false);flush();status(report);}
+ finally{setShapeValues(original);refreshFitMesh();if(autoShapeProposal)autoShapeProposal.signature=fitShapeSignature();autoShapeReport=report;meshRevision++;for(const r of Object.values(refs))r.meshCacheKey=null;dialog.close();dialog.remove();c.width=c.height=1;setBusy(false);flush();status(report);}
 }
 
 function renderFit(panel){
@@ -1111,6 +1113,7 @@ function launchTextureProjection(){
   openTextureProjection({
    references:()=>Object.values(refs).filter(r=>r.img),
    shape:()=>characterData().modifiers,
+   sendProjection:record=>sendProjectionToCharacter(record),
    faces:()=>nativeFaces(human.mesh),
    capture:(r,faces,mirror=false)=>{
     const origin=human.position.clone(),rotation=human.quaternion.clone(),frame=cameraFrame();
@@ -1318,6 +1321,14 @@ async function saveCharacterWithPhotos(){
  try{flush();const data=characterData();data.referencePhotos=[];for(const r of Object.values(refs))if(r.photo)data.referencePhotos.push({name:titles[r.key]+(r.name?' · '+r.name:''),key:r.key,photo:await livePhotoData(r),angle:r.angle,flip:r.flip});
  download('reference-character-with-photos.json',JSON.stringify(data),'application/json');status('Character and reference photos saved');}
  catch(e){status('Save failed: '+e.message);}finally{setBusy(false);scheduleRecovery();}
+}
+async function sendProjectionToCharacter(record){
+ if(!loaded||busy)throw Error('Reference Studio is busy.');
+ if(autoShapeProposal)throw Error('Apply or discard the pending shape proposal first.');
+ setBusy(true);status('Preparing character update…');
+ try{flush();const data={format:'projection-handoff-1',savedAt:new Date().toISOString(),kind:record?'skin-shape':'shape',skin:record?.skin||null,modifiers:record?null:characterData().modifiers};const db=await openRecovery();try{await writeProjectionHandoff(db,data);}finally{db.close();}
+  recoveryDirty=true;await saveRecovery(true);location.href='../?projection=1';
+ }catch(e){setBusy(false);status('Transfer unavailable: '+e.message);throw e;}
 }
 async function sendToCharacterStudio(){
  if(!loaded||busy)return;

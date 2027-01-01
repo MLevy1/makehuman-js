@@ -103,3 +103,15 @@ export const clearCharacterHandoff=db=>transaction(db,'readwrite',s=>s.delete(HA
 export const writeComparison=(db,data)=>transaction(db,'readwrite',s=>s.put(data,COMPARISON));
 export const readComparison=db=>transaction(db,'readonly',s=>s.get(COMPARISON));
 export const clearComparison=db=>transaction(db,'readwrite',s=>s.delete(COMPARISON));
+
+// Shape/skin transfer is separate from the full character-and-photos handoff.
+// The recipient keeps the currently saved Character Studio project and wardrobe.
+const PROJECTION_HANDOFF='projection-handoff';
+export const writeProjectionHandoff=(db,data)=>transaction(db,'readwrite',s=>s.put(data,PROJECTION_HANDOFF));
+export const readProjectionHandoff=db=>transaction(db,'readonly',s=>s.get(PROJECTION_HANDOFF));
+export const clearProjectionHandoff=db=>transaction(db,'readwrite',s=>s.delete(PROJECTION_HANDOFF));
+export function shapeDifferences(current,expected,tolerance=1e-4){
+ const rows=[];for(const [key,value] of Object.entries(expected||{})){
+  const before=current?.[key];if(Number.isFinite(before)&&Number.isFinite(value)&&Math.abs(before-value)>tolerance)rows.push({key,before,after:value,delta:value-before});
+ }return rows.sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
+}

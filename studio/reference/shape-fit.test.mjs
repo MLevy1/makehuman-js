@@ -24,3 +24,12 @@ const measured=detailLandmarks(pts,marks,'front','arms');assert(measured.some(r=
 const keys=['armslegs/r-upperarm-skinny|fat','armslegs/r-lowerarm-scale-vert-decr|incr','nose/nose-scale-depth-decr|incr','macrodetails/Age'];
 assert.deepEqual(detailCandidates(keys,new Set(['upperarm','forearm-length','nose']),true).map(x=>x[0]),keys.slice(0,3));assert.equal(detailCandidates(keys,new Set(['upperarm']),false).length,0);
 console.log('Anatomy-anchored detail evidence tests passed');
+
+import {shapeDifferences,writeProjectionHandoff,readProjectionHandoff,clearProjectionHandoff,writeCharacterHandoff,readCharacterHandoff} from './workspace-storage.js';
+assert.deepEqual(shapeDifferences({nose:.1,arm:.2},{nose:.10000002,arm:.2}),[]);
+assert.deepEqual(shapeDifferences({nose:.1,arm:.2},{nose:.3,arm:.2,unknown:.8}).map(x=>x.key),['nose']);
+const slots=new Map();
+const fakeDB={transaction(){const tx={objectStore(){const req=(op)=>{const r={};queueMicrotask(()=>{r.result=op();r.onsuccess?.();tx.oncomplete?.();});return r;};return {put:(v,k)=>req(()=>slots.set(k,v)),get:k=>req(()=>slots.get(k)),delete:k=>req(()=>slots.delete(k))};}};return tx;}};
+const packet={format:'projection-handoff-1',kind:'skin-shape',skin:'imported/abc/abc.json'};
+await writeCharacterHandoff(fakeDB,{format:'reference-studio-1'});await writeProjectionHandoff(fakeDB,packet);assert.deepEqual(await readProjectionHandoff(fakeDB),packet);await clearProjectionHandoff(fakeDB);assert.equal(await readProjectionHandoff(fakeDB),undefined);assert.equal((await readCharacterHandoff(fakeDB)).format,'reference-studio-1');
+console.log('Exact projection handoff slots and slider-difference tests passed');
