@@ -19,7 +19,7 @@ function transaction(db,mode,op){
 export const readRecovery=db=>transaction(db,'readonly',s=>s.get(KEY));
 export const writeRecovery=(db,data)=>transaction(db,'readwrite',s=>s.put(data,KEY));
 export const clearRecovery=db=>transaction(db,'readwrite',s=>s.delete(KEY));
-export const viewKeys=['front','side','back'];
+export const viewKeys=['front','side','back','right'];
 export const finite=(n,fallback,min=-1e6,max=1e6)=>typeof n==='number'&&Number.isFinite(n)?Math.max(min,Math.min(max,n)):fallback;
 export function normalizePoint(p){return p&&Number.isFinite(p.x)&&Number.isFinite(p.y)?{x:p.x,y:p.y}:null;}
 const poseKey=p=>p.joint+'|'+p.label;
@@ -78,7 +78,7 @@ export function writeJournal(storage,data){
 }
 export function readJournal(storage){
  const raw=storage.getItem(JOURNAL_KEY);if(!raw)return null;
- const data=JSON.parse(raw);if(!parseProject(data).workspace||!Number.isFinite(data.recoveryRevision)||!viewKeys.every(k=>data.views[k]&&typeof data.views[k].photoId==='string'&&data.views[k].photo===null))throw Error('Invalid recovery journal');
+ const data=JSON.parse(raw);if(data?.views&&!Object.hasOwn(data.views,'right'))data.views.right={photo:null,photoId:''};if(!parseProject(data).workspace||!Number.isFinite(data.recoveryRevision)||!viewKeys.every(k=>data.views[k]&&typeof data.views[k].photoId==='string'&&data.views[k].photo===null))throw Error('Invalid recovery journal');
  return data;
 }
 export function clearJournal(storage){storage.removeItem(JOURNAL_KEY);}
