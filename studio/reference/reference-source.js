@@ -1003,6 +1003,7 @@ function launchTextureProjection(){
   flush();
   openTextureProjection({
    references:()=>Object.values(refs).filter(r=>r.img),
+   skin:()=>skin,
    faces:()=>nativeFaces(human.mesh),
    capture:(r,faces)=>{
     const origin=human.position.clone(),rotation=human.quaternion.clone(),frame=cameraFrame();
