@@ -3,11 +3,11 @@
 const D=Math.PI/180;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-export const baseYaw={front:0,side:90,back:180,right:-90};
+export const baseYaw={front:0,side:90,back:180,right:-90,top:0};
 export const defaultCamera=()=>({yaw:0,pitch:0,roll:0,dx:0,dy:0,zoom:1});
 export const cameraLimits={yaw:[-180,180],pitch:[-85,85],roll:[-180,180],zoom:[.1,12],distance:[1.5,300],shiftX:[-30,30],shiftY:[-30,30]};
 export function basis(which,{yaw=0,pitch=0,roll=0}={}){
- const t=((baseYaw[which]||0)+yaw)*D,p=pitch*D,r=roll*D;
+ const t=((baseYaw[which]||0)+yaw)*D,p=((which==='top'?90:0)+pitch)*D,r=roll*D;
  const st=Math.sin(t),ct=Math.cos(t),sp=Math.sin(p),cp=Math.cos(p),sr=Math.sin(r),cr=Math.cos(r);
  const right=[ct,0,-st],up=[-st*sp,cp,-ct*sp];
  return {direction:[st*cp,sp,ct*cp],right:right.map((x,i)=>x*cr+up[i]*sr),up:up.map((x,i)=>x*cr-right[i]*sr)};
@@ -100,3 +100,18 @@ export function fitCamera(pairs,which,frame,initial=defaultCamera(),fitScale=fal
  return {...best,ambiguous,nearLimit,scaleAtLimit,before:rmsError(pairs,which,initial,frame)};
 }
 
+
+// Two wrist observations provide a stable scale, roll and center for a true
+// overhead T-pose without pretending crown-to-floor height is visible.
+export function fitOverheadWrists(points,photo,frame){
+ const state={...defaultCamera(),projection:'orthographic'};
+ const a=projectPoint(points[0],'top',state,frame),b=projectPoint(points[1],'top',state,frame);
+ const dx=b.x-a.x,dy=b.y-a.y,px=photo[1].x-photo[0].x,py=photo[1].y-photo[0].y;
+ const d=Math.hypot(dx,dy),q=Math.hypot(px,py);
+ if(d<10||q<10)throw Error('Mark both wrists, well separated in the overhead image');
+ state.roll=((Math.atan2(py,px)-Math.atan2(dy,dx))/D+540)%360-180;
+ state.zoom=clamp(q/d,...cameraLimits.zoom);
+ const x=projectPoint(points[0],'top',state,frame),y=projectPoint(points[1],'top',state,frame);
+ state.dx=(photo[0].x+photo[1].x-x.x-y.x)/2;state.dy=(photo[0].y+photo[1].y-x.y-y.y)/2;
+ return state;
+}
