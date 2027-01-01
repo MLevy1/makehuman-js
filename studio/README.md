@@ -720,3 +720,12 @@ translucency is requested. Existing cutout hair settings and deliberate opacity
 are preserved. The assembled export now defaults to keeping covered body faces
 so the animation does not expose pre-cut holes; disable this option when retaining
 the clothing mask is preferable. Rest-pose clearance fitting is unchanged.
+
+
+### Reference Studio — Texture Projection v1
+
+Open **Texture Projection** in the header or the Save and export panel after aligning one or more reference photographs. The baker uses the exact current morphs, independent skeletal poses, camera calibration, photo transform and native MakeHuman body UV coordinates. Inspection zoom is ignored. It rasterizes camera depth for self-occlusion, rejects back-facing/grazing triangles, projects photo pixels with perspective-correct interpolation and blends multiple photographs by viewing angle. Use the per-photo exclusion brush to prevent hair, clothing and other unwanted pixels from being baked; white mask PNGs include, black exclude. Export masks separately to preserve them across reloads.
+
+Bake at 1024, 2048 or 4096 pixels (start at 1K on phones). Inspect the raw transparent PNG, UV confidence map (red: missing, green: higher confidence), or the baked 3D preview. UV island edge padding is applied outside valid body islands. Optionally load a matching base UV atlas or the aligned stock female texture to fill unobserved areas and export/install a MakeHuman skin for use in Character or Surface Studio. The app uses the existing shared workspace download interception. Raw photographs retain lighting; no albedo reconstruction, automatic segmentation, arbitrary mesh importing, or garment-specific UV mapping is included. The clothing output option names a masked projection on the body atlas only. Reference Studio stores photos at up to 2000 pixels on their longest dimension, so higher atlas resolutions do not create missing source detail.
+
+Rasterizer regression test: `node studio/reference/texture-bake.test.mjs`.
