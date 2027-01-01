@@ -742,3 +742,11 @@ Open Texture Projection as before, choose aligned photographs, and select **Bake
 - **Outputs:** choose a view, download its PNG, export a single ZIP with all layers, evidence maps, masks and the JSON review report, or install the combined result / underlying skin as a MakeHuman skin. Bakes are saved locally using matching photo IDs and recovered when opening the dialog again. A recovered bake may be older than current alignment, shape or review settings; use Bake & reconstruct to update it. Export a ZIP for portable backup.
 
 The native mesh, UV topology, pose and geometry fitting are unchanged. Test with `node studio/reference/texture-bake.test.mjs` and `node studio/reference/texture-reconstruct.test.mjs`.
+
+#### Material reconstruction v3
+
+- Garment completion uses body-part and height profiles from the photographed front/back fabric, with recorded visibility and arm/hand occlusion plus mesh-neighbor continuity. Weak or missing side evidence no longer defaults directly to skin where the garment is supported. Manual classifications retain priority.
+- Scalp reconstruction learns a hair palette from confident scalp observations and extends plausible hair over unobserved hair-bearing scalp. The separate underlying skin excludes projected hair and fabric.
+- Skin synthesis fits robust regional color corrections to the chosen base, smooths those corrections along the mesh, and selectively transfers photographed detail. Lighting reduction is adjustable (balanced by default); this is an approximation, not intrinsic albedo recovery.
+- An occlusion map distinguishes ordinary blockers and arm/hand occlusion; the underlying-skin preview now reports its own evidence percentages. Recovered v2 bakes need to be baked again for the new reconstruction. Try 1K first on mobile; 2K uses more memory. Raw projection still supports 4K.
+- All changes are texture-only: the slider fit, hair mesh and native UV topology remain untouched. The tests cover depth occlusion, cross-section garment completion, warm scalp hair and continuous skin synthesis with synthetic cases.
