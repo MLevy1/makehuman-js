@@ -727,11 +727,24 @@ function renderMaterials(){
  const backup=make('button','subtle','Backup asset and material library');backup.disabled=!library.records.size;backup.onclick=()=>action(async()=>download('character-studio-assets.zip',await library.backup(),'application/zip'),'Library backup downloaded');section.append(backup);
 }
 
+let previousProjectionShape=null;
+function applyProjectionShape(values){
+ const children=human.modifiers.children,ancestry=['macrodetails/African','macrodetails/Asian','macrodetails/Caucasian'];
+ const all=ancestry.every(k=>Number.isFinite(values[k])&&children[k]);
+ if(all){const f=human.factors,old=f.blockEthnicUpdates;f.blockEthnicUpdates=true;try{for(const k of ancestry)children[k].setValue(Math.max(0,Math.min(1,values[k])));}finally{f.blockEthnicUpdates=old;}}
+ for(const [k,v] of Object.entries(values)){const m=children[k];if(m&&Number.isFinite(v)&&!(all&&ancestry.includes(k)))m.setValue(Math.max(m.min,Math.min(m.max,v)));}
+ flush();sync();
+}
 function renderAppearance(){
  generatedHairControls($('panel'));
  const materialLink=make('button','primary','Edit eyes and materials');materialLink.onclick=()=>{materialTarget='';showTab('materials');};$('panel').append(materialLink);
  const r=details('Skin');select(r,'Skin texture',[...skinChoices.map(p=>[p,p===alignedFemaleSkin?'Young Caucasian Female · Aligned (2048 px)':p===originalFemaleSkin?'Young Caucasian Female · Original (512 px)':title(p.split('/').pop())]),...[...library.records.values()].filter(r=>r.kind==='skin').map(r=>[libraryKey(r),r.name+' · imported'])],skin,v=>action(()=>changeSkin(v),'Skin updated'));
  r.append(make('p','preview-note','Aligned skin corrects the original female texture landmarks. Existing projects keep their selected skin; switch here to compare.'));
+ if(assetRecord(skin)?.hasReferenceShape){
+  r.append(make('p','preview-note','This projected skin includes the exact neutral shape used at bake time. Apply it to align the mesh with the texture without replacing existing assets or pose.'));
+  const match=make('button','primary','Match shape to projected skin');match.onclick=()=>action(async()=>{const rec=await library.get(recordId(skin));if(!rec?.referenceShape)throw Error('No saved bake shape');if(!confirm('Apply the shape used to bake this texture? Current shape sliders will change; skin, attachments, and pose are retained.'))return;previousProjectionShape=human.modifiers.exportConfig();applyProjectionShape(rec.referenceShape);},'Projection shape reviewed');r.append(match);
+  if(previousProjectionShape){const undo=make('button','','Undo shape match');undo.onclick=()=>action(async()=>{if(!confirm('Restore the shape from before the match? This also replaces any subsequent shape slider edits.'))return;applyProjectionShape(previousProjectionShape);previousProjectionShape=null;},'Previous shape restored');r.append(undo);}
+ }
  renderSkinTone();
  const groom=make('section','body-overview');groom.append(make('h2','','Surface Studio'));const launch=make('button','primary','Open Surface Studio');launch.onclick=()=>{try{sessionStorage.setItem('hair-studio-handoff-v1',JSON.stringify(projectSnapshot()));}catch{}saveRecovery();location.href='./hair/?current=1';};groom.append(launch,make('p','preview-note','Edit layered hair growth, tattoos and pigmentation on the 3D skin, then bake a reusable skin texture.'));$('panel').append(groom);
  hairFitSection($('panel'),true);renderBodyHair();
