@@ -4,7 +4,7 @@ import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,nor
 import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
 import {foregroundMask,alphaMask,maskBounds,silhouetteEvidence,silhouetteLoss,conservativeStep,detailEvidence,detailLandmarks,detailLoss,detailCandidates,detailStep,snapshotVertices,meshDisplacement} from './shape-fit.mjs';
 import {normalizeDirectFit} from '../../src/js/human/direct-fit.mjs';
-import {directEvidence,contourMetric} from './direct-fit-evidence.mjs';
+import {directEvidence,contourMetric,sideRegistration} from './direct-fit-evidence.mjs';
 import {buildMirrorMap} from './texture-bake.mjs';
 let textureMirrorMap=null;
 import * as THREE from 'three';
@@ -1030,9 +1030,29 @@ let autoShapeProposal=null,autoShapeUndo=null,autoShapeReport='',directFitReport
 const directFitActive=()=>!!human?.targets?.experimentalDirectFit;
 function setDirectFit(fit){human.targets.experimentalDirectFit=normalizeDirectFit(fit);refreshFitMesh();}
 function clearDirectFit(){if(busy||sharedLocks.shape)return;setDirectFit(null);directFitReport='Direct fit removed · original modifier shape restored.';dirtyMesh=true;flush();renderPanel();scheduleRecovery();status(directFitReport);}
+function registerProfileCameras(entries,ctx){
+ const estimate=sideRegistration(entries.filter(e=>['side','right'].includes(e.key)).map(e=>({...e,model:autoModelMask(refs[e.key],ctx,W,H),dx:refs[e.key].camera.dx,locked:locked(refs[e.key],'camera')})),W,H);
+ const details=[];
+ for(const [key,dx] of Object.entries(estimate.offsets)){const r=refs[key],delta=dx-(Number(r.camera.dx)||0);r.previousCamera={...r.camera};r.camera={...r.camera,dx};r.fitResult=null;r.meshCacheKey=null;details.push(titles[key]+' '+(delta>=0?'+':'')+delta.toFixed(1)+' px');}
+ return estimate.reason+(details.length?' '+details.join(' · ')+' · mesh geometry unchanged by registration.':'');
+}
+function levelReference(r){
+ const side=r.key==='side'||r.key==='right';
+ return r.img&&r.camera.projection!=='perspective'&&validHeightPoints(r.head,r.floor)&&Math.abs(r.camera.yaw||0)<2&&Math.abs(r.camera.pitch||0)<2&&Math.abs(r.camera.roll||0)<2&&Math.abs((r.camera.zoom||1)-1)<.04&&Math.abs(r.camera.dx||0)<(side?H*.15:12)&&Math.abs(r.camera.dy||0)<12&&Math.abs((r.zoom||1)-1)<.04&&Math.abs(r.angle||0)<2;
+}
+async function alignSideViews(){
+ if(busy)return;flush();setBusy(true);status('Aligning profile camera origins…');await new Promise(r=>setTimeout(r,20));
+ const c=make('canvas');c.width=W;c.height=H;
+ try{const ctx=c.getContext('2d',{willReadFrequently:true}),entries=['side','right'].filter(k=>levelReference(refs[k])).map(key=>({key,photo:autoPhotoMask(refs[key],ctx,W,H,true)}));
+  if(!entries.length)throw Error('Use a level, height-calibrated orthographic side view.');
+  directFitReport=registerProfileCameras(entries,ctx);flush();status(directFitReport);
+ }catch(e){directFitReport='Profile alignment: '+e.message;status(directFitReport);}
+ finally{c.width=c.height=1;setBusy(false);scheduleRecovery();}
+}
 function renderDirectFit(panel){
  const part=make('section','fit-workflow');
  part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Fine face, arms, fingers, hair and hidden surfaces are not reconstructed.'));
+ button(part,'Align side views',alignSideViews).disabled=busy||!['side','right'].some(k=>levelReference(refs[k])&&!locked(refs[k],'camera'));
  button(part,directFitActive()?'Recalculate direct fit':'Fit geometry directly',runDirectFit,'primary').disabled=busy||!!autoShapeProposal||sharedLocks.shape||sharedLocks.scale||!['front','back','side','right'].some(k=>refs[k].img);
  if(directFitActive()){
   part.append(make('p','note','Direct deformation is active. Compare the overlay, bake a texture preview or export the fitted base OBJ. Character Studio transfer is intentionally unavailable in this experiment; remove the direct fit to return to the standard workflow.'));
@@ -1048,18 +1068,23 @@ async function runDirectFit(){
  const keys=['front','back','side','right'].filter(k=>refs[k].img&&refs[k].camera.projection!=='perspective');
  const heightKeys=keys.filter(k=>validHeightPoints(refs[k].head,refs[k].floor));
  if(!heightKeys.length){status('Direct fit needs at least one full-height calibrated orthographic reference.');return;}
- const eligible=heightKeys.filter(k=>{const r=refs[k];return Math.abs(r.camera.yaw||0)<2&&Math.abs(r.camera.pitch||0)<2&&Math.abs(r.camera.roll||0)<2&&Math.abs((r.camera.zoom||1)-1)<.04&&Math.abs(r.camera.dx||0)<12&&Math.abs(r.camera.dy||0)<12&&Math.abs((r.zoom||1)-1)<.04&&Math.abs(r.angle||0)<2;});
+ const eligible=heightKeys.filter(k=>levelReference(refs[k]));
  if(!eligible.length){status('Direct fit needs a level, height-calibrated orthographic overlay without large camera offsets. Use the imported calibration or reset the camera first.');return;}
  setBusy(true);status('Calibrating direct geometry…');await new Promise(r=>setTimeout(r,30));
  const c=make('canvas');c.width=W;c.height=H;const ctx=c.getContext('2d',{willReadFrequently:true});
  try{
   setDirectFit(null);const baseline=snapshotVertices(human.mesh.geometry.vertices,body),minY=bounds.minY,maxY=bounds.maxY,scale=targetHeight/((maxY-minY)*10);
   if(scale<.55||scale>1.8)throw Error('Reference height is outside the safe experimental range');
-  const photos=eligible.map(key=>({key,photo:autoPhotoMask(refs[key],ctx,W,H,true)})).filter(e=>e.photo);
+  const candidatesPhotos=eligible.map(key=>({key,photo:autoPhotoMask(refs[key],ctx,W,H,true)})),photos=candidatesPhotos.filter(e=>e.photo);
   if(!photos.length)throw Error('No reliable full-body foreground. Use a plain background and uncropped head and feet.');
   const sample=()=>photos.map(e=>({...e,model:autoModelMask(refs[e.key],ctx,W,H)}));
-  const initial=sample(),baseError=contourMetric(initial,W,H);
   const heightFit={version:1,minY,maxY,scale,width:[],depth:[]};
+  setDirectFit(heightFit);
+  // Register profile camera origin before any shape-dependent evidence.
+  // Compare geometry at the same registered camera offsets.
+  const registration=registerProfileCameras(candidatesPhotos,ctx);
+  setDirectFit(null);
+  const baseError=contourMetric(sample(),W,H);
   setDirectFit(heightFit);
   const aligned=sample(),alignedError=contourMetric(aligned,W,H),evidence=directEvidence(aligned,W,H);
   if(!evidence.valid)throw Error('Height alone could not register the reference silhouettes. Check pose, camera and crown/floor calibration.');
@@ -1071,9 +1096,9 @@ async function runDirectFit(){
   setDirectFit(best);
   const motion=meshDisplacement(baseline,human.mesh.geometry.vertices,body),supported=evidence.regions.filter(e=>e.verified),uncertain=evidence.regions.filter(e=>!e.verified).map(e=>e.region+' '+e.axis);
   if(!motion.moved)throw Error('No measurable direct vertex movement');
-  directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Not inferred: '+(uncertain.join(', ')||'none')+'. '+evidence.rejected.join('; ');
+  directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Not inferred: '+(uncertain.join(', ')||'none')+'. '+evidence.rejected.join('; ')+' '+registration;
   dirtyMesh=true;flush();status(directFitReport);
- }catch(e){setDirectFit(previous);dirtyMesh=true;flush();directFitReport='Direct fit stopped: '+e.message;status(directFitReport);console.error(e);}
+ }catch(e){setDirectFit(previous);dirtyMesh=true;flush();directFitReport='Direct fit stopped: '+e.message+' Any validated side-camera alignment is retained.';status(directFitReport);console.error(e);}
  finally{c.width=c.height=1;setBusy(false);scheduleRecovery();}
 }
 

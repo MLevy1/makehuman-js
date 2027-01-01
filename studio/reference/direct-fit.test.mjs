@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {normalizeDirectFit,applyDirectFit} from '../../src/js/human/direct-fit.mjs';
-import {directEvidence,contourMetric} from './direct-fit-evidence.mjs';
+import {directEvidence,contourMetric,sideRegistration} from './direct-fit-evidence.mjs';
 import {readReferenceSet} from './reference-pack.mjs';
 const w=180,h=240;
 const mask=(width,height=200,top=20)=>{
@@ -32,4 +32,16 @@ const files={'reference-set.json':enc({format:'reference-set-1',views:{front:{fi
 assert.equal(readReferenceSet(files).heightCm,162);
 assert.equal(readReferenceSet({...files,'reference-set.json':enc({format:'reference-set-1',heightCm:171,views:{front:{file:'front.png'}}})}).heightCm,171);
 assert.throws(()=>readReferenceSet({...files,'reference-set.json':enc({format:'reference-set-1',heightCm:500,views:{front:{file:'front.png'}}})}));
+// A mirrored pair has one shared physical origin and opposite image offsets.
+function shiftMask(m,dx){const out=new Uint8Array(m.length);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const src=x-dx;if(src>=0&&src<w)out[y*w+x]=m[y*w+src];}return out;}
+const leftPhoto=shiftMask(base,12),rightPhoto=shiftMask(base,-12);
+const pair=[{key:'side',photo:leftPhoto,model:base,dx:0},{key:'right',photo:rightPhoto,model:base,dx:0}];
+assert.deepEqual(sideRegistration(pair,w,h).offsets,{side:12,right:-12});
+const aligned=[{...pair[0],model:leftPhoto,dx:12},{...pair[1],model:rightPhoto,dx:-12}];
+assert.deepEqual(sideRegistration(aligned,w,h).offsets,{}); // no accumulated drift
+assert.deepEqual(sideRegistration([{...pair[0],locked:true},pair[1]],w,h).offsets,{});
+assert.deepEqual(sideRegistration([pair[0],{...pair[1],photo:leftPhoto}],w,h).offsets,{});
+assert.deepEqual(sideRegistration([{...pair[0],photo:mask(40,140)}],w,h).offsets,{});
+const pony=leftPhoto.slice();for(let y=30;y<100;y++)for(let x=130;x<145;x++)pony[y*w+x]=1;
+assert.deepEqual(sideRegistration([{...pair[0],photo:pony}],w,h).offsets,{side:12});
 console.log('Direct mesh fitting, evidence rejection, topology preservation, calibration and comparison tests passed');

@@ -57,3 +57,49 @@ export function contourMetric(views,w,h){
  }
  return union?diff/union:null;
 }
+
+// A profile camera can be framed around a different depth origin (e.g. a
+// bounding box including hair or shoes). Estimate a common world-depth offset
+// from the uncovered lower legs, never the hair or garment silhouette.
+function profileSamples(v,w,h){
+ const {photo,model}=v,a=photo&&maskBounds(photo,w,h),b=model&&maskBounds(model,w,h);
+ if(!a||!b)return null;
+ const height=b.bottom-b.top;
+ if(height<h*.55||Math.abs(a.top-b.top)>height*.035||Math.abs(a.bottom-b.bottom)>height*.035)return null;
+ const bands=[[.60,.70],[.77,.88]],all=[];
+ for(const [lo,hi] of bands){
+  const values=[];
+  for(let y=Math.ceil(b.top+lo*height);y<=Math.floor(b.top+hi*height);y+=2){
+   const p=boundsAt(photo,w,y),m=boundsAt(model,w,y);
+   if(!p||!m||p.width<4||m.width<4||p.width>height*.23||m.width>height*.23||p.n/p.width<.80||m.n/m.width<.80)continue;
+   const ratio=p.width/m.width;
+   if(ratio<.55||ratio>1.8)continue;
+   values.push((p.l+p.r-m.l-m.r)/2);
+  }
+  if(values.length<Math.max(4,height*.03))return null;
+  all.push(values);
+ }
+ const shifts=all.map(median),values=all.flat(),shift=median(values);
+ if(Math.abs(shifts[0]-shifts[1])>height*.035||median(values.map(x=>Math.abs(x-shift)))>height*.018)return null;
+ return {height,shift,values};
+}
+export function sideRegistration(views,w,h){
+ const profiles=views.filter(v=>v.key==='side'||v.key==='right');
+ const estimates=profiles.map(v=>{const evidence=profileSamples(v,w,h),sign=v.key==='side'?1:-1,dx=Number(v.dx)||0;return {...v,evidence,sign,dx,world:evidence?sign*(dx+evidence.shift):null};});
+ const good=estimates.filter(v=>v.evidence);
+ if(!good.length)return {offsets:{},reason:'No reliable uncovered leg contours for side registration.'};
+ if(estimates.length>1&&good.length!==estimates.length)return {offsets:{},reason:'One profile lacks reliable leg alignment; paired registration unchanged.'};
+ const target=median(good.map(v=>v.world)),height=median(good.map(v=>v.evidence.height));
+ if(Math.abs(target)>height*.15||Math.max(...good.map(v=>v.world))-Math.min(...good.map(v=>v.world))>height*.025)return {offsets:{},reason:'Side views disagree on the depth origin; framing unchanged.'};
+ if(good.some(v=>v.locked&&Math.abs(v.sign*target-v.dx)>2))return {offsets:{},reason:'Camera lock prevents consistent side registration.'};
+ const offsets={};
+ for(const v of good){
+  if(v.locked)continue;
+  const dx=Math.round(v.sign*target*10)/10,delta=dx-v.dx;
+  const before=median(v.evidence.values.map(Math.abs)),after=median(v.evidence.values.map(x=>Math.abs(x-delta)));
+  // Do not move a view if the shared shift makes its clean contour worse.
+  if(after>before+.5)return {offsets:{},reason:'Shared depth shift worsens a profile; framing unchanged.'};
+  if(Math.abs(delta)>=.75&&before-after>=.5)offsets[v.key]=dx;
+ }
+ return {offsets,worldOffset:target,reason:Object.keys(offsets).length?'Side cameras registered from upper and lower leg contours.':'Side cameras already aligned within tolerance.'};
+}
