@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {smoothCorrections} from './smooth-correction.mjs';
+const v=[[0,0,0],[.1,0,0],[0,.1,0],[.1,.1,0],[.01,.01,.01],[.02,.01,.01],[.01,.02,.01]];
+const f=[{ids:[0,1,2]},{ids:[1,2,3]},{ids:[4,5,6]}];
+const constant=v.flatMap(()=>[.2,.1,0]);
+assert.ok(smoothCorrections(v,f,constant,0,.25).max<1e-12,'rigid shift preserved');
+const bump=v.flatMap((_,i)=>[0,0,i===0?.1:0]);
+const repair=smoothCorrections(v,f,bump,0,.25);
+assert.ok(repair.offsets[0][2]<0);
+assert.ok(repair.offsets[1][2]>0);
+for(let i=4;i<7;i++)assert.deepEqual(repair.offsets[i],[0,0,0]);
+assert.ok(repair.max<=.03);
+console.log('Correction smoothing: removes local kinks, retains rigid shift, isolates nearby surfaces');

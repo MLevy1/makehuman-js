@@ -22,7 +22,7 @@ export function neutralDelta(dx,dy,scale,basis,axes){
  return [dot(world,cross(b,c))/det,dot(world,cross(c,a))/det,dot(world,cross(a,b))/det];
 }
 export function sculptOffsets(vertices,center,delta,radius,mirror=false){
- if(!Number.isFinite(radius)||radius<.15||radius>1.2||!center.every(Number.isFinite)||!delta.every(Number.isFinite))throw Error('Invalid brush');
+ if(!Number.isFinite(radius)||radius<.05||radius>1.2||!center.every(Number.isFinite)||!delta.every(Number.isFinite))throw Error('Invalid brush');
  const length=Math.hypot(...delta),limit=Math.min(.15,radius*.30),factor=length>limit?limit/length:1,d=delta.map(x=>x*factor);
  const mirrored=[-center[0],center[1],center[2]],other=[-d[0],d[1],d[2]];
  const weight=(v,p)=>{const t=Math.hypot(...v.map((x,i)=>x-p[i]))/radius;return t>=1?0:1-t*t*(3-2*t);};

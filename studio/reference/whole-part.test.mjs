@@ -19,3 +19,10 @@ assert.ok(partOffsets(a.weights,null,[1,0,0]).limited);
 const foot={name:'foot.L____head',parent:elbow},toe={name:'toe2-1.L____head',parent:foot};const f=partMask({...args,bones:[elbow,foot,toe,tip,other],jointGroups:{[foot.name]:[9],[toe.name]:[10]},skinIndices:skinIndices.map(j=>({...j,x:j.x===3?2:j.x}))},'foot','L');
 assert.equal(f.weights[4],1);assert.equal(f.weights[5],1);assert.equal(f.weights[10],1);
 console.log('Whole-part editing: rigid hand, fingers, foot, toes, joint helpers, geodesic transition, mirror and nearby-surface isolation passed');
+// Cross-sections have equal displacement regardless of uneven skin weights.
+const knee={name:'lowerleg01.L____head'},ankle={name:'foot.L____head',parent:knee},toes={name:'toe2-1.L____head',parent:ankle};
+const v=[[0,0,0],[0,0,.3],[0,.4,0],[0,.4,.3],[0,.9,0],[0,.9,.3],[0,1.5,0],[0,1.5,.3],[0,-.3,1],[0,-.3,1.3],[0,0,.15],[0,4,.15]];
+const fs=[[0,1,2],[1,2,3],[2,3,4],[3,4,5],[4,5,6],[5,6,7],[0,1,8],[1,8,9]].map(ids=>({ids}));
+const z=partMask({vertices:v,faces:fs,bones:[knee,ankle,toes],skinIndices:v.map((_,i)=>({x:i===0?1:i===8||i===9?2:0})),skinWeights:v.map(()=>({x:1})),jointGroups:{[ankle.name]:[10],[knee.name]:[11]}},'foot','L');
+assert.equal(z.axial,true);assert.equal(z.weights[0],z.weights[1]);assert.equal(z.weights[2],z.weights[3]);assert.equal(z.weights[4],z.weights[5]);assert.equal(z.weights[8],1);assert.equal(z.weights[9],1);assert.ok(z.weights[2]>z.weights[4]);assert.equal(z.weights[10],1);assert.equal(z.weights[11],0);
+console.log('Ankle cross-section and joint transition regression passed');

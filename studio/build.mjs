@@ -16,6 +16,8 @@ await import('./reference/direct-fit.test.mjs');
 await import('./reference/face-landmark-fit.test.mjs');
 await import('./reference/shared-sculpt.test.mjs');
 await import('./reference/whole-part.test.mjs');
+await import('./reference/smooth-correction.test.mjs');
+await import('./reference/viewport-navigation.test.mjs');
 await import('./reference/reconstruction-workflow.test.mjs');
 await import('./reference/texture-bake.test.mjs');
 await import('./projection-mesh.test.mjs');

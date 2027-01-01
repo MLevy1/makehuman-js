@@ -1,5 +1,5 @@
 import {W,H} from './calibration.js';
-export const MIN_ZOOM=.4,MAX_ZOOM=8;
+export const MIN_ZOOM=.4,MAX_ZOOM=32;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const defaultViewport=()=>({zoom:1,dx:0,dy:0});
 export function viewportPoint(p,v){return {x:W/2+(p.x-W/2)*v.zoom+v.dx,y:H/2+(p.y-H/2)*v.zoom+v.dy};}
