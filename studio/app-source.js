@@ -286,7 +286,7 @@ function renderSummary(){
  const section=make('section','body-overview');
  const heading=make('div','section-heading');heading.append(make('h2','','Starting preset'));
  const buttons=make('div','preset-buttons');
- for(const key of ['female','neutral','male']){const b=make('button','',title(key));b.onclick=()=>{if(confirm('Start from '+title(key)+'? This replaces the current shape and skin and removes all attachments. Save your current project first if needed.'))action(()=>applyPreset(key),title(key)+' preset applied');};buttons.append(b);}
+ for(const key of ['female','neutral','male']){const b=make('button','',title(key));b.onclick=()=>{if(confirm('Start a new '+key+' character? This replaces the current autosaved character. Save your project first if needed. Installed assets and Reference Studio work are kept.'))startFreshCharacter(key);};buttons.append(b);}
  section.append(heading,buttons);
  $('panel').append(section);
 }
@@ -331,13 +331,29 @@ function setupLiveDock(){
 }
 
 async function applyPreset(key){
- const p=presets[key];clearMaterialSettings();hairSettings.clear();parametricHair=null;disposeHair(human.parametricHairMesh);human.parametricHairMesh=null;generatedRecipe=null;symmetryEnabled=true;syncSymmetryUI();layerEntries=[];layerDirty=true;lastImpact=null;bodyHair=defaultBodyHair();skinTone=defaultSkinTone();await setHairColor(null);human.targets.experimentalDirectFit=null;human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
+ const p=presets[key];if(!p)throw Error('Unknown starting preset');
+ stopHairPick();hairAreaSelection.clear();hairAreaFocus=null;
+ referenceComparison?.resetForNewCharacter();
+ projectionReceipt='';previousProjectionShape=null;currentProjectName='character';
+ expressionLinked=true;materialTarget='';materialImportReport='';bodyHairExpanded.clear();toneRegion='lips';
+ stressKey='squat';stressAmount=1;stressLayer='body';
+ clearMaterialSettings();hairSettings.clear();parametricHair=null;disposeHair(human.parametricHairMesh);human.parametricHairMesh=null;generatedRecipe=null;symmetryEnabled=true;syncSymmetryUI();layerEntries=[];layerDirty=true;lastImpact=null;bodyHair=defaultBodyHair();skinTone=defaultSkinTone();await setHairColor(null);human.targets.experimentalDirectFit=null;human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(p.gender);
  resetExpression();setPreviewPose('');pose='';
  await changeSkin(p.skin);
  for(const item of human.proxies.children)if(item.visible&&!p.assets.includes(item.key))await toggle(item.key,false);
  for(const item of p.assets)if(!proxy(item)?.visible)await toggle(item,true);
- flush();fit('body');refreshMeasurements(true);
+ flush();showTab('build');document.querySelector('[data-view=front]').click();document.querySelector('[data-nav-mode=orbit]').click();fit('body');refreshMeasurements(true);
+ // A new character must supersede a blocked or stale local recovery, including a pending transfer URL.
+ const url=new URL(location.href),hairTransfer=url.searchParams.has('hair');
+ for(const key of ['projection','reference','hair'])url.searchParams.delete(key);
+ if(url.href!==location.href)history.replaceState(history.state,'',url.pathname+url.search+url.hash);
+ if(hairTransfer)try{sessionStorage.removeItem(HAIR_HANDOFF);sessionStorage.removeItem(HAIR_SOURCE);}catch{}
+ clearTimeout(recoveryTimer);recoveryTimer=0;recoveryBlocked=false;lastRecoveredJSON='';
+ const state=projectSnapshot();
+ try{writeRecovery(localStorage,state);lastRecoveredJSON=JSON.stringify(state);updateRecoveryUI('Autosaved locally · '+currentProjectName);}
+ catch(e){updateRecoveryUI('Local autosave unavailable',e.message);throw Error('New character created, but local autosave failed. Save project before reloading.');}
 }
+function startFreshCharacter(key){return action(()=>applyPreset(key),'New '+key+' character · all character changes reset');}
 function status(message,kind='ready'){ $('status').textContent=message; $('status-dot').className=kind; if(kind==='ready')scheduleRecovery(); }
 function stage(t,m){ $('loading-title').textContent=t;$('loading-message').textContent=m;status(t,'');}
 function fail(e){ console.error(e);$('loading').hidden=false;stage('Unable to start',String(e?.message||e));$('loading').querySelector('.spinner').hidden=true;$('retry').hidden=false;status('Loading failed','error'); }
@@ -1121,7 +1137,10 @@ function setupUI(){
  referenceComparison=setupReferenceComparison({onChange:scheduleRecovery,onVisible:open=>{if(open)phoneLayout?.revealPreview();requestAnimationFrame(()=>{resize();if(open&&loaded)fit(focus);});},onView:key=>{document.querySelector('[data-view='+key+']')?.click();}});
  syncSymmetryUI();$('symmetry').onclick=()=>{symmetryEnabled=!symmetryEnabled;syncSymmetryUI();for(const e of document.querySelectorAll('[data-chest-range]'))if(!e.hidden)e.textContent='Symmetry changed; measure range again.';status(symmetryEnabled?'Symmetric adjustments enabled':'Independent adjustments enabled');};
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
- $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){exitStress();const gender=human.factors.getGender();human.targets.experimentalDirectFit=null;human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
+ $('reset').onclick=()=>$('reset-dialog').showModal();
+ $('reset-cancel').onclick=()=>$('reset-dialog').close();
+ $('reset-shape-only').onclick=()=>{$('reset-dialog').close();return action(async()=>{const gender=human.factors.getGender();human.targets.experimentalDirectFit=null;human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);projectionReceipt='';previousProjectionShape=null;flush();fit(focus);},'Shape reset · skin and attachments retained');};
+ for(const button of $('reset-dialog').querySelectorAll('[data-new-character]'))button.onclick=()=>{$('reset-dialog').close();return startFreshCharacter(button.dataset.newCharacter);};
  $('save').onclick=()=>{ if(window.StudioWorkspace){return action(async()=>{const data=projectSnapshot();data.referencePhotos=await referenceComparison.exportPhotos();download(projectFilename(currentProjectName),JSON.stringify(data),'application/json');},'Project ready to save');} $('project-name').value=currentProjectName;$('save-dialog').showModal();$('project-name').focus();$('project-name').select(); };
  $('cancel-save').onclick=()=>$('save-dialog').close();
  $('save-form').onsubmit=async e=>{e.preventDefault();if(busy)return;currentProjectName=cleanProjectName($('project-name').value);$('save-dialog').close();await action(async()=>{const data=projectSnapshot();data.referencePhotos=await referenceComparison.exportPhotos();download(projectFilename(currentProjectName),JSON.stringify(data),'application/json');},'Project saved · reference photos included');};

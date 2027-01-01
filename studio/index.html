@@ -5,7 +5,7 @@
 <title>Character Studio</title><link rel="stylesheet" href="./studio.css">
 <script src="./workspace/workspace.js?v=1" data-studio="character" defer></script></head>
 <body>
-<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.31.4</small></div></div><div class="actions">
+<header><div class="brand"><span class="logo">CS</span><div><strong>Character Studio</strong><small>MakeHuman · v0.31.5</small></div></div><div class="actions">
 <button id="load" disabled>Open</button><button id="save" disabled aria-label="Save project"><span class="desktop-label">Save project</span><span class="phone-label">Save</span></button><button id="export" class="primary" disabled aria-label="Export GLB"><span class="desktop-label">Export GLB</span><span class="phone-label">Export</span></button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <div class="phone-toolbar" aria-label="Phone workspace layout">
 <div class="phone-layout-options" role="group" aria-label="Workspace layout"><button type="button" data-phone-layout="split" aria-pressed="true" class="selected">Split</button><button type="button" data-phone-layout="preview" aria-pressed="false">Preview</button><button type="button" data-phone-layout="edit" aria-pressed="false">Edit</button></div>
@@ -29,7 +29,7 @@
  <div id="live-overview" class="dock-overview"></div>
  <details id="live-details" class="live-details"><summary>All measurements and body estimates</summary><div id="live-all"></div></details>
 </section></div>
-<aside class="editor"><div class="editor-head"><h1>Customize</h1><select id="phone-category" aria-label="Customize category" disabled></select><div class="editor-actions"><button id="symmetry" disabled aria-pressed="true" class="subtle" title="Link matching left and right sliders; does not alter the existing shape">Symmetry: On</button><button id="reset" disabled class="subtle" aria-label="Reset shape"><span class="desktop-label">Reset shape</span><span class="phone-label">Reset</span></button></div></div>
+<aside class="editor"><div class="editor-head"><h1>Customize</h1><select id="phone-category" aria-label="Customize category" disabled></select><div class="editor-actions"><button id="symmetry" disabled aria-pressed="true" class="subtle" title="Link matching left and right sliders; does not alter the existing shape">Symmetry: On</button><button id="reset" disabled class="subtle" aria-label="Reset or start new character"><span class="desktop-label">Reset…</span><span class="phone-label">Reset</span></button></div></div>
 <nav id="tabs" aria-label="Character categories"></nav>
 <div class="search"><input type="search" id="search" placeholder="Search all sliders…" aria-label="Search all sliders" disabled></div>
 <div id="panel" class="panel" aria-live="off"><p class="empty">Controls will appear after the morph library loads.</p></div>
@@ -37,6 +37,7 @@
 <div class="status"><span id="status-dot"></span><span id="status" role="status">Starting…</span><span id="height-readout" hidden></span></div>
 </aside>
 </main>
+<dialog id="reset-dialog" aria-labelledby="reset-title"><form method="dialog"><h2 id="reset-title">Reset character</h2><p class="preview-note">Reset shape only keeps the current skin, attachments and pose.</p><button type="button" id="reset-shape-only">Reset shape only</button><h3>Start a new character</h3><p class="preview-note">Clears shape, imported geometry, skin selection, hair, clothing, pose, materials and reference links. Replaces the current autosaved character. Save your project first if you want to keep it. Installed assets, downloaded projects and Reference Studio work are kept.</p><div class="preset-buttons"><button type="button" class="primary" data-new-character="female">Female</button><button type="button" class="primary" data-new-character="neutral">Neutral</button><button type="button" class="primary" data-new-character="male">Male</button></div><div class="dialog-actions"><button type="button" id="reset-cancel">Cancel</button></div></form></dialog>
 <dialog id="save-dialog" aria-labelledby="save-title"><form id="save-form"><h2 id="save-title">Save character project</h2><label for="project-name">File name</label><div class="filename-row"><input id="project-name" type="text" maxlength="120" autocomplete="off" spellcheck="false" required><span>.json</span></div><p class="preview-note">Keep a downloaded copy for backup or transfer to another device.</p><div class="dialog-actions"><button type="button" id="cancel-save">Cancel</button><button type="submit" class="primary">Download JSON</button></div></form></dialog>
 <dialog id="glb-dialog" aria-labelledby="glb-title"><form id="glb-form"><h2 id="glb-title">Export assembled character</h2><label for="glb-name">File name</label><div class="filename-row"><input id="glb-name" type="text" maxlength="120" autocomplete="off" spellcheck="false" required><span>.glb</span></div>
 <label class="layer-check"><input type="checkbox" id="glb-rig" checked><span>Include native MakeHuman rig (experimental)</span></label>

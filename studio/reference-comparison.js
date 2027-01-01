@@ -55,9 +55,9 @@ export function setupReferenceComparison({onVisible,onView,onChange}){
  }
  async function loadTask(fn){
   if(working)return;working=true;const id=++request;buttons();message('Loading references…');
-  try{const result=await fn();if(id!==request)return;await install(result.photos,result.label);}
+  try{const result=await fn();if(id!==request)return;await install(result.photos,result.label,{requestId:id});}
   catch(e){if(id===request)message(e.message||'Unable to open references');}
-  finally{working=false;buttons();}
+  finally{if(id===request){working=false;buttons();}}
  }
  async function validate(p){
   if(p.error)throw Error(p.error);
@@ -65,13 +65,14 @@ export function setupReferenceComparison({onVisible,onView,onChange}){
   await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>im.naturalWidth?resolve():reject(Error('Empty image'));im.onerror=()=>reject(Error('Cannot decode '+p.name));im.src=src;});
   return {...p,src};
  }
- async function install(items,label='References loaded',{persist=true,id=null,open=true}={}){
+ async function install(items,label='References loaded',{persist=true,id=null,open=true,requestId=null}={}){
   const valid=[],failed=[];for(const p of items){try{valid.push(await validate(p));}catch(e){failed.push(p.name);console.error(e);}}
+  if(requestId!==null&&requestId!==request)return;
   if(items.length&&!valid.length){show(true);throw Error('Unable to decode '+failed.join(', ')+'. Try opening the original photos or resend from Reference Studio v0.27.');}
   list(valid);setId=valid.length?(id||newPhotoIdentity()):null;if(open&&valid.length)show(true);buttons();
   if(failed.length)label+=' · '+failed.length+' unreadable photo(s): '+failed.join(', ');
   message(label);
-  if(persist){try{const db=await openRecovery();try{if(valid.length)await writeComparison(db,{id:setId,photos:await exportPortablePhotos(valid)});else await clearComparison(db);}finally{db.close();}}catch(e){message(label+' · local photo save unavailable; save project for backup');}}
+  if(persist){const installedSetId=setId;try{const portable=valid.length?await exportPortablePhotos(valid):[];const db=await openRecovery();try{if(requestId!==null&&requestId!==request)return;if(valid.length)await writeComparison(db,{id:installedSetId,photos:portable});else await clearComparison(db);}finally{db.close();}}catch(e){if(requestId===null||requestId===request)message(label+' · local photo save unavailable; save project for backup');}}
   onChange?.();
  }
  async function restoreProject(j){
@@ -110,5 +111,6 @@ export function setupReferenceComparison({onVisible,onView,onChange}){
  for(const evt of ['pointerup','pointercancel','lostpointercapture'])area.addEventListener(evt,e=>pointers.delete(e.pointerId));
  area.addEventListener('wheel',e=>{if(!photos.length)return;e.preventDefault();const r=area.getBoundingClientRect();zoomBy(Math.exp(-e.deltaY*.002),e.clientX-r.left,e.clientY-r.top);},{passive:false});
  list([]);
- return {restoreProject,openWorkspace:async data=>{const has=viewKeys.some(k=>data?.views?.[k]?.photo);try{await install(has?await workspacePhotos(data):[],'Reference workspace imported');return true;}catch(e){show(true);message(e.message);return false;}},snapshotId:()=>setId,exportPhotos:()=>{if(setId&&!photos.length)throw Error('Reference photos are unavailable; reopen the original workspace or clear references first.');return exportPortablePhotos(photos);}};
+ return {resetForNewCharacter:()=>{request++;working=false;setId=null;list([]);show(false);message('References cleared');onChange?.();},restoreProject,openWorkspace:async data=>{const has=viewKeys.some(k=>data?.views?.[k]?.photo);try{await install(has?await workspacePhotos(data):[],'Reference workspace imported');return true;}catch(e){show(true);message(e.message);return false;}},snapshotId:()=>setId,exportPhotos:()=>{if(setId&&!photos.length)throw Error('Reference photos are unavailable; reopen the original workspace or clear references first.');return exportPortablePhotos(photos);}};
 }
+
