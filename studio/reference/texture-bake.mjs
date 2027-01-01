@@ -16,7 +16,7 @@ export function raster(a,b,c,w,h,visit){
 export function createBake(size,faces,classification=false){
  const n=size*size,domain=new Uint8Array(n);
  for(const f of faces){const q=f.uv.map(p=>[p[0]*size,(1-p[1])*size]);raster(...q,size,size,i=>domain[i]=1);}
- return {size,domain,rgba:new Uint8ClampedArray(n*4),weights:new Uint16Array(n),classes:classification?new Uint8Array(n):null,manual:classification?new Uint8Array(n):null};
+ return {size,domain,rgba:new Uint8ClampedArray(n*4),weights:new Uint16Array(n),classes:classification?new Uint8Array(n):null,manual:classification?new Uint8Array(n):null,occluded:classification?new Uint8Array(n):null};
 }
 function sample(photo,x,y,out){
  // Source coordinates correspond to pixel centers.
@@ -27,7 +27,7 @@ function sample(photo,x,y,out){
  for(let k=0;k<4;k++)out[k]=(d[a+k]*(1-u)+d[b+k]*u)*(1-v)+(d[c+k]*(1-u)+d[e+k]*u)*v;
 }
 export function addView(bake,faces,view,opts={}){
- const {size,rgba,weights,classes,manual}=bake,{photo,points,perspective,mask}=view;
+ const {size,rgba,weights,classes,manual,occluded}=bake,{photo,points,perspective,mask}=view;
  const scale=Math.min(1,1400/Math.max(photo.width,photo.height)),dw=Math.max(1,Math.ceil(photo.width*scale)),dh=Math.max(1,Math.ceil(photo.height*scale));
  const depth=new Float32Array(dw*dh);depth.fill(Infinity);
  const owner=new Int32Array(dw*dh);owner.fill(-1);
@@ -56,7 +56,11 @@ export function addView(bake,faces,view,opts={}){
    const x=(u*a.x*wa+v*b.x*wb+t*c.x*wc)/d,y=(u*a.y*wa+v*b.y*wb+t*c.y*wc)/d;
    if(x<0||y<0||x>=photo.width||y>=photo.height)return;
    const di=Math.min(dh-1,Math.floor(y*scale))*dw+Math.min(dw-1,Math.floor(x*scale));
-   if(owner[di]<0||(owner[di]!==id&&z>depth[di]+.035))return;
+   if(owner[di]<0)return;
+   if(owner[di]!==id&&z>depth[di]+.035){
+    if(occluded){const blocker=faces[owner[di]]?.part;occluded[i]|=(blocker===3||blocker===4)?3:1;}
+    return;
+   }
    let m=1,mark=0;if(mask){const mi=(Math.min(mask.height-1,Math.floor(y/photo.height*mask.height))*mask.width+Math.min(mask.width-1,Math.floor(x/photo.width*mask.width)))*4;
     if(opts.maskClass){mark=opts.maskClass(mask.data[mi],mask.data[mi+1],mask.data[mi+2]);if(mark===4)return;}
     else m=mask.data[mi]/255;
