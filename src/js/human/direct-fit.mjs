@@ -17,14 +17,15 @@ export function normalizeDirectFit(value){
   const fit={version:2,base,count:value.count,offsets:value.offsets};correctionCache.set(fit,deltas);return fit;
  }
  if(!value||value.version!==1||!Number.isFinite(value.minY)||!Number.isFinite(value.maxY)||value.maxY-value.minY<5||value.maxY-value.minY>25||!Number.isFinite(value.scale)||value.scale<.55||value.scale>1.8)return null;
- const normalize=rows=>{
+ const normalize=(rows,min=.55,max=1.75)=>{
   if(!Array.isArray(rows)||rows.length>30)return null;
   let last=-1;const result=[];
-  for(const r of rows){if(!Array.isArray(r)||r.length!==2||!Number.isFinite(r[0])||!Number.isFinite(r[1])||r[0]<0||r[0]>1||r[0]<=last||r[1]<.55||r[1]>1.75)return null;last=r[0];result.push([r[0],r[1]]);}
+  for(const r of rows){if(!Array.isArray(r)||r.length!==2||!Number.isFinite(r[0])||!Number.isFinite(r[1])||r[0]<0||r[0]>1||r[0]<=last||r[1]<min||r[1]>max)return null;last=r[0];result.push([r[0],r[1]]);}
   return result;
  };
  const width=normalize(value.width),depth=normalize(value.depth);
- return width&&depth?{version:1,minY:value.minY,maxY:value.maxY,scale:value.scale,width,depth}:null;
+ const depthOffset=value.depthOffset===undefined?undefined:normalize(value.depthOffset,-.075,.075);
+ return width&&depth&&depthOffset!==null?{version:1,minY:value.minY,maxY:value.maxY,scale:value.scale,width,depth,...(depthOffset?{depthOffset}:{})}:null;
 }
 function interpolation(rows,t){
  if(!rows.length)return 1;
@@ -52,7 +53,7 @@ export function applyDirectFit(vertices,fit){
   const wx=1+(interpolation(fit.width,t)-1)*weight;
   const wz=1+(interpolation(fit.depth,t)-1)*weight;
   v.x=x*fit.scale*wx;
-  v.z=z*fit.scale*wz;
+  v.z=z*fit.scale*wz+(fit.depthOffset?.length?interpolation(fit.depthOffset,t)*height*fit.scale*weight:0);
   v.y=fit.minY+(v.y-fit.minY)*fit.scale;
  }
  return vertices;

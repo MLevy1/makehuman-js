@@ -9,21 +9,22 @@ const bands=[
 // Only broad silhouettes, not internal face details. No arms or hands;
 // profile neck/head can include a ponytail and are explicitly uncertain.
 export function directEvidence(views,w,h){
- const output={width:[[0,1]],depth:[[0,1]],regions:[],rejected:[]};
+ const output={width:[[0,1]],depth:[[0,1]],depthOffset:[[0,0]],regions:[],rejected:[]};
  const valid=[];
  for(const {key,photo,model} of views){
   const a=photo&&maskBounds(photo,w,h),b=model&&maskBounds(model,w,h);
   if(!a||!b){output.rejected.push(key+': no reliable foreground');continue;}
   const height=b.bottom-b.top;
   if(height<h*.55||Math.abs(a.top-b.top)>height*.045||Math.abs(a.bottom-b.bottom)>height*.035){output.rejected.push(key+': crown/floor mismatch');continue;}
-  valid.push({key,photo,model,a,b,height});
+  valid.push({key,photo,model,a,b,height,dx:views.find(v=>v.key===key)?.dx});
  }
  for(const [region,t,lo,hi] of bands){
   for(const axis of ['width','depth']){
    const estimates=[];
    for(const v of valid){
     const side=v.key==='side'||v.key==='right';
-    if(side!==(axis==='depth')||(side&&['head','neck','chest'].includes(region)))continue;
+    if(side!==(axis==='depth'))continue;
+    if(side)continue; // profile depth is measured separately below, without hair at the posterior edge
     const values=[];
     for(let y=Math.ceil(v.b.top+lo*v.height);y<=Math.floor(v.b.top+hi*v.height);y+=2){
      const a=boundsAt(v.photo,w,y),b=boundsAt(v.model,w,y);
@@ -42,7 +43,37 @@ export function directEvidence(views,w,h){
    }
   }
  }
- output.width.push([.94,1],[1,1]);output.depth.push([.94,1],[1,1]);
+ // Screen x points toward the back on the left-facing view and toward
+ // the front on the right-facing view. Convert both into native +Z (front).
+ // Camera origin is not inferred from a body that has yet to be fitted.
+ output.depth=[[0,1]];output.depthOffset=[[0,0]];
+ output.regions=output.regions.filter(r=>r.axis!=='depth');
+ for(const [region,t,lo,hi] of bands){
+  const estimates=[],anteriorOnly=['head','neck','chest','waist'].includes(region);
+  for(const v of valid.filter(v=>v.key==='side'||v.key==='right')){
+   const sign=v.key==='side'?-1:1,origin=w/2+(Number(v.dx)||0),rows=[];
+   for(let y=Math.ceil(v.b.top+lo*v.height);y<=Math.floor(v.b.top+hi*v.height);y+=2){
+    const p=boundsAt(v.photo,w,y),m=boundsAt(v.model,w,y);if(!p||!m||m.width<5||m.width>v.height*.29)continue;
+    const front=sign<0?p.l:p.r,modelFront=sign<0?m.l:m.r;
+    if(Math.abs(front-modelFront)>v.height*.085)continue;
+    if(anteriorOnly){rows.push({ratio:1,shift:sign*(front-modelFront)/v.height});continue;}
+    if(p.width>v.height*.30||p.n/p.width<.80||m.n/m.width<.80)continue;
+    const ratio=p.width/m.width;if(ratio<.55||ratio>1.75)continue;
+    const pc=(p.l+p.r)/2-origin,mc=(m.l+m.r)/2-origin;
+    rows.push({ratio,shift:sign*(pc-ratio*mc)/v.height});
+   }
+   if(rows.length<3)continue;
+   const ratio=median(rows.map(r=>r.ratio)),shift=median(rows.map(r=>r.shift));
+   if(Math.abs(shift)>.075||median(rows.map(r=>Math.abs(r.shift-shift)))>.012)continue;
+   estimates.push({ratio,shift});
+  }
+  const shifts=estimates.map(e=>e.shift),ratios=estimates.map(e=>e.ratio);
+  const verified=estimates.length>0&&Math.max(...shifts)-Math.min(...shifts)<=.018&&Math.max(...ratios)-Math.min(...ratios)<=.25;
+  const ratio=verified?median(ratios):1,shift=verified?median(shifts):0;
+  output.depth.push([t,ratio]);output.depthOffset.push([t,shift]);
+  output.regions.push({region,axis:anteriorOnly?'front profile position':'depth and position',verified,ratio,shift,views:estimates.length});
+ }
+ output.width.push([.94,1],[1,1]);output.depth.push([.94,1],[1,1]);output.depthOffset.push([.94,0],[1,0]);
  output.valid=valid.length;
  return output;
 }
@@ -50,8 +81,14 @@ export function directEvidence(views,w,h){
 // fingers and feet. The same metric is evaluated before and after.
 export function contourMetric(views,w,h){
  let diff=0,union=0;
- for(const {photo,model} of views){if(!photo||!model)continue;const b=maskBounds(photo,w,h);if(!b)continue;
+ for(const {key,photo,model} of views){if(!photo||!model)continue;const b=maskBounds(photo,w,h);if(!b)continue;
   for(let y=b.top;y<=b.bottom;y++){const t=(y-b.top)/Math.max(1,b.bottom-b.top);if(t>.175&&t<.255||t>.94)continue;
+   // Hair may extend behind the neck and torso. Compare the visible
+   // anterior edge there; do not reward making the body match a ponytail.
+   if((key==='side'||key==='right')&&t<.42){
+    const p=boundsAt(photo,w,y),m=boundsAt(model,w,y);if(!p||!m)continue;
+    diff+=Math.abs(key==='side'?p.l-m.l:p.r-m.r);union+=Math.max(1,m.width);continue;
+   }
    for(let x=0;x<w;x++){if(t>.12&&t<.36&&Math.abs(x-w/2)>(b.bottom-b.top)*.18)continue;const i=y*w+x;union+=photo[i]||model[i]?1:0;diff+=photo[i]!==model[i]?1:0;}
   }
  }
@@ -85,6 +122,7 @@ function profileSamples(v,w,h){
 }
 export function sideRegistration(views,w,h){
  const profiles=views.filter(v=>v.key==='side'||v.key==='right');
+ if(profiles.length&&profiles.every(v=>v.locked))return {offsets:{},reason:'Calibrated profile origins retained; contour displacement is geometry evidence, not a camera shift.'};
  const estimates=profiles.map(v=>{const evidence=profileSamples(v,w,h),sign=v.key==='side'?1:-1,dx=Number(v.dx)||0;return {...v,evidence,sign,dx,world:evidence?sign*(dx+evidence.shift):null};});
  const good=estimates.filter(v=>v.evidence);
  if(!good.length)return {offsets:{},reason:'No reliable uncovered leg contours for side registration.'};

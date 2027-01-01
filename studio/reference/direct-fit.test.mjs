@@ -50,6 +50,28 @@ assert.deepEqual(sideRegistration([pair[0],{...pair[1],photo:leftPhoto}],w,h).of
 assert.deepEqual(sideRegistration([{...pair[0],photo:mask(40,140)}],w,h).offsets,{});
 const pony=leftPhoto.slice();for(let y=30;y<100;y++)for(let x=130;x<145;x++)pony[y*w+x]=1;
 assert.deepEqual(sideRegistration([{...pair[0],photo:pony}],w,h).offsets,{side:12});
+// Two profiles can agree perfectly in world coordinates and nevertheless
+// both be displaced relative to the native geometry. Calibrated origins
+// stay fixed; use the signed displacement to fit the mesh.
+const lockedPair=pair.map(v=>({...v,locked:true}));
+assert.match(sideRegistration(lockedPair,w,h).reason,/origins retained/);
+assert.deepEqual(sideRegistration(lockedPair,w,h).offsets,{});
+const profile=directEvidence(lockedPair,w,h);
+assert.ok(Math.abs(profile.depthOffset.find(([t])=>t===.285)[1]+12/199)<1e-9);
+assert.ok(Math.abs(profile.depthOffset.find(([t])=>t===.815)[1]+12/199)<1e-9);
+assert.equal(profile.depth.find(([t])=>t===.285)[1],1);
+const conflicting=directEvidence([lockedPair[0],{...lockedPair[1],photo:leftPhoto}],w,h);
+assert.equal(conflicting.depthOffset.find(([t])=>t===.285)[1],0);
+const hairPhoto=leftPhoto.slice();
+for(let y=30;y<100;y++)for(let x=122;x<150;x++)hairPhoto[y*w+x]=1;
+const withHair=directEvidence([{...lockedPair[0],photo:hairPhoto}],w,h);
+assert.equal(withHair.depthOffset.find(([t])=>t===.285)[1],profile.depthOffset.find(([t])=>t===.285)[1]);
+const shiftedFit=normalizeDirectFit({...fit,depthOffset:[[0,0],[.285,-.05],[1,0]]});
+assert.ok(shiftedFit);
+const moved=applyDirectFit(structuredClone(original),shiftedFit);
+assert.ok(Math.abs(moved[0].z-verts[0].z+.9)<1e-9);
+assert.equal(moved[1].z,verts[1].z);
+assert.equal(normalizeDirectFit({...fit,depthOffset:[[0,0],[1,.2]]}),null);
 console.log('Direct mesh fitting, evidence rejection, topology preservation, calibration and comparison tests passed');
 
 // The texture record, portable asset manifest, ordinary project and legacy

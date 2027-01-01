@@ -77,6 +77,8 @@ function download(name,content,type){const blob=content instanceof Blob?content:
 function png(canvas,name){return new Promise((resolve,reject)=>canvas.toBlob(blob=>{if(!blob){reject(Error('PNG encoding failed'));return;}download(name,blob);resolve();},'image/png'));}
 function heightValue(){const n=Number($('height').value);return Number.isFinite(n)&&n>=100&&n<=230?n:null;}
 const verticalReference=key=>key==='top'||key==='bottom';
+// Legacy calibrated profile sets use a shared horizontal origin in both height anchors; that origin is not an anatomical crown or foot point.
+function profileHeightOnly(r){return ['side','right'].includes(r.key)&&locked(r,'camera')&&r.head&&r.floor&&Math.abs(r.head.x-r.floor.x)<.01;}
 function transform(r){return calibratedPhoto(verticalReference(r.key)?{...r,head:null,floor:null}:r,targetHeight);}
 function ctxText(ctx,text,x,y,color='#c2d5df'){ctx.fillStyle=color;ctx.font='12px system-ui';ctx.fillText(text,x,y);}
 function guide(ctx,y,name,color='#779aa5'){ctx.strokeStyle=color;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();ctx.setLineDash([]);if(name)ctxText(ctx,name,8,y-4,color);}
@@ -251,7 +253,7 @@ function cancelHeight(r){
   r.draftHead=null;r.stage=null;r.fitResult=null;updateView(r);
  }
 }
-function useLandmarks(r){cancelHeight(r);if(!r.floor&&!locked(r,'camera'))r.fitScale=true;setCameraMode('landmarks');}
+function useLandmarks(r){cancelHeight(r);if(!r.floor)r.fitScale=true;setCameraMode('landmarks');}
 function decodeImage(source){return new Promise((resolve,reject)=>{const temporary=typeof source!=='string',url=temporary?URL.createObjectURL(source):source,img=new Image();img.onload=()=>{if(temporary)URL.revokeObjectURL(url);resolve(img);};img.onerror=()=>{if(temporary)URL.revokeObjectURL(url);reject(Error('Image could not be decoded'));};img.src=url;});}
 function canvasPhoto(canvas){return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Photo conversion failed')),'image/jpeg',.9));}
 async function loadPhoto(r,file){
@@ -480,7 +482,7 @@ function groundGrid(ctx,r,which,state,frame,viewport){
 function cameraPairs(r){
  if(!r.img||!bounds)return [];
  const t=transform(r),points=[],posed=referencePoints(r);
- if(r.includeCrown&&r.head&&!r.marks.crown)points.push({key:'crown',point:posed.crown,photo:toCanvas(r.head,t),weight:.6});
+ if(r.includeCrown&&!profileHeightOnly(r)&&r.head&&!r.marks.crown)points.push({key:'crown',point:posed.crown,photo:toCanvas(r.head,t),weight:.6});
  for(const [key,label,id] of marks){if(r.marks[key]){const point=posed[key];if(point)points.push({key,point,photo:toCanvas(r.marks[key],t),weight:isDraggable(key)?1:.55});}}
  return points;
 }
@@ -551,7 +553,7 @@ function drawRef(r){
  const photoMark=(p,label)=>markPoint(ctx,navPoint(p),label,'#e2b976',screenScale,diameter);
  const meshMark=(p,label,selected=false)=>markPoint(ctx,navPoint(p),label,selected?'#c4f8e9':'#80d0bf',screenScale,selected?diameter:r.dragMode?Math.min(24,diameter):Math.min(18,diameter*.6));
  if($('guides').checked&&!isCal){if(!verticalReference(r.key)&&(!r.img||r.floor)){guide(ctx,navPoint({x:0,y:HEAD}).y,'Crown target');guide(ctx,navPoint({x:0,y:FLOOR}).y,'Floor');}const center=navPoint({x:W/2,y:0}).x;ctx.strokeStyle='#80a69d55';ctx.beginPath();ctx.moveTo(center,0);ctx.lineTo(center,H);ctx.stroke();}
- if(showPhoto){const t=transform(r);if(r.draftHead)photoMark(toCanvas(r.draftHead,t),'Crown');else if(r.head&&!r.marks.crown)photoMark(toCanvas(r.head,t),'Crown');if(r.floor)photoMark(toCanvas(r.floor,t),'Floor');for(const [k,p] of Object.entries(r.marks))photoMark(toCanvas(p,t),tab==='camera'&&r.key===active?markLabel(k):'');}
+ if(showPhoto){const t=transform(r);if(r.draftHead)photoMark(toCanvas(r.draftHead,t),'Crown');else if(r.head&&!r.marks.crown&&!profileHeightOnly(r))photoMark(toCanvas(r.head,t),'Crown');if(r.floor&&!profileHeightOnly(r))photoMark(toCanvas(r.floor,t),'Floor');for(const [k,p] of Object.entries(r.marks))photoMark(toCanvas(p,t),tab==='camera'&&r.key===active?markLabel(k):'');}
  if(loaded&&bounds&&!isCal&&r.key===active&&(tab==='camera'||tab==='placement'||tab==='pose'||r.dragMode)&&r.showMarkers&&(display!=='photo'||r.stage)){
   const frame=cameraFrame(),pairs=cameraPairs(r),seen=new Set();
   for(const p of residuals(pairs,r.key,r.camera,frame)){
@@ -955,7 +957,7 @@ function renderLandmarks(panel,r){
  const fitActions=make('div','workflow-actions');const fit=button(fitActions,'Fit camera from landmarks',()=>fitReferenceCamera(r),'primary');fit.id='fit-camera';fit.disabled=locked(r,'camera')||cameraPairs(r).length<4;button(fitActions,'Continue to position →',()=>setTab('placement'));panel.append(fitActions);
  const results=workflowGroup(panel,'Landmark errors & remove points');const delta=make('div','camera-residual');delta.id='mark-deltas';results.append(delta);
  const advanced=workflowGroup(panel,'Landmark options');
- if(r.head&&!r.marks.crown)check(advanced,'Use calibrated crown as a landmark',r.includeCrown,v=>{r.includeCrown=v;r.fitResult=null;renderPanel();queue();});
+ if(r.head&&!r.marks.crown&&!profileHeightOnly(r))check(advanced,'Use calibrated crown as a landmark',r.includeCrown,v=>{r.includeCrown=v;r.fitResult=null;renderPanel();queue();});
  if(!locked(r,'camera'))check(advanced,'Fit camera zoom during automatic fit',r.fitScale,v=>{r.fitScale=v;r.fitResult=null;queue();});
  check(advanced,'Show projected mesh landmarks',r.showMarkers,v=>{r.showMarkers=v;queue();});
  labeledRange(advanced,'Landmark ring diameter',18,48,2,markerDiameter,v=>{markerDiameter=v;queue();},v=>Math.round(v)+' px');
@@ -1066,6 +1068,7 @@ function renderDirectFit(panel){
  const levels=['front','side','right'].filter(k=>levelReference(refs[k]));
  const counts=levels.map(k=>titles[k]+': '+facialMarks.filter(m=>refs[k].marks[m]).length+' marked');
  if(counts.length)face.append(make('p','note',counts.join(' · ')));
+ button(face,'Restore T-pose in current view',()=>{const r=refs[active];if(busy||locked(r,'pose')||locked(r,'position'))return;saveJointUndo(r);r.previousPlacement={...r.placement};r.pose=relaxedStandingPose(poseRig,'t-pose');r.placement=defaultPlacement();r.fitResult=null;r.meshCacheKey=null;updateView(r);renderPanel();queue();scheduleRecovery();status('T-pose restored; camera and photo marks unchanged.');}).disabled=busy||locked(refs[active],'pose')||locked(refs[active],'position');
  button(face,'Mark facial points',()=>setCameraMode('landmarks')).disabled=busy||!refs[active].img;
  button(face,'Fit marked facial geometry',runMarkedFaceFit,'primary').disabled=busy||sharedLocks.shape||!!autoShapeProposal||!levels.includes('front')||!levels.some(k=>k!=='front');
  if(faceFitReport)face.append(make('p','note',faceFitReport));
@@ -1080,12 +1083,14 @@ function markedFaceViews(){
  const frame=cameraFrame(),views=[],rejected=[];
  for(const key of keys){
   const r=refs[key],posed=referencePoints(r);
+  if(facialMarks.filter(k=>r.marks[k]&&!(key==='side'&&/^r-(eye|ear)$/.test(k))&&!(key==='right'&&/^l-(eye|ear)$/.test(k))).length<3)continue;
   // A rigid placement translation is harmless. Reject a turned/tilted head:
   // screen-space deltas are then not neutral-space axis measurements.
-  const n=landmarkPoint(297),p=posed.nose;
+  const neutral=posedPoints(poseRig,zeroPose(poseRig),null,neutralFloor());
+  const n=neutral.nose,p=posed.nose;
   if(!n||!p){rejected.push(key+' head unavailable');continue;}
   const drift=facialMarks.filter(k=>posed[k]).map(k=>{
-   const def=marks.find(m=>m[0]===k),q=landmarkPoint(def[2]),v=posed[k];
+   const q=neutral[k],v=posed[k];
    return q?Math.hypot(...v.map((x,i)=>x-p[i]-(q[i]-n[i]))):Infinity;
   });
   if(drift.some(d=>d>.045)){rejected.push(key+' head pose is not neutral');continue;}
@@ -1102,6 +1107,7 @@ async function runMarkedFaceFit(){
  setBusy(true);status('Fitting marked face in native mesh…');await new Promise(r=>setTimeout(r,25));
  try{
   const {views,rejected}=markedFaceViews();
+  if(rejected.length)throw Error('A marked view has incompatible head pose: '+rejected.join('; ')+'. Restore T-pose in that view before fitting.');
   if(!views.some(v=>v.key==='front')||!views.some(v=>v.key!=='front'))throw Error('Use the aligned front and at least one side with visible facial marks. '+rejected.join('; '));
   const geometry=human.mesh.geometry,vertices=geometry.vertices.map(v=>[v.x,v.y,v.z]),frame=cameraFrame();
   const anchors=Object.fromEntries(facialMarks.map(k=>{const mark=marks.find(m=>m[0]===k),p=landmarkPoint(mark[2]);return [k,p?[p[0],p[1]+frame.midY,p[2]]:null];}));
@@ -1141,7 +1147,7 @@ async function runMarkedFaceFit(){
   }
   if(!best||bestRms>=beforeRms*.95||beforeRms-bestRms<.15)throw Error('No verified facial improvement; check marks and profile origin. Original geometry retained.');
   setDirectFit(best);faceFitUndo={previous,applied:human.targets.experimentalDirectFit};
-  faceFitReport='Facial geometry applied · '+fit.accepted.length+' supported landmark axes · projected RMS '+beforeRms.toFixed(1)+' → '+bestRms.toFixed(1)+' px · up to '+(fit.max*10*bestStrength).toFixed(1)+' cm maximum movement. '+[...rejected,...fit.rejected].join('; ')+' Rebake the texture before transfer.';
+  faceFitReport='Facial geometry applied using '+views.map(v=>titles[v.key]).join(', ')+' · '+fit.accepted.length+' supported landmark axes · projected RMS '+beforeRms.toFixed(1)+' → '+bestRms.toFixed(1)+' px · up to '+(fit.max*10*bestStrength).toFixed(1)+' cm maximum movement. '+[...rejected,...fit.rejected].join('; ')+' Rebake the texture before transfer.';
   dirtyMesh=true;flush();status(faceFitReport);
  }catch(e){setDirectFit(previous);dirtyMesh=true;flush();faceFitReport='Facial fit stopped: '+e.message;status(faceFitReport);console.error(e);}
  finally{setBusy(false);scheduleRecovery();renderPanel();}
@@ -1161,7 +1167,7 @@ async function runDirectFit(){
   if(scale<.55||scale>1.8)throw Error('Reference height is outside the safe experimental range');
   const candidatesPhotos=eligible.map(key=>({key,photo:autoPhotoMask(refs[key],ctx,W,H,true)})),photos=candidatesPhotos.filter(e=>e.photo);
   if(!photos.length)throw Error('No reliable full-body foreground. Use a plain background and uncropped head and feet.');
-  const sample=()=>photos.map(e=>({...e,model:autoModelMask(refs[e.key],ctx,W,H)}));
+  const sample=()=>photos.map(e=>({...e,dx:refs[e.key].camera.dx,model:autoModelMask(refs[e.key],ctx,W,H)}));
   const heightFit={version:1,minY,maxY,scale,width:[],depth:[]};
   setDirectFit(heightFit);
   // Register profile camera origin before any shape-dependent evidence.
@@ -1171,16 +1177,18 @@ async function runDirectFit(){
   const baseError=contourMetric(sample(),W,H);
   setDirectFit(heightFit);
   const aligned=sample(),alignedError=contourMetric(aligned,W,H),evidence=directEvidence(aligned,W,H);
+  const perView=Object.fromEntries(aligned.map(v=>[v.key,contourMetric([v],W,H)]));
   if(!evidence.valid)throw Error('Height alone could not register the reference silhouettes. Check pose, camera and crown/floor calibration.');
   status('Fitting broad silhouette regions…');await new Promise(r=>setTimeout(r,0));
-  const candidates=[1,.65,.35].map(strength=>({...heightFit,width:evidence.width.map(([t,v])=>[t,1+(v-1)*strength]),depth:evidence.depth.map(([t,v])=>[t,1+(v-1)*strength])}));
+  const candidates=[1,.65,.35].map(strength=>({...heightFit,width:evidence.width.map(([t,v])=>[t,1+(v-1)*strength]),depth:evidence.depth.map(([t,v])=>[t,1+(v-1)*strength]),depthOffset:evidence.depthOffset.map(([t,v])=>[t,v*strength])}));
   let best=heightFit,bestError=alignedError;
-  for(const fit of candidates){setDirectFit(fit);const error=contourMetric(sample(),W,H);if(error!==null&&(bestError===null||error<bestError-.0005)){best=fit;bestError=error;}await new Promise(r=>setTimeout(r,0));}
+  for(const fit of candidates){setDirectFit(fit);const measured=sample(),error=contourMetric(measured,W,H);if(error!==null&&(bestError===null||error<bestError-.0005)&&measured.every(v=>{const next=contourMetric([v],W,H);return next===null||perView[v.key]===null||next<=perView[v.key]+.015;})){best=fit;bestError=error;}await new Promise(r=>setTimeout(r,0));}
   if(bestError===null||baseError===null||bestError>=baseError-.001)throw Error('No validated broad silhouette improvement; original geometry retained.');
   setDirectFit(best);faceFitUndo=null;faceFitReport='';
+  const profileMetrics=sample().filter(v=>['side','right'].includes(v.key)).map(v=>{const a=perView[v.key],b=contourMetric([v],W,H);return a===null||b===null?'':titles[v.key]+' '+(a*100).toFixed(1)+'% → '+(b*100).toFixed(1)+'%';}).filter(Boolean);
   const motion=meshDisplacement(baseline,human.mesh.geometry.vertices,body),supported=evidence.regions.filter(e=>e.verified),uncertain=evidence.regions.filter(e=>!e.verified).map(e=>e.region+' '+e.axis);
   if(!motion.moved)throw Error('No measurable direct vertex movement');
-  directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Not inferred: '+(uncertain.join(', ')||'none')+'. '+evidence.rejected.join('; ')+' '+registration;
+  directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Profile fit: '+supported.filter(r=>r.axis!=='width').map(r=>r.region).join(', ')+'. Not inferred: '+(uncertain.join(', ')||'none')+'. '+profileMetrics.join(' · ')+'. '+evidence.rejected.join('; ')+' '+registration;
   dirtyMesh=true;flush();status(directFitReport);bodyFitSucceeded=true;
  }catch(e){setDirectFit(previous);dirtyMesh=true;flush();directFitReport='Direct fit stopped: '+e.message+' Any validated side-camera alignment is retained.';status(directFitReport);console.error(e);}
  finally{c.width=c.height=1;setBusy(false);scheduleRecovery();}
