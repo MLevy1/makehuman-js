@@ -1,3 +1,5 @@
+import {STRESS_POSES,stressSnapshot,restoreStress,applyStress,stressClips} from './stress-poses.mjs';
+import {captureStressGeometry,inspectStress} from './stress-check.js';
 import {setupReferenceComparison} from './reference-comparison.js';
 import {FORMAT as REFERENCE_FORMAT,openRecovery as openReferenceRecovery,readCharacterHandoff,clearCharacterHandoff} from './reference/workspace-storage.js';
 import {readReferenceProfiles} from './reference-material.mjs';
@@ -38,7 +40,7 @@ import {BodyHairPainter,hairRegions,defaultBodyHair,normalizeBodyHair} from './b
 const $ = id => document.getElementById(id);
 const make = (tag, cls, text) => { const e=document.createElement(tag); if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e; };
 const title = s => String(s).replace(/\.json$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
-const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['expressions','Expressions'],['Torso','Torso'],['chest','Chest & bust'],['Back','Back & shoulders'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['materials','Materials'],['library','Assets'],['layers','Layers'],['pose','Pose'],['measurements','Measure']];
+const categories=[['build','Build'],['all','All sliders'],['Macro modelling','Body'],['Face','Face'],['expressions','Expressions'],['Torso','Torso'],['chest','Chest & bust'],['Back','Back & shoulders'],['Arms and Legs','Limbs'],['Gender','Details'],['dimensions','Dimensions'],['appearance','Appearance'],['materials','Materials'],['library','Assets'],['layers','Layers'],['pose','Pose'],['stress','Stress tests'],['measurements','Measure']];
 let modifierCatalog=[],symmetryPairs=new Map(),symmetryEnabled=true;
 let navigationMode='orbit';
 const skinChoices=[alignedFemaleSkin,...resources.skins.filter(p=>p!==alignedFemaleSkin)];
@@ -587,7 +589,7 @@ function renderBodyHair(){
  const actions=make('div','body-hair-actions'),reset=make('button','subtle','Remove all body hair'),save=make('button','primary','Export skin PNG');reset.onclick=()=>{bodyHair=defaultBodyHair();setters.forEach(s=>s());queueBodyHair(true);};save.onclick=()=>action(exportBodyHairSkin,'Skin PNG exported');actions.append(reset,save);r.append(actions);
  r.append(make('p','preview-note','Exports the complete 2048 × 2048 diffuse skin texture with complexion and body hair adjustments, separately from OBJ. Hair already painted into the original skin remains in the texture.'));
 }
-async function action(fn,msg){if(busy)return;setBusy(true);try{await fn();refreshLayers();status(msg);}catch(e){console.error(e);status('Could not complete: '+(e.message||'asset unavailable'),'error');}finally{setBusy(false);renderPanel();scheduleRecovery();}}
+async function action(fn,msg){if(busy)return;exitStress();setBusy(true);try{await fn();refreshLayers();status(msg);}catch(e){console.error(e);status('Could not complete: '+(e.message||'asset unavailable'),'error');}finally{setBusy(false);renderPanel();scheduleRecovery();}}
 function renderSkinTone(){
  const overall=details('Complexion',true);
  overall.append(make('p','preview-note','Adjust pigmentation independently of ancestry, body shape and the selected skin. Original texture detail stays in place.'));
@@ -962,6 +964,51 @@ function renderExpressions(){
  }
 }
 
+let stressSession=null,stressKey='squat',stressAmount=1,stressLayer='body';
+function exitStress(){
+ if(!stressSession)return;const s=stressSession;stressSession=null;
+ restoreStress(s.snap);for(const [mesh,visible] of s.visibility)mesh.visible=visible;
+ human.mesh.geometry.faces.forEach((f,i)=>f.materialIndex=s.faceMaterials[i]);human.mesh.geometry.groupsNeedUpdate=true;
+ setPreviewPose(pose);
+}
+function startStress(){
+ if(stressSession)return stressSession;
+ flush();expressionRig?.clear();human.setPose();scene.updateMatrixWorld(true);
+ const garments=human.proxies.children.filter(p=>p.visible&&p.mesh&&isClothing(p.key));
+ const items=[{mesh:human.mesh,name:'Body',body:true},...garments.map(p=>({mesh:p.mesh,name:assetName(p.key),body:false,key:p.key}))];
+ const others=human.proxies.children.filter(p=>p.visible&&p.mesh).map(p=>p.mesh);if(human.parametricHairMesh)others.push(human.parametricHairMesh);
+ const faceMaterials=human.mesh.geometry.faces.map(f=>f.materialIndex);
+ stressSession={items,visibility:others.map(m=>[m,m.visible]),faceMaterials,snap:stressSnapshot(human.skeleton.bones),records:captureStressGeometry(items)};
+ return stressSession;
+}
+function stressVisibility(s){
+ const show=new Set(s.items.filter(i=>!i.body&&(stressLayer==='all'||stressLayer===i.key)).map(i=>i.mesh));
+ for(const [mesh,original] of s.visibility)mesh.visible=show.has(mesh)&&original;
+ // Always show the complete anatomical body in this diagnostic, regardless
+ // of the current clothing deletion mask. Other editor tabs restore it.
+ human.mesh.geometry.faces.forEach(f=>{if((f.oldMaterialIndex??f.materialIndex)===0)f.materialIndex=0});human.mesh.geometry.groupsNeedUpdate=true;
+ return show;
+}
+function renderStress(){
+ const panel=$('panel'),head=make('section','asset-library');head.append(make('h2','','Anatomical stress tests'),make('p','preview-note','Compare the native skeleton with the complete body, one garment, or every clothing layer. Nothing is saved to the character.'));panel.append(head)
+ let s;try{s=startStress()}catch(e){head.append(make('p','preview-note',e.message));return}
+ if(!['body','all',...s.items.map(i=>i.key)].includes(stressLayer))stressLayer='body';
+ const result=make('div','stress-results'),amountLabel=make('output','',Math.round(stressAmount*100)+'%');
+ const statusText=make('p','preview-note',''),run=()=>{
+  try{applyStress(THREE,human,human.skeleton.bones,stressKey,stressAmount,true,s.snap);scene.updateMatrixWorld(true);const visible=stressVisibility(s);const rows=inspectStress(s.records,visible);result.replaceChildren();
+   for(const r of rows){const card=make('div','stress-result');card.append(make('strong','',r.name),make('p','',r.flagged+' / '+r.edges+' distorted edges · '+r.splits+' / '+r.seams+' seam splits'));if(r.samples)card.append(make('p','',r.overlap+' / '+r.samples+' possible body intersections'));result.append(card)}
+   statusText.textContent='Native rig · '+STRESS_POSES.find(p=>p.id===stressKey).label;status('Stress pose · temporary preview');
+  }catch(e){statusText.textContent=e.message}
+ };
+ select(head,'Test pose',STRESS_POSES.map(p=>[p.id,p.label]),stressKey,v=>{stressKey=v;run()});
+ select(head,'Layers to inspect',[['body','Body only'],...s.items.filter(i=>!i.body).map(i=>[i.key,i.name]),['all','All clothing layers']],stressLayer,v=>{stressLayer=v;run()});
+ const field=make('label','field'),range=make('input');range.type='range';range.min=0;range.max=1;range.step=.05;range.value=stressAmount;range.setAttribute('aria-label','Pose intensity');field.append(make('span','','Pose intensity'),amountLabel,range);head.append(field);
+ range.oninput=()=>{stressAmount=Number(range.value);amountLabel.textContent=Math.round(stressAmount*100)+'%';};range.onchange=run;
+ const actions=make('div','asset-toolbar'),reset=make('button','subtle','Neutral'),full=make('button','subtle','View character'),exp=make('button','primary','Export benchmark GLB');
+ reset.onclick=()=>{stressAmount=0;range.value=0;amountLabel.textContent='0%';run()};full.onclick=()=>{phoneLayout?.revealPreview();fit('body')};
+ exp.onclick=async()=>{if(busy)return;setBusy(true);try{await exportCharacter(currentProjectName+'-stress',true,true,false,true)}catch(e){status(e.message,'error')}finally{setBusy(false);renderPanel()}};
+ actions.append(reset,full,exp);head.append(actions,statusText,result,make('p','preview-note','Edge distortion flags edges longer than 1.5× or shorter than 0.5× rest length. Intersections are sampled surface candidates, not a complete collision test. Benchmark export includes six native pose clips and the full body, ready to compare with retargeted equivalents in Animation Studio.'));run();
+}
 function renderPanel(){activeChestImpact=null;stopHairPick();hairSelectionView.clearTarget();hairAreaFocus=null;stopThumbnailObserver();
  if(!loaded)return;const y=$('panel').scrollTop;$('panel').replaceChildren();activeControls=[];
  const q=$('search').value.trim().toLowerCase();
@@ -969,7 +1016,7 @@ function renderPanel(){activeChestImpact=null;stopHairPick();hairSelectionView.c
  if(!q&&current==='Face'){const link=make('button','primary','Edit facial expressions');link.onclick=()=>showTab('expressions');$('panel').append(link);}
  if(!q&&current==='Back'){const head=make('section','build-heading');head.append(make('p','preview-note','Set muscle volume and shoulder shape first, then refine definition. These are symmetric surface morphs independent of overall muscle mass.'));const inspect=make('button','subtle','Inspect back');inspect.onclick=()=>{phoneLayout?.revealPreview();document.querySelector('[data-view=back]').click();fit('back');};const reset=make('button','subtle','Reset back');reset.onclick=()=>{for(const d of modifierCatalog.filter(d=>d.category==='Back'))human.modifiers.children[d.mod].resetValue();flush();sync();status('Back adjustments reset');};const tools=make('div','body-hair-actions');tools.append(inspect,reset);head.append(tools);$('panel').append(head);}
  if(!q&&['Torso','Gender','dimensions'].includes(current)){const chest=make('button','subtle','Open Chest & bust workspace');chest.onclick=()=>showTab('chest');$('panel').append(chest);}
- const modelTab=!['build','chest','layers','appearance','materials','library','expressions','pose','measurements'].includes(current);
+ const modelTab=!['build','chest','layers','appearance','materials','library','expressions','pose','stress','measurements'].includes(current);
  if(modelTab||q){
   const words=q.split(/\s+/).filter(Boolean);
   const matches=modifierCatalog.filter(d=>{
@@ -995,22 +1042,24 @@ function renderPanel(){activeChestImpact=null;stopHairPick();hairSelectionView.c
  else if(current==='expressions')renderExpressions();
  else if(current==='library')renderLibrary();
  else if(current==='measurements')renderMeasurements();
+ else if(current==='stress')renderStress();
  else{const r=details('Pose');select(r,'Preview pose',[['','Rest pose'],...Object.keys(human.poses).map(k=>[k,title(k)])],pose,v=>{setPreviewPose(v);pose=v;status('Pose updated');});r.append(make('p','preview-note','Pose is for preview only. GLB and base OBJ export the neutral rest pose.'));}
  updateMeasurementLabels();$('panel').scrollTop=y;
 }
-function showTab(key){const previous=current;current=key;$('search').parentElement.hidden=['build','chest','layers','appearance','materials','library','expressions','pose','measurements'].includes(key);$('search').value='';$('search').placeholder='Search all sliders…';document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.key===key));phoneLayout?.syncCategory(key);$('panel').scrollTop=0;renderPanel();if(loaded&&key==='chest'){refreshMeasurements(true);if(previous!==key){phoneLayout?.revealPreview();fit('chest');}}else clearChestGuides();if(loaded&&key==='expressions'&&previous!==key){phoneLayout?.revealPreview();document.querySelector('[data-view=front]').click();fit('head');}}
+function showTab(key){const previous=current;if(key!=='stress')exitStress();current=key;$('search').parentElement.hidden=['build','chest','layers','appearance','materials','library','expressions','pose','stress','measurements'].includes(key);$('search').value='';$('search').placeholder='Search all sliders…';document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.key===key));phoneLayout?.syncCategory(key);$('panel').scrollTop=0;renderPanel();if(loaded&&key==='chest'){refreshMeasurements(true);if(previous!==key){phoneLayout?.revealPreview();fit('chest');}}else clearChestGuides();if(loaded&&key==='expressions'&&previous!==key){phoneLayout?.revealPreview();document.querySelector('[data-view=front]').click();fit('head');}}
 function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type}));const a=make('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),15000);}
 function flush(){human.targets.lastBake=0;human.onBeforeRender();refreshMeasurements(true);refreshLayers(true);}
-function exportBaseOBJ(){try{flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}}
-async function exportCharacter(name,rigged,keepCovered,includeExpressions){
- const savedPose=pose;
+function exportBaseOBJ(){try{exitStress();flush();download('character-base.obj',human.io.toObj(false),'text/plain');status('Base mesh exported (OBJ)');}catch(e){status('Export failed: '+e.message,'error');}}
+async function exportCharacter(name,rigged,keepCovered,includeExpressions,includeStress=false){
+ exitStress();const savedPose=pose;
  try{
   clearTimeout(bodyHairTimer);bodyHairTimer=0;bodyHairRevision++;await bodyHairQueue.catch(()=>{});await bodyHairPainter.apply(skinMaterial(),normalizeBodyHair(bodyHair),false,normalizeSkinTone(skinTone),bodyReference());
   flush();expressionRig?.clear();human.setPose();scene.updateMatrixWorld(true);
   const faceClips=rigged&&includeExpressions?[...Object.entries(expressionPresets).filter(([k])=>k!=='Neutral').map(([name,state])=>({name:'Face · '+name,rotations:faceRotations(state,faceUnits)})),...(Object.keys(expressionState).length?[{name:'Face · Custom',rotations:faceRotations(expressionState,faceUnits)}]:[])]:[];
-  const result=await exportAssembledGLB(human,{name,rigged,keepCovered,faceClips,assetName:p=>assetName(p.key),isClothing,onProgress:t=>status(t,'')});
+  const benchmark=rigged&&includeStress?stressClips(THREE,human,human.skeleton.bones,true):[];
+  const result=await exportAssembledGLB(human,{name,rigged,keepCovered,faceClips,stressClips:benchmark,assetName:p=>assetName(p.key),isClothing,onProgress:t=>status(t,'')});
   download(name+'.glb',result.blob,'model/gltf-binary');
-  status('GLB exported · '+result.meshCount+' meshes'+(result.jointCount?' · '+result.jointCount+' joints':'')+(result.expressionCount?' · '+result.expressionCount+' face clips':''));
+  status('GLB exported · '+result.meshCount+' meshes'+(result.jointCount?' · '+result.jointCount+' joints':'')+(result.expressionCount?' · '+result.expressionCount+' face clips':'')+(result.stressCount?' · '+result.stressCount+' stress clips':''));
  }finally{setPreviewPose(savedPose);scene.updateMatrixWorld(true);}
 }
 function projectSnapshot(){return {format:'character-studio-1',name:currentProjectName,referenceSetId:referenceComparison?.snapshotId()||null,symmetry:symmetryEnabled,skin,pose,expressions:expressionState,expressionLinked,hairColor,bodyHair,skinTone,materials:Object.fromEntries(materialSettings),hairFit:Object.fromEntries(hairSettings),parametricHair,proxies:human.proxies.children.filter(p=>p.visible).map(p=>p.key),layers:layerEntries.map(e=>({...e})),modifiers:human.modifiers.exportConfig()};}
@@ -1033,7 +1082,7 @@ function setupUI(){
  referenceComparison=setupReferenceComparison({onChange:scheduleRecovery,onVisible:open=>{if(open)phoneLayout?.revealPreview();requestAnimationFrame(()=>{resize();if(open&&loaded)fit(focus);});},onView:key=>{document.querySelector('[data-view='+key+']')?.click();}});
  syncSymmetryUI();$('symmetry').onclick=()=>{symmetryEnabled=!symmetryEnabled;syncSymmetryUI();for(const e of document.querySelectorAll('[data-chest-range]'))if(!e.hidden)e.textContent='Symmetry changed; measure range again.';status(symmetryEnabled?'Symmetric adjustments enabled':'Independent adjustments enabled');};
  $('search').oninput=()=>{$('panel').scrollTop=0;renderPanel();};
- $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
+ $('reset').onclick=()=>{if(confirm('Reset body and face shape to defaults while keeping the current base gender and wardrobe?')){exitStress();const gender=human.factors.getGender();human.modifiers.reset();human.modifiers.children['macrodetails/Gender'].setValue(gender);flush();renderPanel();fit(focus);status('Shape reset');}};
  $('save').onclick=()=>{ if(window.StudioWorkspace){return action(async()=>{const data=projectSnapshot();data.referencePhotos=await referenceComparison.exportPhotos();download(projectFilename(currentProjectName),JSON.stringify(data),'application/json');},'Project ready to save');} $('project-name').value=currentProjectName;$('save-dialog').showModal();$('project-name').focus();$('project-name').select(); };
  $('cancel-save').onclick=()=>$('save-dialog').close();
  $('save-form').onsubmit=async e=>{e.preventDefault();if(busy)return;currentProjectName=cleanProjectName($('project-name').value);$('save-dialog').close();await action(async()=>{const data=projectSnapshot();data.referencePhotos=await referenceComparison.exportPhotos();download(projectFilename(currentProjectName),JSON.stringify(data),'application/json');},'Project saved · reference photos included');};

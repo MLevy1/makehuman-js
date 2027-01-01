@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {captureStressGeometry,inspectStress} from './stress-check.js';
+import {stressClips,stressSnapshot} from './stress-poses.mjs';
+import {readFileSync} from 'node:fs';
+const v=(x,y,z)=>new THREE.Vector3(x,y,z);
+const g=new THREE.Geometry();g.vertices=[v(0,0,0),v(1,0,0),v(0,1,0)];g.faces=[new THREE.Face3(0,1,2)];g.skinIndices=[0,1,0].map(i=>new THREE.Vector4(i,0,0,0));g.skinWeights=g.vertices.map(()=>new THREE.Vector4(1,0,0,0));g.bones=[{name:'root',parent:-1,pos:[0,0,0],rotq:[0,0,0,1],scl:[1,1,1]},{name:'tip',parent:0,pos:[0,0,0],rotq:[0,0,0,1],scl:[1,1,1]}];
+const mesh=new THREE.SkinnedMesh(g,new THREE.MeshBasicMaterial());mesh.updateMatrixWorld(true);const records=captureStressGeometry([{mesh,name:'body',body:true}]);assert.equal(records[0].height,1);assert.equal(inspectStress(records,new Set())[0].edges,3);assert.equal(inspectStress(records,new Set())[0].flagged,0);mesh.skeleton.bones[1].position.x=2;mesh.updateMatrixWorld(true);assert.equal(inspectStress(records,new Set())[0].flagged,2);
+const json=JSON.parse(readFileSync(new URL('./node_modules/makehuman-data/public/data/models/human_full_size.json',import.meta.url)));const root=new THREE.Object3D();const bones=json.bones.map(x=>{const b=new THREE.Bone();b.name=x.name;b.position.fromArray(x.pos);b.quaternion.fromArray(x.rotq);return b});json.bones.forEach((b,i)=>(b.parent>=0?bones[b.parent]:root).add(bones[i]));root.updateMatrixWorld(true);const before=stressSnapshot(bones);const clips=stressClips(THREE,root,bones,true);assert.equal(clips.length,6);for(const c of clips){assert.ok(c.tracks.length>5);assert.ok(c.tracks.every(t=>[...t.q,...t.p].every(Number.isFinite)))}for(const {bone,q,p} of before){assert.deepEqual(bone.quaternion.toArray(),q.toArray());assert.deepEqual(bone.position.toArray(),p.toArray())}
+console.log('Stress diagnostics conserve rest state, count distinct edges and detect actual skin distortion; six native poses validated.');

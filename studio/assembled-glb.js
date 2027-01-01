@@ -110,6 +110,19 @@ export function writeFaceClips(writer,clips){
  if(animations.length)writer.j.animations=animations;
  return animations.length;
 }
+// Native benchmark clips use exactly the poses seen in the stress workspace.
+export function writeStressClips(writer,clips){
+ const names=new Map((writer.j.skins?.[0]?.joints||[]).map(i=>[writer.j.nodes[i].name,i]));let count=0;
+ for(const clip of clips){const channels=[],samplers=[],times=new Float32Array([0,.6,1.6,2.2]),input=writer.accessor(times,'SCALAR',5126,4,undefined,{min:[0],max:[2.2]});
+  const add=(node,path,rest,target)=>{const output=writer.accessor(new Float32Array([...rest,...target,...target,...rest]),path==='rotation'?'VEC4':'VEC3',5126,4);channels.push({sampler:samplers.length,target:{node,path}});samplers.push({input,output,interpolation:'LINEAR'})};
+  for(const t of clip.tracks){const node=names.get(t.name);if(node===undefined)continue;const n=writer.j.nodes[node],base=n.rotation||[0,0,0,1],target=multiplyQuaternion(base,multiplyQuaternion([-t.restQ[0],-t.restQ[1],-t.restQ[2],t.restQ[3]],t.q));if(base.reduce((v,x,i)=>v+x*target[i],0)<0)for(let i=0;i<4;i++)target[i]*=-1;
+   if(Math.abs(base.reduce((v,x,i)=>v+x*target[i],0))<.9999999)add(node,'rotation',base,target);
+   const delta=t.p.map((v,i)=>(v-t.restP[i])*.1);if(Math.hypot(...delta)>1e-7){const rest=n.translation||[0,0,0];add(node,'translation',rest,rest.map((v,i)=>v+delta[i]))}
+  }
+  if(channels.length){(writer.j.animations??=[]).push({name:'Native Stress · '+clip.label,samplers,channels});count++}
+ }
+ return count;
+}
 function positionBounds(arr){const low=[Infinity,Infinity,Infinity],high=[-Infinity,-Infinity,-Infinity];for(let i=0;i<arr.length;i++){const k=i%3;low[k]=Math.min(low[k],arr[i]);high[k]=Math.max(high[k],arr[i]);}return {min:low,max:high};}
 async function writeMesh(writer,mesh,name,convert,body,rigCount,keepCovered,garment=false){
  const g=mesh.geometry,materials=mats(mesh),groups=new Map();
@@ -146,7 +159,7 @@ async function writeMesh(writer,mesh,name,convert,body,rigCount,keepCovered,garm
 }
 // Caller flushes the current morph/layer geometry and supplies rest skeleton
 // matrices if rigged. Body helpers and hidden proxies are never exported.
-export async function exportAssembledGLB(human,{name='Character',rigged=false,keepCovered=false,faceClips=[],assetName=p=>p.name||p.key,isClothing=()=>false,onProgress=()=>{},writer=new GLBWriter()}={}){
+export async function exportAssembledGLB(human,{name='Character',rigged=false,keepCovered=false,faceClips=[],stressClips=[],assetName=p=>p.name||p.key,isClothing=()=>false,onProgress=()=>{},writer=new GLBWriter()}={}){
  human.updateMatrixWorld(true);
  const body=human.mesh,geom=body.geometry,used=new Set();
  for(const f of geom.faces)if((f.oldMaterialIndex??f.materialIndex)===0){used.add(f.a);used.add(f.b);used.add(f.c);}
@@ -161,7 +174,8 @@ export async function exportAssembledGLB(human,{name='Character',rigged=false,ke
  if(human.parametricHairMesh?.visible){const mesh=human.parametricHairMesh;onProgress('Baking generated hair…');await writeMesh(writer,mesh,mesh.name||'Generated hair',convert,false,rigCount,false);}
  if(!writer.j.meshes.length)throw Error('No visible meshes to export');
  const expressionCount=rigCount&&faceClips.length?writeFaceClips(writer,faceClips):0;
- return {blob:writer.finish(),meshCount:writer.j.meshes.length,jointCount:rigCount,expressionCount};
+ const stressCount=rigCount&&stressClips.length?writeStressClips(writer,stressClips):0;
+ return {blob:writer.finish(),meshCount:writer.j.meshes.length,jointCount:rigCount,expressionCount,stressCount};
 }
 
 

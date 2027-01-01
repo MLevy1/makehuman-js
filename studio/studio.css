@@ -391,3 +391,5 @@
 .chest-sticky>div[hidden]{display:none}
 .chest-sticky small{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
 .chest-sticky strong{font-size:12px;color:#c7ece3;overflow-wrap:anywhere}
+
+.stress-results{display:grid;gap:7px}.stress-result{border:1px solid var(--line,#354653);border-radius:9px;padding:9px}.stress-result p{margin:4px 0;font-size:12px;color:var(--muted,#a8bbc5)}
