@@ -129,7 +129,7 @@ export function editPoseAngle(rig,initial,i,value,options={}){
  return constrainPoseChange(rig,initial,next,options.anatomical!==false);
 }
 // A shape-independent starting pose for clothing and orthographic references.
-export function relaxedStandingPose(rig){
+export function relaxedStandingPose(rig,armPreset='relaxed-standing'){
  const pose=zeroPose(rig),byName=new Map(rig.joints.map((j,i)=>[j.name,i]));
  const position=(trans,name)=>trans.positions[byName.get(name)];
  const direction=(trans,a,b)=>position(trans,b).clone().sub(position(trans,a)).normalize();
@@ -154,7 +154,10 @@ export function relaxedStandingPose(rig){
  for(const s of ['L','R']){
   const side=s==='L'?1:-1,n=name=>name+'.'+s;
   if(!['upperarm01','lowerarm01','wrist','upperleg01','lowerleg01','foot'].every(a=>byName.has(n(a))))continue;
-  const armTarget=new THREE.Vector3(side*.035,-1,-.07).normalize(),foreTarget=new THREE.Vector3(side*.015,-1,.14).normalize();
+  const angle=armPreset==='t-pose'?0:Math.PI/4;
+  const target=new THREE.Vector3(side*Math.cos(angle),-Math.sin(angle),0);
+  const standard=armPreset==='t-pose'||armPreset==='a-pose';
+  const armTarget=standard?target:new THREE.Vector3(side*.035,-1,-.07).normalize(),foreTarget=standard?target:new THREE.Vector3(side*.015,-1,.14).normalize();
   adjust([n('upperarm01'),n('lowerarm01')],t=>direction(t,n('upperarm01'),n('lowerarm01')).distanceToSquared(armTarget)+direction(t,n('lowerarm01'),n('wrist')).distanceToSquared(foreTarget));
   const thighTarget=new THREE.Vector3(side*.035,-1,.04).normalize(),shinTarget=new THREE.Vector3(side*.015,-1,-.06).normalize();
   adjust([n('upperleg01'),n('lowerleg01')],t=>direction(t,n('upperleg01'),n('lowerleg01')).distanceToSquared(thighTarget)+direction(t,n('lowerleg01'),n('foot')).distanceToSquared(shinTarget));
