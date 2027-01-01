@@ -36,7 +36,7 @@ for(const [preset,down] of [['t-pose',0],['a-pose',Math.PI/4]]){
   resetPose(rig);mesh.updateMatrixWorld(true);
  }
 }
-console.log('Reference preset: T/A angles correctly applied to all five real-rig views.');
+console.log('Reference preset: T/A angles correctly applied to all six real-rig views.');
 
 {
  const {basis,projectPoint,fitOverheadWrists}=await import('./camera-fit.js');
@@ -51,6 +51,23 @@ console.log('Reference preset: T/A angles correctly applied to all five real-rig
  const {readReferenceSet}=await import('./reference-pack.mjs');
  assert.equal(readReferenceSet({'top.png':new Uint8Array([1])}).views.top.file,'top.png');
  const {readJournal,viewKeys}=await import('./workspace-storage.js');
- const legacy={format:'reference-studio-1',recoveryRevision:1,character:{format:'character-studio-1',modifiers:{one:1}},views:Object.fromEntries(viewKeys.filter(k=>k!=='top').map(k=>[k,{photo:null,photoId:''}]))};
+ const legacy={format:'reference-studio-1',recoveryRevision:1,character:{format:'character-studio-1',modifiers:{one:1}},views:Object.fromEntries(viewKeys.filter(k=>k!=='top'&&k!=='bottom').map(k=>[k,{photo:null,photoId:''}]))};
  assert.deepEqual(readJournal({getItem:()=>JSON.stringify(legacy)}).views.top,{photo:null,photoId:''});
+}
+
+{
+ const {basis,projectPoint,fitOverheadWrists}=await import('./camera-fit.js');
+ const b=basis('bottom');assert(Math.abs(b.direction[1]+1)<1e-9);assert(Math.abs(b.up[2]-1)<1e-9);assert(Math.abs(b.right[0]-1)<1e-9);
+ const frame={cx:270,cy:340,ppm:34},points=[[4,5,.1],[-4,4,-.2]],expected={yaw:0,pitch:0,roll:-9,zoom:.8,dx:-13,dy:18,projection:'orthographic'};
+ const targets=points.map(p=>projectPoint(p,'bottom',expected,frame));
+ const fitted=fitOverheadWrists(points,targets,frame,'bottom');
+ for(let k=0;k<2;k++){const q=projectPoint(points[k],'bottom',fitted,frame);assert(Math.hypot(q.x-targets[k].x,q.y-targets[k].y)<1e-6);}
+ assert(Math.abs(fitted.roll+9)<1e-7);assert(Math.abs(fitted.zoom-.8)<1e-7);
+ const front=projectPoint([0,0,1],'bottom',fitted,frame),back=projectPoint([0,0,-1],'bottom',fitted,frame);assert(front.y<back.y);
+ const {readReferenceSet}=await import('./reference-pack.mjs');
+ assert.equal(readReferenceSet({'bottom.png':new Uint8Array([1])}).views.bottom.file,'bottom.png');
+ const {readJournal,viewKeys}=await import('./workspace-storage.js');
+ const old={format:'reference-studio-1',recoveryRevision:1,character:{format:'character-studio-1',modifiers:{one:1}},views:Object.fromEntries(viewKeys.filter(k=>k!=='bottom').map(k=>[k,{photo:null,photoId:''}]))};
+ assert.deepEqual(readJournal({getItem:()=>JSON.stringify(old)}).views.bottom,{photo:null,photoId:''});
+ console.log('Underside camera direction, wrist registration and legacy workspace passed.');
 }
