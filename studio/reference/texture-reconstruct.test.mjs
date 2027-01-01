@@ -44,3 +44,34 @@ assert.equal(manualOut.skin[first*4],120);
 assert.deepEqual([...manualOut.skinEvidence.subarray(first*4,first*4+3)],EVIDENCE_COLORS[EVIDENCE.manual]);
 assert.equal(manualOut.combined[first*4],34,'manual skin override does not alter observed clothing');
 console.log('Separate skin evidence and fine-feature overrides passed');
+
+// Front and back shirt evidence spans an arm-occluded side. Even a spuriously
+// projected low-confidence skin strip should be reconstructed, unless painted.
+const rect=[{ids:[0,1,2],uv:[[0,0],[1,0],[0,1]],part:1},{ids:[1,3,2],uv:[[1,0],[1,1],[0,1]],part:1}];
+const testSize=64,testN=testSize**2;const testBase=new Uint8ClampedArray(testN*4),bodyBake=createBake(testSize,rect,true),p3=prepareClassification(testSize,rect,null,null);
+for(let i=0;i<testN;i++){
+ const x=i%testSize,y=(i/testSize)|0;p3.part[i]=1;p3.height[i]=.45+y/testSize*.2;p3.normalZ[i]=x<20?1:x>44?-1:0;p3.position[i*3]=x/testSize*.2;p3.position[i*3+1]=p3.height[i];testBase.set([185,145,115,255],i*4);
+ if(x<20||x>44){bodyBake.weights[i]=3500;bodyBake.classes[i]=MAT.fabric;bodyBake.rgba.set([35,36,40,255],i*4);}
+ else {bodyBake.occluded[i]=3;if(x===32){bodyBake.weights[i]=600;bodyBake.classes[i]=MAT.skin;bodyBake.rgba.set([185,145,115,85],i*4);}}
+}
+const mid=30*testSize+32,manualPoint=31*testSize+32;bodyBake.manual[manualPoint]=1;
+const bodyOut=reconstruct(bodyBake,rect,testBase,null,p3);
+assert(bodyOut.fabric[mid*4+3]>0,'arm-occluded misleading skin should be completed as fabric');
+assert(bodyOut.fabric[manualPoint*4+3]===0,'explicit skin classification preserved');
+assert(bodyOut.diagnostics.garmentCompleted>0);assert(bodyOut.diagnostics.armOccludedTexels>0);
+// Warm hair should not be accepted as skin on scalp when learned hair colors agree.
+const headFaces=rect.map(f=>({...f,part:6,scalp:2})),headBake=createBake(testSize,headFaces,true),headPrep=prepareClassification(testSize,headFaces,testBase,null);
+for(let i=0;i<testN;i++){const x=i%testSize;if(x<20){headBake.weights[i]=3200;headBake.classes[i]=MAT.hair;headBake.rgba.set([110,69,44,220],i*4);}else if(x<25){headBake.weights[i]=2800;headBake.classes[i]=MAT.skin;headBake.rgba.set([115,71,46,210],i*4);}}
+const headOut=reconstruct(headBake,headFaces,testBase,null,headPrep),hairPoint=20*testSize+22,gap=20*testSize+28;
+assert(headOut.hair[hairPoint*4+3]>0);assert(headOut.hair[gap*4+3]>0,'missing scalp filled from hair evidence');assert(headOut.diagnostics.reclassifiedHair>0);
+assert.equal(headOut.skin[hairPoint*4],185,'hair does not stain underlying skin');
+assert.equal(guessMaterial([116,75,46],[190,150,120],2),MAT.hair);
+// Skin tone must stay continuous across photographed and unphotographed
+// boundaries while retaining the base texture. A broad light patch is reduced.
+const skinBake=createBake(testSize,rect,true),skinPrep=prepareClassification(testSize,rect,testBase,null);
+for(let i=0;i<testN;i++){const x=i%testSize;if(x<32){skinBake.weights[i]=3300;skinBake.classes[i]=MAT.skin;skinBake.rgba.set([x<16?220:200,170,140,220],i*4);}}
+const toneOut=reconstruct(skinBake,rect,testBase,null,skinPrep,{}, {lighting:.9});
+assert(Math.abs(toneOut.skin[(30*testSize+31)*4]-toneOut.skin[(30*testSize+32)*4])<12,'no hard skin paste boundary');
+assert(toneOut.skin[(30*testSize+50)*4]>185,'inferred skin inherits observed complexion');
+assert(toneOut.skin[(30*testSize+5)*4]<220,'bright photo shading moderated');
+console.log('Garment cross-section, occlusion-aware repair, warm scalp hair completion and continuous skin synthesis passed');
