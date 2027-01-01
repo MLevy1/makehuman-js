@@ -34,3 +34,24 @@ for(let y=1;y<7;y++)for(let x=1;x<=4;x++){const i=y*8+x;g.domain[i]=1;if(x!==3){
 for(let y=1;y<7;y++)g.domain[y*8+6]=1;
 const repaired=finishBake(g,0,{gapRadius:2});assert.equal(repaired.filled,6);assert.equal(repaired.covered,18);assert.deepEqual([...repaired.rgba.subarray((3*8+3)*4,(3*8+3)*4+4)],[38,32,28,255]);assert.equal(repaired.rgba[(3*8+6)*4+3],0);assert.equal(repaired.rgba[(3*8+5)*4+3],0);assert.deepEqual([...repaired.confidence.subarray((3*8+3)*4,(3*8+3)*4+3)],[70,150,250]);
 console.log('Neutral backdrop rejection and bounded, within-island gap fill passed');
+
+// Geometry correspondence, not UV-coordinate reflection: left/right triangles
+// occupy unrelated islands, and the direct photo supplies the mirrored side.
+const {buildMirrorMap,singleSideReference}=await import('./texture-bake.mjs');
+const verts=[{x:1,y:0,z:0},{x:1,y:1,z:0},{x:1,y:0,z:1},{x:-1,y:0,z:0},{x:-1,y:1,z:0},{x:-1,y:0,z:1}];
+const pairFaces=[{ids:[0,1,2],uv:[[.02,.02],[.36,.02],[.02,.36]]},{ids:[3,5,4],uv:[[.55,.55],[.98,.55],[.98,.98]]}];
+const map=buildMirrorMap(verts,pairFaces);assert.deepEqual([...map],[3,4,5,0,1,2]);
+const side={key:'side'},right={key:'right'},f={key:'front'};
+assert.equal(singleSideReference([side,f],[side,f]),side);
+assert.equal(singleSideReference([right,f],[right]),right);
+assert.equal(singleSideReference([side,right,f],[side]),null);
+assert.equal(singleSideReference([side,f],[f]),null);
+assert.equal(singleSideReference([side],[side],false),null);
+const sidePhoto={width:16,height:16,data:new Uint8ClampedArray(16*16*4)};for(let i=0;i<256;i++)sidePhoto.data.set([110,60,35,255],i*4);
+const direct=[{x:0,y:16,z:2},{x:16,y:16,z:2},{x:0,y:0,z:2},{x:0,y:16,z:4},{x:16,y:16,z:4},{x:0,y:0,z:4}];
+const mirrored=createBake(64,pairFaces,true);
+addView(mirrored,pairFaces,{photo:sidePhoto,points:direct,facing:[1,0]});
+const target=createBake(64,[pairFaces[1]]);const targets=[...target.domain.keys()].filter(i=>target.domain[i]);const strong=targets[10],weak=targets[20];mirrored.weights[strong]=4000;mirrored.rgba.set([33,34,35,240],strong*4);mirrored.weights[weak]=30;mirrored.rgba.set([190,190,190,25],weak*4);
+addView(mirrored,pairFaces,{photo:sidePhoto,points:Array.from(map,i=>direct[i]),depthPoints:direct,facing:[0,1]},{mirrored:true});
+const mirrorOut=finishBake(mirrored,0);assert(mirrorOut.mirrored>100);assert.equal(mirrorOut.rgba[strong*4],33);assert.equal(mirrorOut.rgba[weak*4],110);assert.deepEqual([...mirrorOut.confidence.subarray(weak*4,weak*4+3)],[180,100,235]);assert.equal(mirrored.mirrored[strong],0);
+console.log('Single-side symmetry, separate left/right override, and real photo priority passed');
