@@ -26,6 +26,22 @@ function sample(photo,x,y,out){
  const a=(y0*w+x0)*4,b=(y0*w+x1)*4,c=(y1*w+x0)*4,e=(y1*w+x1)*4;
  for(let k=0;k<4;k++)out[k]=(d[a+k]*(1-u)+d[b+k]*u)*(1-v)+(d[c+k]*(1-u)+d[e+k]*u)*v;
 }
+// Conservative neutral studio backdrop detection. Only a color connected to
+// the photo border is removed; colored/busy or tightly cropped photos opt out.
+export function studioBackdrop(photo){
+ const scale=Math.min(1,512/Math.max(photo.width,photo.height)),w=Math.ceil(photo.width*scale),h=Math.ceil(photo.height*scale),n=w*h;
+ const rgb=new Uint8Array(n*3),border=[];for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,o=(Math.min(photo.height-1,Math.floor((y+.5)/scale))*photo.width+Math.min(photo.width-1,Math.floor((x+.5)/scale)))*4;rgb.set(photo.data.subarray(o,o+3),i*3);if(x===0||y===0||x===w-1||y===h-1)border.push(i);}
+ const neutral=i=>{const o=i*3,r=rgb[o],g=rgb[o+1],b=rgb[o+2];return Math.max(r,g,b)-Math.min(r,g,b)<=23&&(r+g+b)/3>=105;};
+ const values=border.filter(neutral).map(i=>(rgb[i*3]+rgb[i*3+1]+rgb[i*3+2])/3).sort((a,b)=>a-b);
+ if(values.length<border.length*.72)return null;const mid=values[values.length>>1];
+ const allowed=i=>neutral(i)&&Math.abs((rgb[i*3]+rgb[i*3+1]+rgb[i*3+2])/3-mid)<48;
+ if(border.filter(allowed).length<border.length*.72)return null;
+ const bg=new Uint8Array(n),q=new Int32Array(n);let head=0,tail=0;
+ const push=i=>{if(!bg[i]&&allowed(i)){bg[i]=1;q[tail++]=i;}};for(const i of border)push(i);
+ while(head<tail){const i=q[head++],x=i%w;if(x)push(i-1);if(x<w-1)push(i+1);if(i>=w)push(i-w);if(i<n-w)push(i+w);}
+ if(tail<n*.08||tail>n*.96)return null;
+ return (x,y)=>!!bg[Math.min(h-1,Math.floor(y*scale))*w+Math.min(w-1,Math.floor(x*scale))];
+}
 export function addView(bake,faces,view,opts={}){
  const {size,rgba,weights,classes,manual,occluded}=bake,{photo,points,perspective,mask}=view;
  const scale=Math.min(1,1400/Math.max(photo.width,photo.height)),dw=Math.max(1,Math.ceil(photo.width*scale)),dh=Math.max(1,Math.ceil(photo.height*scale));
@@ -42,6 +58,7 @@ export function addView(bake,faces,view,opts={}){
    if(z<depth[i]){depth[i]=z;owner[i]=id;}
   });
  });
+ const backdrop=opts.rejectBackdrop?studioBackdrop(photo):null;
  const rgbaSample=[0,0,0,0],minFacing=opts.minFacing??.18,viewWeight=opts.weight??1;
  let hits=0;
  faces.forEach((f,id)=>{
@@ -57,8 +74,9 @@ export function addView(bake,faces,view,opts={}){
    if(x<0||y<0||x>=photo.width||y>=photo.height)return;
    const di=Math.min(dh-1,Math.floor(y*scale))*dw+Math.min(dw-1,Math.floor(x*scale));
    if(owner[di]<0)return;
-   if(owner[di]!==id&&z>depth[di]+.035){
-    if(occluded){const blocker=faces[owner[di]]?.part;occluded[i]|=(blocker===3||blocker===4)?3:1;}
+   const blocker=faces[owner[di]]?.part,margin=blocker&&f.part&&blocker!==f.part ? .008 : .035;
+   if(owner[di]!==id&&z>depth[di]+margin){
+    if(occluded){occluded[i]|=(blocker===3||blocker===4)?3:1;}
     return;
    }
    let m=1,mark=0;if(mask){const mi=(Math.min(mask.height-1,Math.floor(y/photo.height*mask.height))*mask.width+Math.min(mask.width-1,Math.floor(x/photo.width*mask.width)))*4;
@@ -66,6 +84,7 @@ export function addView(bake,faces,view,opts={}){
     else m=mask.data[mi]/255;
    }
    if(m<.05)return;
+   if(!mark&&backdrop?.(x,y)){if(occluded)occluded[i]|=4;return;}
    sample(photo,x,y,rgbaSample);if(rgbaSample[3]<16)return;
    const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255)),off=i*4;
    let prior=weights[i];
