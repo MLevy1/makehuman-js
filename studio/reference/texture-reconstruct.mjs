@@ -88,10 +88,10 @@ export function garmentProfile(prepared,votes,quality){
   if(Math.abs(normalZ[k])<.36)continue;
   const n=((p*B+h)*2+(normalZ[k]>0?0:1))*2;amount[n+(mat===MAT.fabric?1:0)]+=w;
  }
- function support(k){const p=part[k],h=bin(k);if(!p||p===4||p===6||p===7)return 0;let frontSkin=0,frontFabric=0,backSkin=0,backFabric=0;
+ function support(k,skin=false){const p=part[k],h=bin(k);if(!p||p===4||p===6||p===7)return 0;let frontSkin=0,frontFabric=0,backSkin=0,backFabric=0;
   for(let d=-2;d<=2;d++){if(h+d<0||h+d>=B)continue;const o=(p*B+h+d)*4,w=1-Math.abs(d)*.22;frontSkin+=amount[o]*w;frontFabric+=amount[o+1]*w;backSkin+=amount[o+2]*w;backFabric+=amount[o+3]*w;}
   const f=frontFabric+frontSkin,b=backFabric+backSkin;if(f<.8||b<.8)return 0;
-  return Math.min(frontFabric/f,backFabric/b);
+  return skin?Math.min(frontSkin/f,backSkin/b):Math.min(frontFabric/f,backFabric/b);
  }
  function bestDonor(k,local){const p=part[k],h=bin(k);if(!p||local===k)return local;let best=local,score=Infinity;const pos=prepared.position;
   function consider(i){if(i<0)return;const dh=Math.abs(height[k]-height[i]),dx=pos[k*3]-pos[i*3],dz=pos[k*3+2]-pos[i*3+2],s=dh*8+Math.sqrt(dx*dx+dz*dz);if(s<score){best=i;score=s;}}
@@ -113,6 +113,7 @@ function fieldAt(field,graph,i,size,k,out){
 }
 export function reconstruct(bake,faces,base,masks,prepared,manual={},options={}){
  const {size,rgba,domain,weights,classes,occluded}=bake,n=size*size,{graph,region,fine,scalp,part,height,normalZ,lookup}=prepared,cs=graph.size,cn=cs*cs,light=clamp(options.lighting??.65,0,1);
+ const overlay=new Uint8Array(n);
  const votes=new Float32Array(cn*4),sums=new Float32Array(cn*4*3),donor=new Int32Array(cn*4);donor.fill(-1);
  const quality=new Uint16Array(cn*4),corrected=new Uint8Array(n),manualVotes=new Uint8Array(cn),armBlocked=new Uint16Array(cn),cellCount=new Uint16Array(cn);
  // Learn the character's own hair color from confidently observed scalp or
@@ -122,8 +123,21 @@ export function reconstruct(bake,faces,base,masks,prepared,manual={},options={})
  const hairPalette=hairSamples[0].length>=5?hairSamples.map(median):null;
  const baseMean=i=>base?(base[i*4]+base[i*4+1]+base[i*4+2])/3:145;
  let reclassifiedHair=0;
+ // Search the rear central corridor for photographed hanging hair. A warm,
+ // scalp-matched strand can otherwise be mislabeled skin and recolored.
+ // Explicit hair masks also work outside the scalp. This is an appearance
+ // overlay only, never a skin observation or a clothing donor.
+ const pos=prepared.position;
+ function hangingHair(i,k,cat){
+  if(scalp[k])return false;
+  if(bake.manual?.[i])return cat===MAT.hair;
+  if(!hairPalette||!part[k]||![1,7].includes(part[k])||height[k]<.54||height[k]>.96||normalZ[k]>-.20||Math.abs(pos[k*3])>.075)return false;
+  const o=i*4,r=rgba[o],g=rgba[o+1],b=rgba[o+2],l=(r+g+b)/3;
+  return r>g+8&&g>b+2&&medial([r,g,b],hairPalette)<79&&l<baseMean(i)*.95;
+ }
  for(let i=0;i<n;i++){if(!domain[i])continue;const k=lookup(i),o=i*4;cellCount[k]++;if(occluded?.[i]&2)armBlocked[k]++;if(!weights[i])continue;let cat=classes[i];
-  if(cat===MAT.hair&&!scalp[k])cat=MAT.exclude;
+  if(hangingHair(i,k,cat)){overlay[i]=1;cat=MAT.exclude;}
+  else if(cat===MAT.hair&&!scalp[k])cat=MAT.exclude;
   else if(!bake.manual?.[i]&&scalp[k]&&hairPalette&&cat!==MAT.hair&&!fine[k]){
    const rgb=[rgba[o],rgba[o+1],rgba[o+2]],l=(rgb[0]+rgb[1]+rgb[2])/3,near=medial(rgb,hairPalette),skinDist=base?medial(rgb,[base[o],base[o+1],base[o+2]]):50;
    if(near<(scalp[k]===2?68:47)&&near+8<skinDist&&l<baseMean(i)*1.04){cat=MAT.hair;reclassifiedHair++;}
@@ -132,14 +146,15 @@ export function reconstruct(bake,faces,base,masks,prepared,manual={},options={})
   const w=Math.max(1,Math.min(weights[i],4000)),j=k*4+cat;votes[j]+=w;for(let c=0;c<3;c++)sums[j*3+c]+=rgba[o+c]*w;
   if(w>quality[j]){quality[j]=w;donor[j]=i;}if(bake.manual?.[i])manualVotes[k]=1;
  }
- const profile=garmentProfile(prepared,votes,quality),seed=new Uint8Array(cn),profileScore=new Float32Array(cn);
- for(let k=0;k<cn;k++){if(graph.owner[k]<0)continue;let m=0;for(let c=1;c<=3;c++)if(votes[k*4+c]>votes[k*4+m])m=c;seed[k]=m;profileScore[k]=profile.support(k);}
+ const profile=garmentProfile(prepared,votes,quality),seed=new Uint8Array(cn),profileScore=new Float32Array(cn),skinScore=new Float32Array(cn);
+ for(let k=0;k<cn;k++){if(graph.owner[k]<0)continue;let m=0;for(let c=1;c<=3;c++)if(votes[k*4+c]>votes[k*4+m])m=c;seed[k]=m;profileScore[k]=profile.support(k);skinScore[k]=profile.support(k,true);}
  const samePart=(i,j)=>!part[i]||!part[j]||part[i]===part[j];
  const any=nearest(graph,i=>!!seed[i]),fabricNear=nearest(graph,i=>seed[i]===MAT.fabric,samePart),hairNear=nearest(graph,i=>seed[i]===MAT.hair,(i,j)=>!!scalp[j]),skinNear=nearest(graph,i=>seed[i]===MAT.skin,(i,j)=>!scalp[i]||!!scalp[j]);
  const labels=seed.slice(),source=new Int32Array(cn);source.fill(-1);const inferred=new Uint8Array(cn);
  for(let k=0;k<cn;k++){if(graph.owner[k]<0)continue;let m=seed[k]||any.source[k]>=0&&seed[any.source[k]]||0;
-  const strong=profileScore[k]>.70,side=Math.abs(normalZ[k])<.65;
-  if(strong&&side&&!manualVotes[k]&&fabricNear.source[k]>=0&&(!seed[k]||quality[k*4+MAT.skin]<1800||(armBlocked[k]>.35*cellCount[k]&&quality[k*4+MAT.skin]<3200))){m=MAT.fabric;inferred[k]=1;}
+  const strong=profileScore[k]>.70,side=Math.abs(normalZ[k])<.78;
+  if(strong&&side&&!manualVotes[k]&&fabricNear.source[k]>=0&&(!seed[k]||profileScore[k]>.86||quality[k*4+MAT.skin]<2000||(armBlocked[k]>.15*cellCount[k]&&quality[k*4+MAT.skin]<3800))){m=MAT.fabric;inferred[k]=1;}
+  if(side&&skinScore[k]>.88&&!manualVotes[k]&&skinNear.source[k]>=0&&seed[k]!==MAT.skin){m=MAT.skin;inferred[k]=1;}
   if(scalp[k]&&hairNear.source[k]>=0&&!manualVotes[k]&&(m===MAT.hair||(!seed[k]&&(hairNear.dist[k]<(scalp[k]===2?35:17)&&hairNear.dist[k]<skinNear.dist[k]+(scalp[k]===2?5:0)))))m=MAT.hair;
   if(m===MAT.hair&&!scalp[k])m=MAT.skin;
   labels[k]=m;if(m===MAT.fabric){source[k]=profile.bestDonor(k,fabricNear.source[k]);if(fabricNear.dist[k]>40&&!strong)source[k]=-1;}
@@ -162,7 +177,7 @@ export function reconstruct(bake,faces,base,masks,prepared,manual={},options={})
  // weighted by surface confidence. Region boundaries are feathered, then
  // residual color variation diffused over the real mesh (including seams).
  const samples=Array.from({length:11},()=>[[],[],[]]),global=[[],[],[]],skinDelta=new Float32Array(cn*3),skinCount=new Float32Array(cn),photoSkin=new Float32Array(cn*3);
- for(let i=0;i<n;i++){if(!domain[i]||!weights[i]||corrected[i]!==MAT.skin)continue;const k=lookup(i),o=i*4;if((inferred[k]&&labels[k]===MAT.fabric&&!bake.manual?.[i]&&rgba[o+3]<160)||fine[k]>100||rgba[o+3]<65)continue;
+ for(let i=0;i<n;i++){if(!domain[i]||!weights[i]||corrected[i]!==MAT.skin)continue;const k=lookup(i),o=i*4;if((inferred[k]&&labels[k]===MAT.fabric&&!bake.manual?.[i])||fine[k]>100||rgba[o+3]<65)continue;
   const w=Math.min(weights[i]/4000,1);skinCount[k]+=w;for(let c=0;c<3;c++){photoSkin[k*3+c]+=rgba[o+c]*w;if(base)skinDelta[k*3+c]+=clamp(rgba[o+c]-base[o+c],-65,65)*w;}
  }
  for(let k=0;k<cn;k++)if(skinCount[k]){for(let c=0;c<3;c++){skinDelta[k*3+c]/=skinCount[k];photoSkin[k*3+c]/=skinCount[k];if(base&&skinCount[k]>.3){samples[region[k]][c].push(skinDelta[k*3+c]);global[c].push(skinDelta[k*3+c]);}}}
@@ -180,7 +195,7 @@ export function reconstruct(bake,faces,base,masks,prepared,manual={},options={})
  // Low-frequency photo color: remove broad illumination, retain bounded detail.
  const lowpass=blendField(graph,smoothPhoto,photoAnchors,8,.015,(i,j)=>labels[i]===MAT.skin&&labels[j]===MAT.skin);
  const combined=new Uint8ClampedArray(n*4),skin=new Uint8ClampedArray(n*4),fabric=new Uint8ClampedArray(n*4),hair=new Uint8ClampedArray(n*4),evidence=new Uint8ClampedArray(n*4),material=new Uint8ClampedArray(n*4),skinEvidence=new Uint8ClampedArray(n*4),sourceMaterial=new Uint8ClampedArray(n*4);
- const counts=[0,0,0,0,0],skinCounts=[0,0,0,0,0],featureStats={lips:{total:0,observed:0,manual:0},areolae:{total:0,observed:0,manual:0}},diagnostics={reclassifiedHair,occludedTexels:0,armOccludedTexels:0,garmentCompleted:0,hairCompleted:0},t0=[0,0,0],t1=[0,0,0],lp=[0,0,0],temp=[0,0,0];
+ const counts=[0,0,0,0,0],skinCounts=[0,0,0,0,0],featureStats={lips:{total:0,observed:0,manual:0},areolae:{total:0,observed:0,manual:0}},diagnostics={reclassifiedHair,occludedTexels:0,armOccludedTexels:0,garmentCompleted:0,hairCompleted:0,hangingHairTexels:0,backgroundRejected:0},t0=[0,0,0],t1=[0,0,0],lp=[0,0,0],temp=[0,0,0];
  function rgb(dst,o,r,g,b){dst[o]=r;dst[o+1]=g;dst[o+2]=b;dst[o+3]=255;}
  function donorColor(i,k,m){const s=source[k],j=s*4+m,d=donor[j];let variation=0;
   if(d>=0&&votes[j]){const h=hash(k%cs,(k/cs)|0),dx=((i%size+(h%9))%9)-4,dy=((((i/size)|0)+((h>>>8)%9))%9)-4,xx=d%size+dx,yy=((d/size)|0)+dy,di=yy*size+xx;
@@ -189,11 +204,12 @@ export function reconstruct(bake,faces,base,masks,prepared,manual={},options={})
   for(let c=0;c<3;c++)temp[c]=col[k*3+c]+variation;return temp;
  }
  for(let i=0;i<n;i++){if(!domain[i])continue;const k=lookup(i),o=i*4,cat=weights[i]?corrected[i]:MAT.unknown,seen=!!weights[i]&&cat!==MAT.exclude,blocked=occluded?.[i]||0,manualClass=!!bake.manual?.[i];
-  if(blocked){diagnostics.occludedTexels++;if(blocked&2)diagnostics.armOccludedTexels++;}
-  let use=seen;
+  if(blocked&3){diagnostics.occludedTexels++;if(blocked&2)diagnostics.armOccludedTexels++;}if(blocked&4)diagnostics.backgroundRejected++;
+  let use=seen&&cat!==MAT.unknown;
   // Raw remains intact. Replace likely contaminating, weak side projections
   // only when opposing views support a garment and the surface was occluded.
-  if(seen&&!manualClass&&labels[k]===MAT.fabric&&source[k]>=0&&cat!==MAT.fabric&&((inferred[k]&&rgba[o+3]<115)||(profileScore[k]>.76&&Math.abs(normalZ[k])<.65&&(blocked&2)&&rgba[o+3]<205)))use=false;
+  if(seen&&!manualClass&&labels[k]===MAT.fabric&&source[k]>=0&&cat!==MAT.fabric&&(inferred[k]||(profileScore[k]>.76&&Math.abs(normalZ[k])<.78&&(blocked&2)&&rgba[o+3]<235)))use=false;
+  if(seen&&!manualClass&&inferred[k]&&labels[k]===MAT.skin&&cat!==MAT.skin)use=false;
   if(seen&&!manualClass&&cat===MAT.unknown&&labels[k]===MAT.hair&&scalp[k]&&source[k]>=0&&rgba[o+3]<150)use=false;
   const fineRegion=fine[k]>30?atlasRegions(masks,size,i):null,lip=fineRegion?.lip||0,areola=fineRegion?.areola||0,feature=lip>areola?'lips':'areolae',fweight=Math.max(lip,areola)/255;
   if(fweight>.5){featureStats[feature].total++;if(use&&cat===MAT.skin)featureStats[feature].observed++;}
@@ -227,11 +243,17 @@ export function reconstruct(bake,faces,base,masks,prepared,manual={},options={})
     rgb(layer,o,rgba[o]+shift,rgba[o+1]+shift,rgba[o+2]+shift);rgb(combined,o,layer[o],layer[o+1],layer[o+2]);
    }else rgb(combined,o,rgba[o],rgba[o+1],rgba[o+2]);
   }
+  if(overlay[i]){
+   // Preserve actual strand RGB on the combined map when requested. Its
+   // underlying fabric/skin remains independently reconstructed.
+   rgb(hair,o,rgba[o],rgba[o+1],rgba[o+2]);diagnostics.hangingHairTexels++;
+   if(options.hangingHair){rgb(combined,o,rgba[o],rgba[o+1],rgba[o+2]);m=MAT.hair;used=EVIDENCE.observed;}
+  }
   if(m===MAT.skin&&fweight>.5&&override)used=EVIDENCE.manual;
   counts[used]++;rgb(evidence,o,...EVIDENCE_COLORS[used]);rgb(material,o,...MATERIAL_COLORS[m]);
   let skinUsed=!skin[o+3]?EVIDENCE.unknown:use&&cat===MAT.skin?EVIDENCE.observed:base?EVIDENCE.inferred:EVIDENCE.reconstructed;
   if(skin[o+3]&&fweight>.5&&override)skinUsed=EVIDENCE.manual;skinCounts[skinUsed]++;rgb(skinEvidence,o,...EVIDENCE_COLORS[skinUsed]);
-  if(weights[i])rgb(sourceMaterial,o,...MATERIAL_COLORS[corrected[i]]);
+  if(weights[i])rgb(sourceMaterial,o,...MATERIAL_COLORS[overlay[i]?MAT.hair:corrected[i]]);
  }
  for(const layer of [combined,skin,fabric,hair])pad(layer,domain,size,Math.max(2,size/512));
  return {combined,skin,fabric,hair,evidence,skinEvidence,material,sourceMaterial,counts,skinCounts,featureStats,diagnostics};
