@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {normalizeDirectFit,applyDirectFit} from '../../src/js/human/direct-fit.mjs';
-import {directEvidence,contourMetric,sideRegistration} from './direct-fit-evidence.mjs';
+import {directEvidence,contourMetric,sideRegistration,headContourErrors,headContourSafe} from './direct-fit-evidence.mjs';
 import {readReferenceSet} from './reference-pack.mjs';
 const w=180,h=240;
 const mask=(width,height=200,top=20)=>{
@@ -97,3 +97,19 @@ const invalid={id:contentId,kind:'skin'};
 assert.equal(restoreProjectionManifest(invalid,{...manifest,referenceDirectFit:{...fit,scale:99}},stableId),false);
 assert.equal(invalid.id,contentId);
 console.log('Direct geometry skin, project and backup round-trip tests passed');
+
+// Previously the topmost head row was pinned at zero shift. A translated
+// cranium must move as one unit from the crown through the facial band.
+assert.equal(profile.depthOffset[0][1],profile.depthOffset[1][1]);
+assert.equal(profile.depthOffset[2][1],profile.depthOffset[1][1]);
+assert.equal(profile.depthOffset[2][0],.112);
+const shiftedHead=normalizeDirectFit({version:1,minY:-8,maxY:8,scale:1,width:profile.width,depth:profile.depth,depthOffset:profile.depthOffset});
+const skull=[{x:0,y:8,z:1},{x:0,y:8-.065*16,z:1},{x:0,y:8-.112*16,z:1}];
+applyDirectFit(skull,shiftedHead);
+assert.ok(skull.every(v=>Math.abs(v.z-skull[0].z)<1e-8));
+// The silhouette gate refuses a slanted skull even when the lower face
+// and the rest of the body are perfectly aligned.
+const bent=base.slice();for(let y=20;y<38;y++){const dx=Math.round((38-y)/2);for(let x=0;x<w;x++)bent[y*w+x]=x>=dx?base[y*w+x-dx]:0;}
+const clean=headContourErrors({key:'side',photo:base,model:base},w,h);
+const distorted=headContourErrors({key:'side',photo:base,model:bent},w,h);
+assert.ok(headContourSafe(clean,clean));assert.ok(!headContourSafe(clean,distorted));

@@ -73,10 +73,42 @@ export function directEvidence(views,w,h){
   output.depth.push([t,ratio]);output.depthOffset.push([t,shift]);
   output.regions.push({region,axis:anteriorOnly?'front profile position':'depth and position',verified,ratio,shift,views:estimates.length});
  }
+ // The crown and face belong to one cranium, not to separate horizontal
+ // slices. Hold the head correction constant through the skull; blend into
+ // the neck only below it. Previously the crown was pinned to zero while
+ // the face could move by centimeters, creating a slanted forehead.
+ for(const rows of [output.width,output.depth,output.depthOffset]){
+  rows[0][1]=rows[1][1];rows.splice(2,0,[.112,rows[1][1]]);
+ }
  output.width.push([.94,1],[1,1]);output.depth.push([.94,1],[1,1]);output.depthOffset.push([.94,0],[1,0]);
  output.valid=valid.length;
  return output;
 }
+
+// Pixel-valued errors, measured on the same fixed photo rows before/after.
+// Use both cranial edges above the ears, anterior profile below the ears
+// (ponytails are not anatomy), and both edges for frontal views.
+export function headContourErrors({key,photo,model},w,h){
+ const p=photo&&maskBounds(photo,w,h),m=model&&maskBounds(model,w,h);
+ if(!p||!m||p.bottom-p.top<h*.50)return null;
+ const height=p.bottom-p.top,profile=key==='side'||key==='right';
+ const cranial=[],face=[];
+ for(let y=Math.ceil(p.top+.015*height);y<=Math.floor(p.top+.135*height);y++){
+  const a=boundsAt(photo,w,y),b=boundsAt(model,w,y),t=(y-p.top)/height;
+  if(!a)continue;
+  const values=t<.085?cranial:face;
+  if(!b){values.push(a.width);continue;}
+  if(t<.085||!profile)values.push(Math.abs(a.l-b.l),Math.abs(a.r-b.r));
+  else values.push(Math.abs(key==='side'?a.l-b.l:a.r-b.r));
+ }
+ const avg=a=>a.reduce((s,v)=>s+v,0)/a.length;
+ const p90=a=>[...a].sort((x,y)=>x-y)[Math.floor((a.length-1)*.90)];
+ return cranial.length>=6&&face.length>=6?{crown:Math.abs(p.top-m.top),cranial:avg(cranial),cranialP90:p90(cranial),face:avg(face)}:null;
+}
+export function headContourSafe(before,after,tolerance=.75){
+ return !!before&&!!after&&['crown','cranial','cranialP90','face'].every(k=>Number.isFinite(before[k])&&Number.isFinite(after[k])&&after[k]<=before[k]+tolerance);
+}
+
 // Compare broad visible body areas while excluding the T-pose arm band,
 // fingers and feet. The same metric is evaluated before and after.
 export function contourMetric(views,w,h){

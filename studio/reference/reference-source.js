@@ -6,7 +6,7 @@ import {PACK_FORMAT,PACK_NAMES,MAX_IMAGE,MAX_PACK,imageType,readReferenceSet,nor
 import {openTextureProjection,nativeFaces,posedVertices,viewProjection} from './texture-projection.js';
 import {foregroundMask,alphaMask,maskBounds,silhouetteEvidence,silhouetteLoss,conservativeStep,detailEvidence,detailLandmarks,detailLoss,detailCandidates,detailStep,snapshotVertices,meshDisplacement} from './shape-fit.mjs';
 import {normalizeDirectFit} from '../../src/js/human/direct-fit.mjs';
-import {directEvidence,contourMetric,sideRegistration} from './direct-fit-evidence.mjs';
+import {directEvidence,contourMetric,sideRegistration,headContourErrors,headContourSafe} from './direct-fit-evidence.mjs';
 import {buildMirrorMap} from './texture-bake.mjs';
 let textureMirrorMap=null;
 import * as THREE from 'three';
@@ -1055,7 +1055,7 @@ async function alignSideViews(){
 }
 function renderDirectFit(panel){
  const part=make('section','fit-workflow');
- part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Fine face is fitted next when front and side facial marks are available. Arms, fingers, hair and hidden surfaces are not reconstructed.'));
+ part.append(make('h3','','Experimental direct mesh fitting'),make('p','note','Calibrates height and fits broad body, neck and head widths and supported profile depths directly on the existing neutral mesh. No slider values change. Inspect the head and body overlays before optionally fitting marked facial geometry separately. Arms, fingers, hair and hidden surfaces are not reconstructed.'));
  button(part,'Align side views',alignSideViews).disabled=busy||!['side','right'].some(k=>levelReference(refs[k])&&!locked(refs[k],'camera'));
  button(part,directFitActive()?'Recalculate direct fit':'Fit geometry directly',runDirectFit,'primary').disabled=busy||!!autoShapeProposal||sharedLocks.shape||sharedLocks.scale||!['front','back','side','right'].some(k=>refs[k].img);
  if(directFitActive()){
@@ -1135,19 +1135,26 @@ async function runMarkedFaceFit(){
   };
   const rms=e=>Math.sqrt(Object.values(e).reduce((s,v)=>s+v.sum,0)/Math.max(1,Object.values(e).reduce((s,v)=>s+v.count,0)));
   const before=errors(),beforeRms=rms(before),faces=nativeFaces(human.mesh);
+  const c=make('canvas');c.width=W;c.height=H;
+  const ctx=c.getContext('2d',{willReadFrequently:true});
+  const masks=views.map(v=>({key:v.key,photo:autoPhotoMask(refs[v.key],ctx,W,H,true)}));
+  const outline=()=>Object.fromEntries(masks.map(v=>[v.key,headContourErrors({...v,model:autoModelMask(refs[v.key],ctx,W,H)},W,H)]));
+  const beforeOutline=outline();
+  if(Object.values(beforeOutline).some(v=>!v))throw Error('Head outline could not be verified in every marked view. Use full-height references with a clear background.');
   let best=null,bestRms=beforeRms,bestStrength=0;
   for(const strength of [1,.75,.5]){
    const edge=checkFaceEdges(vertices,faces,fit.offsets,strength);if(!edge.ok)continue;
    setDirectFit(previous);
    const snapshot=captureProjectionMesh({faces:human.mesh.geometry.faces,vertices:vertices.map((v,i)=>({x:v[0]+fit.offsets[i][0]*strength,y:v[1]+fit.offsets[i][1]*strength,z:v[2]+fit.offsets[i][2]*strength}))});
    const candidate=correctionForMesh(human.mesh.geometry,snapshot,previous);setDirectFit(candidate);
-   const after=errors(),score=rms(after);
-   if(Number.isFinite(score)&&score<bestRms&&Object.keys(before).every(k=>after[k]&&after[k].rms<=before[k].rms+.5)){best=candidate;bestRms=score;bestStrength=strength;}
+   const after=errors(),score=rms(after),afterOutline=outline();
+   if(Object.keys(beforeOutline).every(k=>headContourSafe(beforeOutline[k],afterOutline[k]))&&Number.isFinite(score)&&score<bestRms&&Object.keys(before).every(k=>after[k]&&after[k].rms<=before[k].rms+.5)){best=candidate;bestRms=score;bestStrength=strength;}
    await new Promise(r=>setTimeout(r,0));
   }
-  if(!best||bestRms>=beforeRms*.95||beforeRms-bestRms<.15)throw Error('No verified facial improvement; check marks and profile origin. Original geometry retained.');
+  c.width=c.height=1;
+  if(!best||bestRms>=beforeRms*.95||beforeRms-bestRms<.15)throw Error('No facial correction improved landmarks without worsening the head outline. Previous geometry retained.');
   setDirectFit(best);faceFitUndo={previous,applied:human.targets.experimentalDirectFit};
-  faceFitReport='Facial geometry applied using '+views.map(v=>titles[v.key]).join(', ')+' · '+fit.accepted.length+' supported landmark axes · projected RMS '+beforeRms.toFixed(1)+' → '+bestRms.toFixed(1)+' px · up to '+(fit.max*10*bestStrength).toFixed(1)+' cm maximum movement. '+[...rejected,...fit.rejected].join('; ')+' Rebake the texture before transfer.';
+  faceFitReport='Facial geometry applied using '+views.map(v=>titles[v.key]).join(', ')+' · '+fit.accepted.length+' supported landmark axes · head outline checked in every marked view · projected RMS '+beforeRms.toFixed(1)+' → '+bestRms.toFixed(1)+' px · up to '+(fit.max*10*bestStrength).toFixed(1)+' cm maximum movement. '+[...rejected,...fit.rejected].join('; ')+' Rebake the texture before transfer.';
   dirtyMesh=true;flush();status(faceFitReport);
  }catch(e){setDirectFit(previous);dirtyMesh=true;flush();faceFitReport='Facial fit stopped: '+e.message;status(faceFitReport);console.error(e);}
  finally{setBusy(false);scheduleRecovery();renderPanel();}
@@ -1161,7 +1168,7 @@ async function runDirectFit(){
  const eligible=heightKeys.filter(k=>levelReference(refs[k]));
  if(!eligible.length){status('Direct fit needs a level, height-calibrated orthographic overlay without large camera offsets. Use the imported calibration or reset the camera first.');return;}
  setBusy(true);status('Calibrating direct geometry…');await new Promise(r=>setTimeout(r,30));
- let bodyFitSucceeded=false;const c=make('canvas');c.width=W;c.height=H;const ctx=c.getContext('2d',{willReadFrequently:true});
+ const c=make('canvas');c.width=W;c.height=H;const ctx=c.getContext('2d',{willReadFrequently:true});
  try{
   setDirectFit(null);const baseline=snapshotVertices(human.mesh.geometry.vertices,body),minY=bounds.minY,maxY=bounds.maxY,scale=targetHeight/((maxY-minY)*10);
   if(scale<.55||scale>1.8)throw Error('Reference height is outside the safe experimental range');
@@ -1178,21 +1185,26 @@ async function runDirectFit(){
   setDirectFit(heightFit);
   const aligned=sample(),alignedError=contourMetric(aligned,W,H),evidence=directEvidence(aligned,W,H);
   const perView=Object.fromEntries(aligned.map(v=>[v.key,contourMetric([v],W,H)]));
+  const headBefore=Object.fromEntries(aligned.map(v=>[v.key,headContourErrors(v,W,H)]));
   if(!evidence.valid)throw Error('Height alone could not register the reference silhouettes. Check pose, camera and crown/floor calibration.');
   status('Fitting broad silhouette regions…');await new Promise(r=>setTimeout(r,0));
-  const candidates=[1,.65,.35].map(strength=>({...heightFit,width:evidence.width.map(([t,v])=>[t,1+(v-1)*strength]),depth:evidence.depth.map(([t,v])=>[t,1+(v-1)*strength]),depthOffset:evidence.depthOffset.map(([t,v])=>[t,v*strength])}));
+  const candidates=[1,.65,.35].flatMap(strength=>[true,false].map(head=>({...heightFit,
+   width:evidence.width.map(([t,v])=>[t,1+(v-1)*strength*(head||t>.112?1:0)]),
+   depth:evidence.depth.map(([t,v])=>[t,1+(v-1)*strength*(head||t>.112?1:0)]),
+   depthOffset:evidence.depthOffset.map(([t,v])=>[t,v*strength*(head||t>.112?1:0)])})));
   let best=heightFit,bestError=alignedError;
-  for(const fit of candidates){setDirectFit(fit);const measured=sample(),error=contourMetric(measured,W,H);if(error!==null&&(bestError===null||error<bestError-.0005)&&measured.every(v=>{const next=contourMetric([v],W,H);return next===null||perView[v.key]===null||next<=perView[v.key]+.015;})){best=fit;bestError=error;}await new Promise(r=>setTimeout(r,0));}
+  for(const fit of candidates){setDirectFit(fit);const measured=sample(),error=contourMetric(measured,W,H);if(error!==null&&(bestError===null||error<bestError-.0005)&&measured.every(v=>{const next=contourMetric([v],W,H);return (next===null||perView[v.key]===null||next<=perView[v.key]+.015)&&(!headBefore[v.key]||headContourSafe(headBefore[v.key],headContourErrors(v,W,H)));})){best=fit;bestError=error;}await new Promise(r=>setTimeout(r,0));}
   if(bestError===null||baseError===null||bestError>=baseError-.001)throw Error('No validated broad silhouette improvement; original geometry retained.');
   setDirectFit(best);faceFitUndo=null;faceFitReport='';
-  const profileMetrics=sample().filter(v=>['side','right'].includes(v.key)).map(v=>{const a=perView[v.key],b=contourMetric([v],W,H);return a===null||b===null?'':titles[v.key]+' '+(a*100).toFixed(1)+'% → '+(b*100).toFixed(1)+'%';}).filter(Boolean);
+  const finalMasks=sample();const headMetrics=finalMasks.map(v=>{const a=headBefore[v.key],b=headContourErrors(v,W,H);return a&&b?titles[v.key]+' skull '+a.cranial.toFixed(1)+' → '+b.cranial.toFixed(1)+' px':'';}).filter(Boolean);
+  const profileMetrics=finalMasks.filter(v=>['side','right'].includes(v.key)).map(v=>{const a=perView[v.key],b=contourMetric([v],W,H);return a===null||b===null?'':titles[v.key]+' '+(a*100).toFixed(1)+'% → '+(b*100).toFixed(1)+'%';}).filter(Boolean);
   const motion=meshDisplacement(baseline,human.mesh.geometry.vertices,body),supported=evidence.regions.filter(e=>e.verified),uncertain=evidence.regions.filter(e=>!e.verified).map(e=>e.region+' '+e.axis);
   if(!motion.moved)throw Error('No measurable direct vertex movement');
-  directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Profile fit: '+supported.filter(r=>r.axis!=='width').map(r=>r.region).join(', ')+'. Not inferred: '+(uncertain.join(', ')||'none')+'. '+profileMetrics.join(' · ')+'. '+evidence.rejected.join('; ')+' '+registration;
-  dirtyMesh=true;flush();status(directFitReport);bodyFitSucceeded=true;
+  directFitReport='Direct fit · '+(best===heightFit?'Height correction only · ':'Broad geometry correction · ')+motion.moved+' vertices moved · max '+motion.maxCm.toFixed(2)+' cm · silhouette mismatch '+(baseError*100).toFixed(1)+'% → '+(bestError*100).toFixed(1)+'% · '+supported.length+' supported region/axis estimates. Profile fit: '+supported.filter(r=>r.axis!=='width').map(r=>r.region).join(', ')+'. Not inferred: '+(uncertain.join(', ')||'none')+'. '+profileMetrics.join(' · ')+'. '+headMetrics.join(' · ')+'. '+evidence.rejected.join('; ')+' '+registration;
+  dirtyMesh=true;flush();status(directFitReport);
  }catch(e){setDirectFit(previous);dirtyMesh=true;flush();directFitReport='Direct fit stopped: '+e.message+' Any validated side-camera alignment is retained.';status(directFitReport);console.error(e);}
  finally{c.width=c.height=1;setBusy(false);scheduleRecovery();}
- if(bodyFitSucceeded&&facialMarks.filter(k=>refs.front.marks[k]).length>=4&&['side','right'].some(k=>levelReference(refs[k])&&facialMarks.filter(m=>refs[k].marks[m]).length>=3))await runMarkedFaceFit();
+ // Facial refinement is explicit until the user verifies the broad head/neck overlay.
 }
 
 const fitShapeSignature=()=>JSON.stringify([Object.fromEntries(Object.entries(characterData().modifiers).map(([k,v])=>[k,Number.isFinite(v)?Math.round(v*1e5)/1e5:v])),linked,targetHeight,sharedLocks,lockedHeight,Object.values(refs).map(r=>[r.photoId,r.name,r.head,r.floor,r.dx,r.dy,r.zoom,r.angle,r.flip,r.camera,r.pose,r.placement,r.marks])]);
