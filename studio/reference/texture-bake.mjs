@@ -1,3 +1,4 @@
+import {materialSample,repairMaterials,materialReviewMap} from './material-projection.mjs';
 // CPU rasterizer for native UVs. Coordinates are in source-photo pixel space;
 // depth is forward camera distance, UV v increases upwards.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -68,6 +69,13 @@ export function fillGaps(bake,radius){
  const distance=new Uint8Array(n);distance.fill(255);
  for(let i=0;i<n;i++)if(domain[i]&&weights[i])distance[i]=0;
  function extend(i,j){if(!domain[i]||!domain[j]||distance[j]>=limit||distance[j]+1>=distance[i])return;
+  if(bake.material){
+   const label=bake.material.label[j];if(!label&&bake.material.palette)return;
+   const x=i%size,neighbors=[x?i-1:-1,x+1<size?i+1:-1,i-size,i+size];
+   // Do not bridge a gap between directly observed unlike materials.
+   if(label&&neighbors.some(k=>k>=0&&k<n&&domain[k]&&weights[k]&&bake.material.label[k]&&bake.material.label[k]!==label))return;
+   bake.material.label[i]=label;
+  }
   distance[i]=distance[j]+1;const o=i*4,p=j*4;rgba[o]=rgba[p];rgba[o+1]=rgba[p+1];rgba[o+2]=rgba[p+2];rgba[o+3]=255;
  }
  for(let pass=0;pass<2;pass++){
@@ -125,6 +133,7 @@ export function addView(bake,faces,view,opts={}){
    const factor=opts.anchorFace?1:1-.96*anchor/255;
    const w=Math.max(1,Math.round(4000*angle*angle*m*viewWeight*rgbaSample[3]/255*factor)),off=i*4;
    if(opts.anchorFace&&f.head){const strength=clamp((normal-.50)/.33,0,1)*m*rgbaSample[3]/255;bake.faceAnchor[i]=Math.max(anchor,Math.round(255*strength));}
+   if(bake.material){materialSample(bake,i,rgbaSample,w,angle*m,f.region||'torso',opts.viewKey||'front',!!opts.mirrored);hits++;return;}
    let prior=weights[i];
    if(opts.mirrored){const q=Math.round(255*angle*m);if(prior&&!bake.mirrored[i]&&(rgba[off+3]>=105||q<rgba[off+3]+55))return;if(prior&&bake.mirrored[i]&&q<=rgba[off+3])return;prior=0;bake.mirrored[i]=1;rgba[off+3]=0;}
    const sum=prior+w;
@@ -137,6 +146,7 @@ export function addView(bake,faces,view,opts={}){
 }
 export function finishBake(bake,padding=4,opts={}){
  const {size,domain,rgba,weights}=bake,n=size*size;
+ const materialRepaired=repairMaterials(bake);
  let total=0,covered=0,mirrored=0;
  for(let i=0;i<n;i++){if(domain[i]){total++;if(weights[i]){if(bake.mirrored?.[i])mirrored++;else covered++;}}}
  // Preserve confidence as a separate visualization. Raw projected pixels are
@@ -149,6 +159,7 @@ export function finishBake(bake,padding=4,opts={}){
  const copy=(i,j)=>{if(domain[i]||dist[j]>=padding||dist[j]+1>=dist[i])return;dist[i]=dist[j]+1;const a=i*4,b=j*4;rgba[a]=rgba[b];rgba[a+1]=rgba[b+1];rgba[a+2]=rgba[b+2];rgba[a+3]=255;};
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const i=y*size+x;if(x)copy(i,i-1);if(y)copy(i,i-size);}
  for(let y=size-1;y>=0;y--)for(let x=size-1;x>=0;x--){const i=y*size+x;if(x+1<size)copy(i,i+1);if(y+1<size)copy(i,i+size);}
- return {rgba,confidence,covered,mirrored,total,filled:repair.filled,backgroundRejected:bake.backgroundRejected||0};
+ const review=bake.material?materialReviewMap(bake,repair.distance):null;
+ return {rgba,confidence,covered,mirrored,total,filled:repair.filled,backgroundRejected:bake.backgroundRejected||0,materialRepaired,materialReview:review?.rgba,materialConflicts:review?.conflict||0};
 }
 

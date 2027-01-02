@@ -1,3 +1,4 @@
+import {replaceDiffuseFiles} from './skin-png.mjs';
 import {restoreProjectionManifest} from './projection-skin-slot.mjs';
 import {normalizeAssetAlpha} from './material-alpha.mjs';
 /* Local MakeHuman attachment library. No asset files are uploaded. */
@@ -8,7 +9,7 @@ import {catalogName,thumbnailPath} from './asset-catalog.js';
 import {Proxy} from '../src/js/human/proxy.js';
 
 const ext=p=>p.split('.').pop().toLowerCase();
-const allowed=p=>!p.replace(/\\/g,'/').split('/').some(part=>part==='__MACOSX'||part.startsWith('._'))&&(['mhclo','obj','mhmat','png','jpg','jpeg','webp','thumb','proxy'].includes(ext(p))||p.split('/').pop()==='character-studio-name.json');
+const allowed=p=>!p.replace(/\\/g,'/').split('/').some(part=>part==='__MACOSX'||part.startsWith('._'))&&(['mhclo','obj','mhmat','png','jpg','jpeg','webp','thumb','proxy'].includes(ext(p))||['character-studio-name.json','character-studio-projection.json'].includes(p.split('/').pop()));
 const clean=p=>{const a=[];for(const x of p.replace(/\\/g,'/').split('/')){if(x==='..'){if(!a.length)throw Error('Unsafe file path');a.pop();}else if(x&&x!=='.')a.push(x);}return a.join('/');};
 const dir=p=>p.includes('/')?p.slice(0,p.lastIndexOf('/')+1):'';
 const stem=p=>p.split('/').pop().replace(/\.[^.]+$/,'');
@@ -155,6 +156,10 @@ export async function inspectMaterialFiles(files,{onRecord}={}){
  return {records,errors};
 }
 function summary(r){return {id:r.id,name:r.name,originalName:r.originalName||r.name,kind:r.kind||'attachment',hasReferenceShape:!!r.referenceShape,hasReferenceDirectFit:!!r.referenceDirectFit,projectionSlot:r.projectionSlot,updatedAt:r.updatedAt,category:r.category,vertices:r.vertices,source:r.source,meta:{author:r.meta?.author,license:r.meta?.license}};}
+// Keep asset identity and exact fitted-geometry metadata while updating the source image.
+export async function replaceSkinPNG(record,bytes){
+ const next=replaceDiffuseFiles(record,bytes);next.contentId=await digest(new Map(next.files));next.projectionSlot=record.projectionSlot||'skin-'+record.id;return next;
+}
 export class AssetLibrary{
  constructor(){this.records=new Map();this.db=null;}
  async open(){

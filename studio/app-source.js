@@ -1,3 +1,5 @@
+import {pngDimensions} from './skin-png.mjs';
+import {skinSlug,versionedSkinName} from './projection-skin-slot.mjs';
 import {checkedProjectionMesh,projectionMeshComparison,correctionForMesh,meshToleranceCm} from './projection-mesh.mjs';
 import {checkedDirectFit,sameDirectFit,projectionGeometry,geometryFromSkin} from './projection-geometry.mjs';
 import {snapshotVertices,meshDisplacement} from './reference/shape-fit.mjs';
@@ -28,7 +30,7 @@ import {HAIR_HANDOFF,HAIR_SOURCE,normalizeParametricHair,normalizeHairRecipe,cre
 import {HairFitter,hairDefaults,sanitizeHair,normalizeHairSettings,styleHairMaterials,newHairEdit,hairRegionVertex} from './hair-fit.js';
 import {estimateBraSize,sisterSizes} from './bra-sizing.js';
 import {chestMetrics,chestGeometry,chestStages,chestEntries,sampleSliderRange,rangeKeys} from './chest-workspace.mjs';
-import {AssetLibrary,readAssetFiles,inspectFiles,inspectMaterialFiles,libraryKey,recordId,LocalProxy,localSkinMaterial} from './asset-library.js';
+import {replaceSkinPNG,AssetLibrary,readAssetFiles,inspectFiles,inspectMaterialFiles,libraryKey,recordId,LocalProxy,localSkinMaterial} from './asset-library.js';
 import {catalogName,sortedAssets,loadCatalogPrefs,CATALOG_PREFS} from './asset-catalog.js';
 import {importedThumbnail} from './asset-thumbnails.js';
 import {steps as buildSteps,stepEntries,stepFor,measurementDelta} from './build-workflow.js';
@@ -242,6 +244,38 @@ async function changeSkin(value){
  if(wasLocal&&previous!==skinMaterial()){previous.map?.dispose();previous.dispose();}
  await bodyHairPainter.apply(skinMaterial(),bodyHair,false,skinTone,bodyReference());applySkinFinish();
  loadedProjectionGeometry=bake;loadedProjectionRevision=record?.updatedAt||null;projectionUpdatePending=false;inspectProjection=false;inspectGeometry=false;
+}
+// Export the ungraded diffuse map, not the displayed lighting or baked-on edits.
+async function exportOriginalSkinPNG(){
+ const record=isImportedSkin(skin)?await library.get(recordId(skin)):null;
+ const name=skinSlug(record?.name||assetName(skin)||'character-skin');
+ if(record&&/\.png$/i.test(record.texture)){const bytes=new Map(record.files).get(record.texture);if(bytes){download(name+'.png',bytes,'image/png');return;}}
+ await bodyHairQueue.catch(()=>{});
+ const mat=skinMaterial(),map=bodyHairPainter?.record?.mat===mat?bodyHairPainter.record.originalMap:mat?.map,img=map?.image;
+ if(!img)throw Error('The selected texture is not loaded.');
+ const c=document.createElement('canvas');c.width=img.naturalWidth||img.width;c.height=img.naturalHeight||img.height;c.getContext('2d').drawImage(img,0,0);const blob=await new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(Error('PNG encoding failed')),'image/png'));download(name+'.png',blob,'image/png');c.width=c.height=1;
+}
+async function importSkinPNG(file,replace){
+ const bytes=new Uint8Array(await file.arrayBuffer()),dim=pngDimensions(bytes);
+ // Verify actual decoding before making any storage change.
+ const url=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(Error('PNG could not be decoded'));i.src=url;});if(img.naturalWidth!==dim.width||img.naturalHeight!==dim.height)throw Error('PNG dimensions do not match its header.');}finally{URL.revokeObjectURL(url);}
+ const original=isImportedSkin(skin)?await library.get(recordId(skin)):null;
+ if(replace&&!original)throw Error('Built-in skins cannot be overwritten; import a new skin instead.');
+ if(replace&&!confirm('Replace '+original.name+' with this PNG? Saved projects using this skin will see the new texture. Mesh, UVs, pose and attachments are retained.'))return 'Skin replacement cancelled';
+ let record;
+ if(replace)record=await replaceSkinPNG(original,bytes);
+ else{
+  const name=versionedSkinName(file.name.replace(/\.png$/i,''),library.records.values()),root='skins/'+name;
+  const result=await inspectFiles(new Map([[root+'.mhmat',new TextEncoder().encode('name '+name+'\ndiffuseColor 1 1 1\ndiffuseTexture '+name+'.png\n')],[root+'.png',bytes]]),0);
+  record=result.records[0];if(!record)throw Error(result.errors.join('; ')||'Skin import failed.');
+  if(original?.referenceShape){for(const k of ['referenceShape','referenceDirectFit','referenceMesh'])if(original[k])record[k]=original[k];record.projectionSlot=name;record.contentId=record.id;record.updatedAt=Date.now();}
+  if(library.records.has(record.id))throw Error('An identical skin is already installed; use Replace or choose another name.');
+ }
+ // Decode material before the transaction. If applying fails, roll back the replacement.
+ const test=await localSkinMaterial(record);test.map?.dispose();test.dispose();
+ await library.write([record]);try{await changeSkin(libraryKey(record));}catch(e){if(replace)await library.write([original]);else await library.remove(record.id);throw e;}
+ thumbnailCache.delete(libraryKey(record));
+ return (replace?'Replaced ':'Imported ')+record.name+' · geometry unchanged';
 }
 async function exportBodyHairSkin(){
  clearTimeout(bodyHairTimer);bodyHairTimer=0;bodyHairRevision++;await bodyHairQueue.catch(()=>{});
@@ -818,6 +852,12 @@ function renderAppearance(){
  generatedHairControls($('panel'));
  const materialLink=make('button','primary','Edit eyes and materials');materialLink.onclick=()=>{materialTarget='';showTab('materials');};$('panel').append(materialLink);
  const r=details('Skin');select(r,'Skin texture',[...skinChoices.map(p=>[p,p===alignedFemaleSkin?'Young Caucasian Female · Aligned (2048 px)':p===originalFemaleSkin?'Young Caucasian Female · Original (512 px)':title(p.split('/').pop())]),...[...library.records.values()].filter(r=>r.kind==='skin').map(r=>[libraryKey(r),r.name+' · imported'])],skin,v=>action(()=>changeSkin(v),'Skin updated'));
+ const pngTools=make('div','rows'),exportPNG=make('button','','Export original skin PNG');exportPNG.onclick=()=>action(exportOriginalSkinPNG,'Original diffuse PNG exported');pngTools.append(exportPNG);
+ for(const replace of [true,false]){
+  const b=make('button',replace?'primary':'',replace?'Replace skin from PNG':'Import PNG as new skin'),input=make('input');input.type='file';input.accept='.png,image/png';input.hidden=true;b.disabled=replace&&!isImportedSkin(skin);b.onclick=()=>input.click();
+  input.onchange=()=>{const file=input.files?.[0];input.value='';if(file){let message='';action(async()=>{message=await importSkinPNG(file,replace);},()=>message);}};pngTools.append(b,input);
+ }
+ pngTools.append(make('p','preview-note','Use a square PNG with the existing MakeHuman UV layout. Replacement retains the installed skin ID and bake geometry. Original PNG excludes complexion and body-hair edits.'));r.append(pngTools);
  r.append(make('p','preview-note','Aligned skin corrects the original female texture landmarks. Existing projects keep their selected skin; switch here to compare.'));
  if(human.targets.experimentalDirectFit)r.append(make('p','preview-note','Direct reference geometry is active. Shape sliders edit this fitted character; Reset shape removes the direct deformation.'));
  if(assetRecord(skin)?.hasReferenceShape){

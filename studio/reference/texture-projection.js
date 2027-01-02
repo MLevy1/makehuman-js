@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {basis,perspectiveDistance,projectPoint} from './camera-fit.js';
 import {toPhoto} from './calibration.js';
 import {createBake,addView,finishBake,singleSideReference} from './texture-bake.mjs';
+import {initMaterialBake,estimateSkinPalette} from './material-projection.mjs';
 import {skinZip,installSkin} from './colors/skin-bridge.mjs';
 
 const nextFrame=()=>new Promise(resolve=>setTimeout(resolve,30));
@@ -18,8 +19,16 @@ export function nativeFaces(mesh){
  });
  // Determine the head region in neutral model coordinates, not atlas coordinates.
  let low=Infinity,high=-Infinity;for(const f of faces)for(const i of f.ids){const y=g.vertices[i].y;low=Math.min(low,y);high=Math.max(high,y);}
- const cutoff=low+(high-low)*.86;
- for(const f of faces)f.head=f.ids.reduce((sum,i)=>sum+g.vertices[i].y,0)/3>=cutoff;
+ 
+ const h=high-low;
+ for(const f of faces){
+  const v=f.ids.map(i=>g.vertices[i]),y=(v.reduce((sum,p)=>sum+p.y,0)/3-low)/h,x=Math.abs(v.reduce((sum,p)=>sum+p.x,0)/3)/h;f.head=y>=.86;
+  // Neutral MakeHuman coordinates: arms extend outside the torso; lower
+  // limbs remain below this band. Avoid rebuilding joint weights during sculpting.
+  const limb=y>.48&&y<.85&&x>.15?(x>.285?'hand':'arm'):null;
+  f.region=f.head?(y>.945?'scalp':'face'):limb||(y<.065?'foot':y<.44?'leg':y<.57?'hip':y>.815?'neck':'torso');
+  f.faceSeed=f.region==='face'&&y>.895&&y<.94&&x>.012&&x<.037;
+ }
  return faces;
 }
 // Actual CPU skinning follows the same matrices as the renderer. The caller
@@ -69,6 +78,18 @@ export function viewProjection(vertices,faces,r,frame,t,mirrorMap=null){
  return {points,facing,perspective,...(mirrorMap?{depthPoints:directPoints}:{})};
 }
 
+function frontalPalette(faces,view){
+ const {photo,points,mask}=view,samples=[];
+ for(let id=0;id<faces.length;id++){
+  const f=faces[id];if(!f.faceSeed||(view.facing[id]||0)<.65)continue;
+  const p=f.ids.map(i=>points[i]);if(p.some(q=>!q))continue;
+  const x=Math.floor((p[0].x+p[1].x+p[2].x)/3),y=Math.floor((p[0].y+p[1].y+p[2].y)/3);if(x<0||y<0||x>=photo.width||y>=photo.height)continue;
+  if(mask&&mask.data[(Math.floor(y/photo.height*mask.height)*mask.width+Math.floor(x/photo.width*mask.width))*4]<128)continue;
+  const i=(y*photo.width+x)*4;if(photo.data[i+3]>=240)samples.push(Array.from(photo.data.subarray(i,i+3)));
+ }
+ return estimateSkinPalette(samples);
+}
+
 let dialog=null;
 const maskCache=new Map();
 function getMask(r){
@@ -113,7 +134,10 @@ export function openTextureProjection(api){
  }
  function paint(e){const b=picture.getBoundingClientRect(),x=(e.clientX-b.left)*picture.width/b.width,y=(e.clientY-b.top)*picture.height/b.height,m=getMask(refs[+rsel.value]),c=m.getContext('2d');c.lineWidth=Number(brush.value)*2*picture.width/b.width;c.lineCap='round';c.strokeStyle=mode==='exclude'?'#000':'#fff';c.beginPath();c.moveTo(last?.x??x-.1,last?.y??y);c.lineTo(x,y);c.stroke();last={x,y};drawMask();}
  picture.onpointerdown=e=>{if(running)return;drawing=true;last=null;picture.setPointerCapture(e.pointerId);paint(e);};picture.onpointermove=e=>{if(drawing)paint(e);};picture.onpointerup=picture.onpointercancel=()=>{drawing=false;last=null;};rsel.onchange=drawMask;drawMask();
- right.append(el('h3','UV bake'));const advanced=simple?el('details'):right;if(simple){advanced.className='projection-detail';advanced.append(el('summary','Advanced bake options'));right.append(advanced);}const options=row(advanced);
+ right.append(el('h3','UV bake'));
+ const method=label(row(right),'Baking method',select([['material','Material-aware (experimental)'],['classic','Classic weighted projection']]));
+ note(right,'Material-aware selects the strongest coherent source, protects clothing boundaries and flags uncertain color classes. Classic uses the previous weighted blend.');
+ const advanced=simple?el('details'):right;if(simple){advanced.className='projection-detail';advanced.append(el('summary','Advanced bake options'));right.append(advanced);}const options=row(advanced);
  const resolution=label(options,'Size',select([['1024','1K'],['2048','2K'],['4096','4K']]));
  const angle=label(options,'Reject grazing angles',select([['.08','Low'],['.18','Medium'],['.35','High']]));angle.value='.18';
  const facePriority=label(options,'Face source',select([['1','Prefer frontal facial detail'],['0','Blend all views equally']]));
@@ -123,36 +147,36 @@ export function openTextureProjection(api){
  const symNote=el('p','');advanced.append(symNote);
  function updateSym(){const count=refs.filter(r=>r.key==='side'||r.key==='right').length,s=singleSideReference(refs,refs.filter((r,i)=>checked[i].checked),sym.value==='1');symNote.textContent=count===2?'Both sides supplied: no mirroring.':s?'The selected side photo will also cover the opposite side; strong direct observations take priority.':'No mirrored side will be baked.';}checked.forEach(c=>c.addEventListener('change',updateSym));sym.onchange=updateSym;updateSym();
  const kind=label(options,'Layer',select([['skin','Skin'],['clothing','Clothing on body UV'],['combined','Combined']]));kind.value='combined';
- note(advanced,'Frontal facial detail protects well-observed eyes, nose, lips and forehead from conflicting side/top/bottom samples; those views still fill uncovered areas. Gap filling extends nearby photographic colors only into missing areas of the combined map. Skin and clothing masks remain unfilled. Neutral backdrop rejection can be disabled for nonstudio photos.');
+ note(advanced,'Frontal facial detail protects well-observed eyes, nose, lips and forehead from conflicting side/top/bottom samples; those views still fill uncovered areas. Gap filling extends nearby photographic colors only into missing areas of the combined map. Gap filling is only enabled for the combined texture. Neutral backdrop rejection can be disabled for nonstudio photos.');
  const baseInput=el('input',null,{type:'file',accept:'image/*'});label(row(advanced),'Matching base UV',baseInput);
  const baseNote=el('p',simple&&api.defaultAlignedBase?'The current aligned stock skin will fill any remaining gaps automatically.':'A matching base UV is needed to install the combined texture; without it, missing areas stay transparent.');right.append(baseNote);
  let autoBase=simple&&api.defaultAlignedBase;async function alignedBase(){const resp=await fetch('../data/skins/young_caucasian_female/textures/aligned-v1-2048.png');if(!resp.ok)throw Error('Built-in texture unavailable');base=await loadImage(await resp.blob());baseInput.value='';baseNote.textContent='Aligned stock female skin loaded as gap fill.';}
  btn(row(advanced),'Use aligned stock female skin',async()=>{try{await alignedBase();composite();}catch(e){status.textContent=e.message;}});
  btn(row(advanced),'Remove base',()=>{autoBase=false;base=null;baseInput.value='';baseNote.textContent='Unobserved areas stay transparent without a base texture.';composite();});
- let base=null;let result=null,confidence=null,combined=null,preview=null,running=false,bakedShape=null,bakedDirectFit=null,bakedMesh=null;
+ let base=null;let result=null,confidence=null,materialReview=null,combined=null,preview=null,running=false,bakedShape=null,bakedDirectFit=null,bakedMesh=null;
  const bakeButton=btn(row(right),'Bake selected photographs',run,true);
  const output=canvas(1);output.className='projection-atlas';right.append(output);
- const controls=row(right);const display=select([['raw','Projected texture'],['confidence','Coverage / confidence'],['combined','With base'],['preview','3D preview']]);controls.append(display);
+ const controls=row(right);const display=select([['raw','Projected texture'],['confidence','Coverage / confidence'],['material','Materials / review'],['combined','With base'],['preview','3D preview']]);controls.append(display);
  let lastName='reference-projection';try{lastName=localStorage.getItem('reference-projection-last-name')||lastName;}catch{}const name=el('input',null,{type:'text',value:lastName,placeholder:'Texture name'});label(row(right),'Name',name);
  const replaceExisting=el('input',null,{type:'checkbox',checked:true});label(row(right),'Replace existing skin with the same name',replaceExisting);note(right,'Uncheck to keep a separate numbered version. Replacing a skin retains its existing asset ID, including in saved projects.');
  const fileDetails=simple?el('details'):right;if(simple){fileDetails.className='projection-detail';fileDetails.append(el('summary','Texture files & separate installation'));right.append(fileDetails);}const downloads=row(fileDetails);
  const rawBtn=btn(downloads,'Projection PNG',()=>save(result,'projection'));
- const confBtn=btn(downloads,'Confidence PNG',()=>save(confidence,'confidence'));
+ const confBtn=btn(downloads,'Confidence PNG',()=>save(confidence,'confidence'));const reviewBtn=btn(downloads,'Material review PNG',()=>save(materialReview,'material-review'));
  const combinedBtn=btn(downloads,'With base PNG',()=>save(combined,'with-base'));
  const skinBtn=btn(downloads,'MakeHuman skin ZIP',async()=>{try{const bytes=new Uint8Array(await (await png(combined)).arrayBuffer());api.download(filename()+'.zip',skinZip(filename(),bytes),'application/zip');}catch(e){status.textContent=e.message;}});
  const installBtn=btn(downloads,'Install as skin',async()=>{if(!combined||running)return;running=true;buttons();try{const record=await installCurrentSkin();status.textContent=(record.replaced?'Replaced ':'Installed ')+record.name+' · use Apply skin + shape to select this exact bake automatically.';}catch(e){status.textContent=e.message;}finally{running=false;buttons();}});
  const applyBtn=btn(simple?row(right):downloads,'Apply skin + shape in Character Studio',async()=>{if(!combined||!bakedShape||running)return;if(!confirm('Install this exact bake and apply its recorded geometry to your locally saved Character Studio character? Its existing attachments and pose will be retained. '+(replaceExisting.checked?'An existing skin with the same name will be overwritten.':'A separate skin version will be kept.')))return;running=true;buttons();try{status.textContent='Installing the exact bake…';const record=await installCurrentSkin();await api.sendProjection(record);}catch(e){status.textContent='Transfer failed: '+e.message;running=false;buttons();}},true);
  note(right,api.experimentalGeometry?'The actual neutral mesh vertices are included with the installed skin and verified in Character Studio. The ordinary MakeHuman skin ZIP does not carry this geometry; use the Character Studio asset backup for portability.':'Apply skin + shape selects this exact installed texture and its bake-time geometry. It does not replace attachments or the pose.');
- note(advanced,'Confidence: red = unobserved UV surface; green = stronger projection; purple = mirrored side; blue = gap filled from a nearby photographed surface. Outside UV islands is transparent. Photographed colors are unchanged. Reference photos are limited to 2000 pixels on their longest side; higher bake resolution does not create detail.');
+ note(advanced,'Confidence: red = unobserved UV surface; green = stronger projection; purple = mirrored side; blue = gap filled from a nearby photographed surface. Outside UV islands is transparent. Material review: peach = skin-like; blue = fabric-like; green = hair-like; purple = footwear-like; gray = unknown; pink = conflicting sources; teal = repaired from another observation. These are approximate color classes, not semantic segmentation. Reference photos are limited to 2000 pixels on their longest side; higher bake resolution does not create detail.');
  const footer=el('div');footer.className='projection-footer';footer.append(status);d.append(style,header,content,footer);document.body.append(d);
  let installed=null;async function installCurrentSkin(){const key=filename()+'|'+replaceExisting.checked;if(installed?.canvas===combined&&installed.key===key)return installed.record;const record=await installSkin(filename(),new Uint8Array(await (await png(combined)).arrayBuffer()),bakedShape,{replaceExisting:replaceExisting.checked,referenceDirectFit:bakedDirectFit,referenceMesh:bakedMesh});installed={canvas:combined,key,record};try{localStorage.setItem('reference-projection-last-name',name.value.trim()||'reference-projection');}catch{}return record;}
  function filename(){return (name.value.trim().replace(/[^a-zA-Z0-9_-]+/g,'-')||'reference-projection')+'-'+kind.value;}
  async function save(c,suffix){try{if(c)api.download(filename()+'-'+suffix+'.png',await png(c),'image/png');}catch(e){status.textContent=e.message;}}
- function refresh(){const c={raw:result,confidence,combined,preview}[display.value]||result;const w=c?.width||1,h=c?.height||1;
+ function refresh(){const c={raw:result,confidence,material:materialReview,combined,preview}[display.value]||result;const w=c?.width||1,h=c?.height||1;
   // A downscaled display copy keeps 4K canvas allocations under control.
   const scale=Math.min(1,900/Math.max(w,h));output.width=Math.max(1,Math.round(w*scale));output.height=Math.max(1,Math.round(h*scale));const ctx=output.getContext('2d');if(c)ctx.drawImage(c,0,0,output.width,output.height);
  }
- function buttons(){rawBtn.disabled=confBtn.disabled=!result||running;combinedBtn.disabled=!combined||running;skinBtn.disabled=!!bakedDirectFit||!combined||running||kind.value==='clothing';installBtn.disabled=!combined||!bakedShape||running||kind.value==='clothing';applyBtn.disabled=!combined||!bakedShape||!api.sendProjection||running||kind.value==='clothing';replaceExisting.disabled=running;bakeButton.disabled=running;close.disabled=running;display.disabled=!result||running;}
+ function buttons(){reviewBtn.disabled=!materialReview||running;display.querySelector('option[value=material]').disabled=!materialReview;rawBtn.disabled=confBtn.disabled=!result||running;combinedBtn.disabled=!combined||running;skinBtn.disabled=!!bakedDirectFit||!combined||running||kind.value==='clothing';installBtn.disabled=!combined||!bakedShape||running||kind.value==='clothing';applyBtn.disabled=!combined||!bakedShape||!api.sendProjection||running||kind.value==='clothing';replaceExisting.disabled=running;bakeButton.disabled=running;close.disabled=running;display.disabled=!result||running;}
  function composite(){if(combined){combined.width=combined.height=1;combined=null;}if(result&&base){combined=canvas(result.width);const c=combined.getContext('2d');c.drawImage(base,0,0,result.width,result.height);c.drawImage(result,0,0);}if(result){if(preview)preview.width=preview.height=1;try{preview=api.preview(combined||result,refs[+rsel.value]);}catch(e){preview=null;console.warn('Projection preview unavailable',e);}}buttons();refresh();}
  baseInput.onchange=async()=>{try{autoBase=false;base=baseInput.files[0]?await loadImage(baseInput.files[0]):null;baseNote.textContent=base?'Base texture loaded. Ensure it matches this MakeHuman UV exactly.':'Unobserved areas stay transparent without a base texture.';composite();}catch(e){status.textContent=e.message;}};
  display.onchange=refresh;kind.onchange=buttons;const changeMaskView=rsel.onchange;rsel.onchange=()=>{changeMaskView();if(result)composite();};
@@ -160,20 +184,25 @@ export function openTextureProjection(api){
   const selected=refs.filter((r,i)=>checked[i].checked);if(!selected.length){status.textContent='Select at least one photograph.';return;}
   running=true;buttons();const formControls=[...d.querySelectorAll('input,select,button')].filter(x=>x!==bakeButton&&x!==close);formControls.forEach(x=>x.disabled=true);
   try{
-   if(result)result.width=result.height=1;if(confidence)confidence.width=confidence.height=1;if(combined)combined.width=combined.height=1;if(preview)preview.width=preview.height=1;result=confidence=combined=preview=null;bakedShape=null;bakedDirectFit=null;bakedMesh=null;
+   if(result)result.width=result.height=1;if(confidence)confidence.width=confidence.height=1;if(materialReview)materialReview.width=materialReview.height=1;if(combined)combined.width=combined.height=1;if(preview)preview.width=preview.height=1;result=confidence=materialReview=combined=preview=null;bakedShape=null;bakedDirectFit=null;bakedMesh=null;
    if(autoBase&&!base){status.textContent='Loading matching stock skin…';try{await alignedBase();}catch(e){autoBase=false;baseNote.textContent='Automatic base load failed. Select a matching base UV in Advanced bake options.';}}
    bakedShape=api.shape?.()||null;bakedDirectFit=checkedDirectFit(api.directFit?.());bakedMesh=api.meshSnapshot?.()||null;if(api.experimentalGeometry&&!bakedDirectFit)throw Error('Direct geometry is missing; close and reopen projection.');
    const preferFront=facePriority.value==='1'&&selected.some(r=>r.key==='front');
    if(preferFront)selected.sort((a,b)=>Number(b.key==='front')-Number(a.key==='front'));
-   const size=Number(resolution.value),faces=api.faces();if(!faces.length)throw Error('No native body UV triangles available.');
+   const materialMode=method.value==='material',size=Number(resolution.value),faces=api.faces();if(materialMode&&size>2048)throw Error('Material-aware mode currently supports 1K and 2K to limit mobile memory. Select 2K or switch to Classic for 4K.');if(!faces.length)throw Error('No native body UV triangles available.');
    status.textContent='Preparing UV atlas…';await nextFrame();const bake=createBake(size,faces);
-   for(const r of selected){status.textContent='Projecting '+r.key+' photograph…';await nextFrame();const m=getMask(r),view=api.capture(r,faces);view.photo=pixels(r.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1',anchorFace:preferFront&&r.key==='front'});}
+   let palette=null;if(materialMode){
+    const front=selected.find(r=>r.key==='front');if(front){const m=getMask(front),v=api.capture(front,faces);v.photo=pixels(front.img);v.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);palette=frontalPalette(faces,v);}
+    initMaterialBake(bake,palette);
+   }
+   for(const r of selected){status.textContent='Projecting '+r.key+' photograph…';await nextFrame();const m=getMask(r),view=api.capture(r,faces);view.photo=pixels(r.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1',anchorFace:preferFront&&r.key==='front',viewKey:r.key});}
    const side=singleSideReference(refs,selected,sym.value==='1');
-   if(side){status.textContent='Projecting the opposite side by symmetry…';await nextFrame();const m=getMask(side),view=api.capture(side,faces,true);view.photo=pixels(side.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1',mirrored:true});}
+   if(side){status.textContent='Projecting the opposite side by symmetry…';await nextFrame();const m=getMask(side),view=api.capture(side,faces,true);view.photo=pixels(side.img);view.mask=m.getContext('2d').getImageData(0,0,m.width,m.height);addView(bake,faces,view,{minFacing:Number(angle.value),rejectBackdrop:bg.value==='1',mirrored:true,viewKey:side.key});}
    status.textContent='Filling narrow gaps and padding UV edges…';await nextFrame();const out=finishBake(bake,size/512,{gapRadius:kind.value==='combined'?size*Number(gap.value):0});
    result=canvas(size);result.getContext('2d').putImageData(new ImageData(out.rgba,size,size),0,0);confidence=canvas(size);confidence.getContext('2d').putImageData(new ImageData(out.confidence,size,size),0,0);
-   display.value=simple?'preview':'raw';composite();status.textContent=(out.total?100*out.covered/out.total:0).toFixed(1)+'% photographed · '+(out.total?100*out.mirrored/out.total:0).toFixed(1)+'% mirrored · '+(out.total?100*out.filled/out.total:0).toFixed(1)+'% locally filled · '+out.backgroundRejected.toLocaleString()+' background samples rejected · '+selected.length+' photo(s) · '+size+' × '+size+' pixels.';
+   if(out.materialReview){materialReview=canvas(size);materialReview.getContext('2d').putImageData(new ImageData(out.materialReview,size,size),0,0);}
+   display.value=simple?'preview':'raw';composite();status.textContent=(out.total?100*out.covered/out.total:0).toFixed(1)+'% photographed · '+(out.total?100*out.mirrored/out.total:0).toFixed(1)+'% mirrored · '+(out.total?100*out.filled/out.total:0).toFixed(1)+'% locally filled · '+out.backgroundRejected.toLocaleString()+' background samples rejected · '+selected.length+' photo(s) · '+size+' × '+size+' pixels.'+(materialMode?' · '+out.materialRepaired.toLocaleString()+' disputed texels repaired · '+out.materialConflicts.toLocaleString()+' conflicting texels to review.'+(palette?'':' No reliable frontal skin sample; using source selection only.'):'');
   }catch(e){console.error(e);status.textContent='Bake failed: '+e.message;}finally{running=false;formControls.forEach(x=>x.disabled=false);buttons();refresh();}
  }
- close.onclick=()=>d.close();d.addEventListener('cancel',e=>{if(running)e.preventDefault();});d.addEventListener('close',()=>{for(const c of [result,confidence,combined,preview,picture,output])if(c)c.width=c.height=1;d.remove();dialog=null;});buttons();d.showModal();
+ close.onclick=()=>d.close();d.addEventListener('cancel',e=>{if(running)e.preventDefault();});d.addEventListener('close',()=>{for(const c of [result,confidence,materialReview,combined,preview,picture,output])if(c)c.width=c.height=1;d.remove();dialog=null;});buttons();d.showModal();
 }

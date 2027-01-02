@@ -21,6 +21,8 @@ await import('./reference/smooth-correction.test.mjs');
 await import('./reference/viewport-navigation.test.mjs');
 await import('./reference/reconstruction-workflow.test.mjs');
 await import('./reference/texture-bake.test.mjs');
+await import('./reference/material-projection.test.mjs');
+await import('./skin-png.test.mjs');
 await import('./projection-mesh.test.mjs');
 const dir=dirname(fileURLToPath(import.meta.url));
 const dist=join(dir,'dist'), modules=join(dir,'node_modules');
